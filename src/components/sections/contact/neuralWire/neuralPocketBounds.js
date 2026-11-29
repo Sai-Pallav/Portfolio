@@ -248,11 +248,16 @@ function addStaticPocketMaskAttributes(geometry, H, config, nodeIds = null, wave
     config.ribbon3Amp ?? 1.0,
     config.ribbon4Amp ?? 1.0,
   ]
-  const rawRY2 = config.ribbon3YOffset ?? 0.0
+  const rFreqs = [
+    config.ribbon1Freq ?? 1.0,
+    config.ribbon2Freq ?? 1.0,
+    config.ribbon3Freq ?? 1.0,
+    config.ribbon4Freq ?? 1.0,
+  ]
   const rYs = [
     config.ribbon1YOffset ?? 0.0,
     config.ribbon2YOffset ?? 0.0,
-    (rawRY2 === -0.1 || config.ribbon3YOffset === undefined) ? -0.02 : rawRY2,
+    config.ribbon3YOffset === undefined ? -0.02 : config.ribbon3YOffset,
     config.ribbon4YOffset ?? 0.0,
   ]
   const outerFlex = config.outerFlexibility ?? 1.0
@@ -290,7 +295,7 @@ function addStaticPocketMaskAttributes(geometry, H, config, nodeIds = null, wave
         + (hasSpacing ? computeRibbonSpacingOffset(j, u, H, config) : 0.0)
       const ampY = baseAmpY * rAmps[j]
       const absAmpY = Math.abs(ampY)
-      const phase = basePhase + STATIC_WAVE_PHASES[j]
+      const phase = basePhase * rFreqs[j] + STATIC_WAVE_PHASES[j]
       target[baseOff + j] = biasY
       target[baseOff + 4 + j] = ampY * Math.sin(phase)
       target[baseOff + 8 + j] = -ampY * Math.cos(phase)
@@ -2083,8 +2088,12 @@ function getCachedRibbonBoundsLUT(H, config) {
     config.ribbon4Amp ?? 1.0,
     config.ribbon1YOffset ?? 0.0,
     config.ribbon2YOffset ?? 0.0,
-    config.ribbon3YOffset ?? 0.0,
+    config.ribbon3YOffset === undefined ? -0.02 : config.ribbon3YOffset,
     config.ribbon4YOffset ?? 0.0,
+    config.ribbon1Freq ?? 1.0,
+    config.ribbon2Freq ?? 1.0,
+    config.ribbon3Freq ?? 1.0,
+    config.ribbon4Freq ?? 1.0,
     config.distRibbon01 ?? 0.0,
     config.distRibbon12 ?? 0.0,
     config.distRibbon23 ?? 0.0,
@@ -2351,6 +2360,76 @@ function addInnerTipFeederTrunk(rawNodes, edges, sign, isoXScale, isoYScale, lut
 }
 
 const SIGNAL_ROUTES_PER_WING = 60
+const WANDER_SCALE_MIN = 0.35
+
+/**
+ * Per-node wander scale for the animated web. A node in a sparse area anchors that area, so it stays
+ * close to home; nodes with plenty of neighbours roam freely. Measured on the projected (screen-plane)
+ * layout as the distance to the 3rd-nearest visible web node, relative to this wing's own spread.
+ */
+function computeWanderScales(rawNodes) {
+  const scales = new Float32Array(rawNodes.length).fill(1)
+  const web = rawNodes.filter(n => n.isWeb && n.connectedCount > 0)
+  if (web.length < 8) return scales
+  const grid = new IsotropicGrid2D(0.25)
+  for (const n of web) grid.insert(n.isoX, n.isoY, n.idx)
+  const third = new Float32Array(rawNodes.length)
+  for (const n of rawNodes) {
+    let d3 = Infinity
+    for (const radius of [0.25, 0.5, 1.0, 2.0]) {
+      const count = grid.queryRadius(n.isoX, n.isoY, radius, rawNodes)
+      const dists = []
+      for (let q = 0; q < count; q++) {
+        if (grid.queryIds[q] !== n.idx) dists.push(grid.queryDistances[q])
+      }
+      if (dists.length >= 3) {
+        dists.sort((a, b) => a - b)
+        d3 = dists[2]
+        break
+      }
+    }
+    third[n.idx] = d3
+  }
+  const spread = web.map(n => third[n.idx]).filter(Number.isFinite).sort((a, b) => a - b)
+  const lo = spread[Math.floor(spread.length * 0.5)]
+  const hi = spread[Math.floor(spread.length * 0.95)]
+  for (const n of rawNodes) {
+    const d3 = third[n.idx]
+    const t = Number.isFinite(d3) ? THREE.MathUtils.smoothstep(d3, lo, Math.max(hi, lo + 1e-4)) : 1
+    scales[n.idx] = 1 - (1 - WANDER_SCALE_MIN) * t
+  }
+
+  // Phase groups 120 degrees apart, chosen so each node's on-screen neighbourhood holds all three. Their
+  // wander vectors then cancel locally: one node leaves a patch while its neighbours move in, so the moving
+  // web keeps its density instead of opening holes, yet neighbours still head in different directions.
+  const group = new Int8Array(rawNodes.length).fill(-1)
+  const order = rawNodes.map(n => n.idx).sort((a, b) => rawNodes[a].isoX - rawNodes[b].isoX || rawNodes[a].isoY - rawNodes[b].isoY)
+  const neighbourR = Math.max(0.08, spread[Math.floor(spread.length * 0.5)] * 1.15)
+  for (const idx of order) {
+    const n = rawNodes[idx]
+    const count = grid.queryRadius(n.isoX, n.isoY, neighbourR, rawNodes)
+    let re = 0
+    let im = 0
+    for (let q = 0; q < count; q++) {
+      const g = group[grid.queryIds[q]]
+      if (g < 0 || grid.queryIds[q] === idx) continue
+      re += Math.cos(g * 2.0943951)
+      im += Math.sin(g * 2.0943951)
+    }
+    let best = 0
+    let bestMag = Infinity
+    for (let g = 0; g < 3; g++) {
+      const mag = Math.hypot(re + Math.cos(g * 2.0943951), im + Math.sin(g * 2.0943951))
+      if (mag < bestMag - 1e-6) {
+        bestMag = mag
+        best = g
+      }
+    }
+    group[idx] = best
+  }
+  for (const n of rawNodes) scales[n.idx] += 2 * group[n.idx]
+  return scales
+}
 const SIGNAL_SPEED_ISO = 0.75
 const SIGNAL_MIN_HOPS = 4
 
@@ -2487,6 +2566,7 @@ export function generateRefinedNeuralField(side, H = H_VAL, config = {}, project
     }
   }
   const signals = buildSignalRoutes(rawNodes, edges, validEdgeIndices, validEdgeCount, sign, SIGNAL_CYCLE_SECONDS)
+  const wanderScale = computeWanderScales(rawNodes)
 
   const lineVertCount = validEdgeCount * 2
   const linePositions = new Float32Array(lineVertCount * 3)
@@ -2550,12 +2630,12 @@ export function generateRefinedNeuralField(side, H = H_VAL, config = {}, project
     // Pack [alpha, hubAccent, peerY0, peerZ0] so lines stay strictly <= 15 vertex attributes
     lineStyles[vA * 4] = alphaA
     lineStyles[vA * 4 + 1] = hubAccentA
-    lineStyles[vA * 4 + 2] = nB.y0
+    lineStyles[vA * 4 + 2] = wanderScale[nB.idx]
     lineStyles[vA * 4 + 3] = nB.z0
     lineRelativeCoords[vA * 4] = nA.relativeCoord[0]
     lineRelativeCoords[vA * 4 + 1] = nA.relativeCoord[1]
     lineRelativeCoords[vA * 4 + 2] = nA.relativeCoord[2]
-    lineRelativeCoords[vA * 4 + 3] = nA.relativeCoord[3]
+    lineRelativeCoords[vA * 4 + 3] = wanderScale[nA.idx]
     const hopIdx = signals.edgeHop[k]
     if (hopIdx >= 0) {
       const hop = signals.hops[hopIdx]
@@ -2581,12 +2661,12 @@ export function generateRefinedNeuralField(side, H = H_VAL, config = {}, project
     linePeerPositions[vB * 3 + 2] = nA.pos.z
     lineStyles[vB * 4] = alphaB
     lineStyles[vB * 4 + 1] = hubAccentB
-    lineStyles[vB * 4 + 2] = nA.y0
+    lineStyles[vB * 4 + 2] = wanderScale[nA.idx]
     lineStyles[vB * 4 + 3] = nA.z0
     lineRelativeCoords[vB * 4] = nB.relativeCoord[0]
     lineRelativeCoords[vB * 4 + 1] = nB.relativeCoord[1]
     lineRelativeCoords[vB * 4 + 2] = nB.relativeCoord[2]
-    lineRelativeCoords[vB * 4 + 3] = nB.relativeCoord[3]
+    lineRelativeCoords[vB * 4 + 3] = wanderScale[nB.idx]
     lineCylMeta[vB * 3] = nB.y0
     lineCylMeta[vB * 3 + 1] = nB.z0
     lineCylMeta[vB * 3 + 2] = nB.R_u
@@ -2630,11 +2710,11 @@ export function generateRefinedNeuralField(side, H = H_VAL, config = {}, project
     pointStyles[nIdx * 4 + 1] = n.alpha
     // Distinguish unconnected mist points from the fine web junctions in the point shader.
     pointStyles[nIdx * 4 + 2] = violetPolish && !n.isWeb ? -1 : n.tier
-    pointStyles[nIdx * 4 + 3] = n.twinklePhase
+    pointStyles[nIdx * 4 + 3] = wanderScale[n.idx]
     pointRelativeCoords[nIdx * 4] = n.relativeCoord[0]
     pointRelativeCoords[nIdx * 4 + 1] = n.relativeCoord[1]
     pointRelativeCoords[nIdx * 4 + 2] = n.relativeCoord[2]
-    pointRelativeCoords[nIdx * 4 + 3] = n.relativeCoord[3]
+    pointRelativeCoords[nIdx * 4 + 3] = wanderScale[n.idx]
     const arrivals = signals.arrivals.get(n.idx)
     pointDriftParams[nIdx * 4] = arrivals?.[0] ?? -1
     pointDriftParams[nIdx * 4 + 1] = arrivals?.[1] ?? -1
@@ -2658,7 +2738,8 @@ export function generateRefinedNeuralField(side, H = H_VAL, config = {}, project
     pointRelativeCoords[pIdx * 4] = a.relativeCoord[0]
     pointRelativeCoords[pIdx * 4 + 1] = a.relativeCoord[1]
     pointRelativeCoords[pIdx * 4 + 2] = a.relativeCoord[2]
-    pointRelativeCoords[pIdx * 4 + 3] = a.relativeCoord[3]
+    pointRelativeCoords[pIdx * 4 + 3] = wanderScale[a.idx]
+    pointStyles[pIdx * 4 + 3] = wanderScale[b.idx]
     pointDriftParams[pIdx * 4] = hop.t0
     pointDriftParams[pIdx * 4 + 1] = hop.dur
     pointDriftParams[pIdx * 4 + 2] = hop.first ? 1 : 0

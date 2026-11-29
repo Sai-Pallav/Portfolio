@@ -9,7 +9,16 @@ import { WirePaths } from './WirePaths'
 import { BeadedStreams } from './BeadedStreams'
 import { NeuralNetworkField } from './NeuralNetworkField'
 import { NetworkParticles } from './NetworkParticles'
-import { FlowTimeContext, FlowTrigContext, FLOW_OMEGA, isWaveAnimationPaused } from './animationContract'
+import {
+  FlowTimeContext,
+  FlowTrigContext,
+  NeuralTimeContext,
+  FLOW_OMEGA,
+  isWaveAnimationPaused,
+  setCurrentWaveAnimationTime,
+  isNeuralAnimationPaused,
+  setCurrentNeuralAnimationTime,
+} from './animationContract'
 
 // Temporary visual toggle retained as a one-line rollback switch while Stage 2
 // is validated in the live Contact section.
@@ -73,8 +82,14 @@ function getReducedMotion() {
 // The uniforms are imperative GPU values; updating them does not change React state.
 function setFlowTime(timeUniform, flowTrigUniform, value) {
   timeUniform.value = value
+  setCurrentWaveAnimationTime(value)
   const angle = FLOW_OMEGA * value
   flowTrigUniform.value.set(Math.cos(angle), Math.sin(angle))
+}
+
+function setNeuralTime(neuralTimeUniform, value) {
+  neuralTimeUniform.value = value
+  setCurrentNeuralAnimationTime(value)
 }
 
 /**
@@ -144,10 +159,21 @@ const RibbonGroup = memo(function RibbonGroup({ ribbon, layout, children }) {
 function NeuralScene({ themeKey, isInView, isDocumentHidden, reducedMotion, onContextLost, sceneStoreRef }) {
   const { gl, viewport, invalidate } = useThree()
   const store = useStore()
+  const { ribbons, animationSpeeds } = useWireframeConfig()
   const timeUniform = useMemo(() => ({ value: 0 }), [])
   const flowTrigUniform = useMemo(() => ({ value: new THREE.Vector2(1, 0) }), [])
+  const neuralTimeUniform = useMemo(() => ({ value: 0 }), [])
   const elapsed = useRef(0)
-  const [isPaused, setIsPaused] = useState(() => isWaveAnimationPaused)
+  const neuralElapsed = useRef(0)
+  const waveSpeedRef = useRef(animationSpeeds?.waveSpeed ?? 1)
+  const neuralSpeedRef = useRef(animationSpeeds?.neuralSpeed ?? 1)
+  const [isWavePaused, setIsWavePaused] = useState(() => isWaveAnimationPaused)
+  const [isNeuralPaused, setIsNeuralPaused] = useState(() => isNeuralAnimationPaused)
+
+  useLayoutEffect(() => {
+    waveSpeedRef.current = animationSpeeds?.waveSpeed ?? 1
+    neuralSpeedRef.current = animationSpeeds?.neuralSpeed ?? 1
+  }, [animationSpeeds])
 
   useLayoutEffect(() => {
     if (sceneStoreRef) sceneStoreRef.current = store
@@ -171,33 +197,56 @@ function NeuralScene({ themeKey, isInView, isDocumentHidden, reducedMotion, onCo
   }, [gl, onContextLost])
 
   useEffect(() => {
-    const handlePause = (e) => {
-      setIsPaused(Boolean(e.detail?.paused))
+    const handleWavePause = (e) => {
+      setIsWavePaused(Boolean(e.detail?.paused))
       setFlowTime(timeUniform, flowTrigUniform, elapsed.current)
       invalidate()
     }
-    const handleSeek = (e) => {
+    const handleWaveSeek = (e) => {
       if (typeof e.detail?.time === 'number') {
         elapsed.current = e.detail.time
         setFlowTime(timeUniform, flowTrigUniform, elapsed.current)
         invalidate()
       }
     }
-    window.addEventListener('wave-animation-pause-change', handlePause)
-    window.addEventListener('wave-animation-seek', handleSeek)
-    return () => {
-      window.removeEventListener('wave-animation-pause-change', handlePause)
-      window.removeEventListener('wave-animation-seek', handleSeek)
+    const handleNeuralPause = (e) => {
+      setIsNeuralPaused(Boolean(e.detail?.paused))
+      setNeuralTime(neuralTimeUniform, neuralElapsed.current)
+      invalidate()
     }
-  }, [invalidate, timeUniform, flowTrigUniform])
+    const handleNeuralSeek = (e) => {
+      if (typeof e.detail?.time === 'number') {
+        neuralElapsed.current = e.detail.time
+        setNeuralTime(neuralTimeUniform, neuralElapsed.current)
+        invalidate()
+      }
+    }
+    window.addEventListener('wave-animation-pause-change', handleWavePause)
+    window.addEventListener('wave-animation-seek', handleWaveSeek)
+    window.addEventListener('neural-animation-pause-change', handleNeuralPause)
+    window.addEventListener('neural-animation-seek', handleNeuralSeek)
+    return () => {
+      window.removeEventListener('wave-animation-pause-change', handleWavePause)
+      window.removeEventListener('wave-animation-seek', handleWaveSeek)
+      window.removeEventListener('neural-animation-pause-change', handleNeuralPause)
+      window.removeEventListener('neural-animation-seek', handleNeuralSeek)
+    }
+  }, [invalidate, timeUniform, flowTrigUniform, neuralTimeUniform])
 
   useFrame((_, delta) => {
-    if (!isInView || isDocumentHidden || reducedMotion || isPaused) return
-    // Keep one monotonically advancing phase clock. The shader owns the
-    // periodic wave through sin/cos(theta); wrapping this value would reset
-    // the animation clock at the cycle boundary.
-    elapsed.current += Math.min(delta, 0.05)
-    setFlowTime(timeUniform, flowTrigUniform, elapsed.current)
+    if (!isInView || isDocumentHidden || reducedMotion) return
+    const dt = Math.min(delta, 0.05)
+    // Keep monotonically advancing phase clocks independently for waves and neural network.
+    const waveRate = waveSpeedRef.current
+    if (!isWavePaused && waveRate > 0) {
+      elapsed.current += dt * waveRate
+      setFlowTime(timeUniform, flowTrigUniform, elapsed.current)
+    }
+    const neuralRate = neuralSpeedRef.current
+    if (!isNeuralPaused && neuralRate > 0) {
+      neuralElapsed.current += dt * neuralRate
+      setNeuralTime(neuralTimeUniform, neuralElapsed.current)
+    }
   })
 
   const isActive = isInView && !isDocumentHidden
@@ -216,7 +265,9 @@ function NeuralScene({ themeKey, isInView, isDocumentHidden, reducedMotion, onCo
   useEffect(() => {
     if (reducedMotion) {
       elapsed.current = 0
+      neuralElapsed.current = 0
       setFlowTime(timeUniform, flowTrigUniform, 0)
+      setNeuralTime(neuralTimeUniform, 0)
     }
     if (!reducedMountedRef.current) {
       reducedMountedRef.current = true
@@ -225,7 +276,7 @@ function NeuralScene({ themeKey, isInView, isDocumentHidden, reducedMotion, onCo
     if (isActiveRef.current) {
       invalidate()
     }
-  }, [reducedMotion, timeUniform, flowTrigUniform, invalidate])
+  }, [reducedMotion, timeUniform, flowTrigUniform, neuralTimeUniform, invalidate])
 
   // Trigger a single invalidate() when resuming from document.hidden or off-screen under demand frameloop
   // only if R3F's frameloop 'never' -> 'demand' transition has not already queued/rendered a frame.
@@ -244,7 +295,6 @@ function NeuralScene({ themeKey, isInView, isDocumentHidden, reducedMotion, onCo
   }, [isActive, gl, store, invalidate])
 
   const baseThemeConfig = useMemo(() => getWireThemeConfig(themeKey), [themeKey])
-  const { ribbons } = useWireframeConfig()
 
   // Invalidate canvas once to re-render when theme, viewport, or ribbon configs update
   const depsMountedRef = useRef(false)
@@ -302,8 +352,8 @@ function NeuralScene({ themeKey, isInView, isDocumentHidden, reducedMotion, onCo
     () =>
       ribbons.map(ribbon => ({
         ...baseThemeConfig,
-        glowIntensity: (baseThemeConfig.glowIntensity || 1.0) * (ribbon.glowIntensity ?? 1.0),
-        wireOpacity: (baseThemeConfig.wireOpacity || 0.94) * (ribbon.wireOpacity ?? 1.0),
+        glowIntensity: (baseThemeConfig.glowIntensity ?? 1.0) * (ribbon.glowIntensity ?? 1.0),
+        wireOpacity: (baseThemeConfig.wireOpacity ?? 0.94) * (ribbon.wireOpacity ?? 1.0),
       })),
     [baseThemeConfig, ribbons]
   )
@@ -311,48 +361,50 @@ function NeuralScene({ themeKey, isInView, isDocumentHidden, reducedMotion, onCo
   return (
     <FlowTimeContext.Provider value={timeUniform}>
       <FlowTrigContext.Provider value={flowTrigUniform}>
-        <group>
-          {ribbons.map((ribbon, idx) => {
-            const wireData = wireEntries[idx]
-            const layout = layouts[idx]
-            const themeConfig = themeConfigs[idx]
-            return (
-              <RibbonGroup key={ribbon.id} ribbon={ribbon} layout={layout}>
-                <WirePaths
-                  primaryCoreGeo={wireData.primaryCoreGeo}
-                  primaryHaloGeo={wireData.primaryHaloGeo}
-                  secondaryGeo={wireData.secondaryGeo}
-                  depthGeo={wireData.depthGeo}
-                  subFilamentsGeo={wireData.subFilamentsGeo}
-                  themeConfig={themeConfig}
-                  innerFade={ribbon.innerFade ?? 0.04}
-                />
-                <BeadedStreams
-                  beadedStreamsGeo={wireData.beadedStreamsGeo}
-                  themeConfig={themeConfig}
-                  nodeScale={layout.nodeScale}
-                />
-                {SHOW_NEURAL_NETWORK && (
-                  <NeuralNetworkField
-                    linesGeo={wireData.neuralLinesGeo}
-                    pointsGeo={wireData.neuralPointsGeo}
-                    hazeGeo={wireData.neuralHazeGeo}
-                    focalFlaresGeo={wireData.focalFlaresGeo}
+        <NeuralTimeContext.Provider value={neuralTimeUniform}>
+          <group>
+            {ribbons.map((ribbon, idx) => {
+              const wireData = wireEntries[idx]
+              const layout = layouts[idx]
+              const themeConfig = themeConfigs[idx]
+              return (
+                <RibbonGroup key={ribbon.id} ribbon={ribbon} layout={layout}>
+                  <WirePaths
+                    primaryCoreGeo={wireData.primaryCoreGeo}
+                    primaryHaloGeo={wireData.primaryHaloGeo}
+                    secondaryGeo={wireData.secondaryGeo}
+                    depthGeo={wireData.depthGeo}
+                    subFilamentsGeo={wireData.subFilamentsGeo}
+                    themeConfig={themeConfig}
+                    innerFade={ribbon.innerFade ?? 0.04}
+                  />
+                  <BeadedStreams
+                    beadedStreamsGeo={wireData.beadedStreamsGeo}
                     themeConfig={themeConfig}
                     nodeScale={layout.nodeScale}
-                    innerFade={ribbon.innerFade ?? 0.04}
-                    side={ribbon.side}
                   />
-                )}
-                <NetworkParticles
-                  stardustGeo={wireData.stardustGeo}
-                  bokehGeo={wireData.bokehGeo}
-                  themeConfig={themeConfig}
-                />
-              </RibbonGroup>
-            )
-          })}
-        </group>
+                  {SHOW_NEURAL_NETWORK && (
+                    <NeuralNetworkField
+                      linesGeo={wireData.neuralLinesGeo}
+                      pointsGeo={wireData.neuralPointsGeo}
+                      hazeGeo={wireData.neuralHazeGeo}
+                      focalFlaresGeo={wireData.focalFlaresGeo}
+                      themeConfig={themeConfig}
+                      nodeScale={layout.nodeScale}
+                      innerFade={ribbon.innerFade ?? 0.04}
+                      side={ribbon.side}
+                    />
+                  )}
+                  <NetworkParticles
+                    stardustGeo={wireData.stardustGeo}
+                    bokehGeo={wireData.bokehGeo}
+                    themeConfig={themeConfig}
+                  />
+                </RibbonGroup>
+              )
+            })}
+          </group>
+        </NeuralTimeContext.Provider>
       </FlowTrigContext.Provider>
     </FlowTimeContext.Provider>
   )

@@ -143,10 +143,10 @@ const heroProfileScratch = new Float64Array(5)
 /** Build-time analytic profile: [biasY, biasZ, amplitudeY, amplitudeZ, phase]. */
 export function getHeroWaveProfile(index, u, H, config, out) {
   const rAmp = config[`ribbon${index + 1}Amp`] ?? 1.0
+  const rFreq = config[`ribbon${index + 1}Freq`] ?? 1.0
   let rY = config[`ribbon${index + 1}YOffset`] ?? 0.0
-  // Symmetrically balance Ribbon 3 (Violet Accent, index 2) with Ribbon 4 (+0.04) and Arch Pair center (+0.010).
-  // Historically defaulted to -0.10, which dragged the violet accent into a downward tilt and clumped with Ribbon 2.
-  if (index === 2 && (rY === -0.1 || config.ribbon3YOffset === undefined)) {
+  // Symmetrically balance Ribbon 3 (Violet Accent, index 2) when unconfigured.
+  if (index === 2 && config.ribbon3YOffset === undefined) {
     rY = -0.02
   }
   const outerT = THREE.MathUtils.smootherstep(u, 0.48, 1.0)
@@ -160,7 +160,7 @@ export function getHeroWaveProfile(index, u, H, config, out) {
   out[1] = THREE.MathUtils.smootherstep(u, 0.30, 1.0) * (config.outerZOffset ?? 0)
   out[2] = e * (config.amplitude ?? 1.0) * HERO_Y_SCALES[index] * rAmp
   out[3] = e * (config.zAmplitude ?? 1.0) * 0.22 * Math.min(1.2, rAmp)
-  out[4] = 2.5 * Math.PI * (config.frequency ?? 1.0) * u + HERO_PHASES[index]
+  out[4] = 2.5 * Math.PI * (config.frequency ?? 1.0) * rFreq * u + HERO_PHASES[index]
   return out
 }
 
@@ -1706,8 +1706,7 @@ export function getGeometryCacheKey(side, config = {}) {
 
   const r1Y = (config.ribbon1YOffset !== undefined ? config.ribbon1YOffset : 0.0).toFixed(2)
   const r2Y = (config.ribbon2YOffset !== undefined ? config.ribbon2YOffset : 0.0).toFixed(2)
-  let r3YVal = config.ribbon3YOffset !== undefined ? config.ribbon3YOffset : 0.0
-  if (r3YVal === -0.1 || config.ribbon3YOffset === undefined) r3YVal = -0.02
+  let r3YVal = config.ribbon3YOffset !== undefined ? config.ribbon3YOffset : -0.02
   const r3Y = r3YVal.toFixed(2)
   const r4Y = (config.ribbon4YOffset !== undefined ? config.ribbon4YOffset : 0.0).toFixed(2)
 

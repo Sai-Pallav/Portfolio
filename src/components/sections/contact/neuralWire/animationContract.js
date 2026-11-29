@@ -17,9 +17,10 @@
 import * as THREE from 'three'
 import { createContext } from 'react'
 
-// One uniform object is shared by every animated material in the side scene.
+// Separate uniform contexts so wave ribbon motion and neural network animation can pause/scrub independently.
 export const FlowTimeContext = createContext({ value: 0 })
 export const FlowTrigContext = createContext({ value: new THREE.Vector2(1, 0) })
+export const NeuralTimeContext = createContext({ value: 0 })
 export const FLOW_SPEED = 1.57079632679 // pi / 2 rad/s = 1 cycle per 4.0s (matching reference video)
 export const FLOW_OMEGA = FLOW_SPEED
 export const FLOW_PERIOD = 2 * Math.PI / FLOW_SPEED
@@ -30,17 +31,55 @@ export const DEPTH_DIM_MAX = 1.04
 export const DEPTH_NORM_EPS = 0.015
 
 export let isWaveAnimationPaused = false
+export let currentWaveAnimationTime = 0
+export let isNeuralAnimationPaused = false
+export let currentNeuralAnimationTime = 0
+
+export function setCurrentWaveAnimationTime(time) {
+  if (typeof time === 'number' && Number.isFinite(time)) {
+    currentWaveAnimationTime = time
+  }
+}
 
 export function setWaveAnimationPaused(paused) {
   isWaveAnimationPaused = Boolean(paused)
   if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('wave-animation-pause-change', { detail: { paused: isWaveAnimationPaused } }))
+    window.dispatchEvent(
+      new CustomEvent('wave-animation-pause-change', {
+        detail: { paused: isWaveAnimationPaused, time: currentWaveAnimationTime },
+      })
+    )
   }
 }
 
 export function seekWaveAnimationTime(time) {
+  setCurrentWaveAnimationTime(time)
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('wave-animation-seek', { detail: { time } }))
+  }
+}
+
+export function setCurrentNeuralAnimationTime(time) {
+  if (typeof time === 'number' && Number.isFinite(time)) {
+    currentNeuralAnimationTime = time
+  }
+}
+
+export function setNeuralAnimationPaused(paused) {
+  isNeuralAnimationPaused = Boolean(paused)
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('neural-animation-pause-change', {
+        detail: { paused: isNeuralAnimationPaused, time: currentNeuralAnimationTime },
+      })
+    )
+  }
+}
+
+export function seekNeuralAnimationTime(time) {
+  setCurrentNeuralAnimationTime(time)
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('neural-animation-seek', { detail: { time } }))
   }
 }
 

@@ -207,8 +207,8 @@ export const WirePaths = memo(function WirePaths({
 }) {
   const timeUniform = useContext(FlowTimeContext)
   const flowTrigUniform = useContext(FlowTrigContext)
-  const glow = themeConfig.glowIntensity || 1.0
-  const opacity = themeConfig.wireOpacity || 0.94
+  const glow = themeConfig.glowIntensity ?? 1.0
+  const opacity = themeConfig.wireOpacity ?? 0.94
   const auraScale = themeConfig.ribbonAuraScale ?? 1.0
   const maxAlpha = themeConfig.ribbonMaxAlpha ?? 1.0
 
@@ -300,7 +300,7 @@ export const WirePaths = memo(function WirePaths({
   }, [timeUniform, flowTrigUniform])
 
   useLayoutEffect(() => {
-    const clampedOpacity = Math.min(1.0, opacity)
+    const clampedOpacity = Math.max(0.0, Math.min(1.0, opacity))
     const fadeDist = Math.max(0.06, innerFade)
     const eDist = Math.min(0.22, Math.max(0.17, fadeDist * 0.78))
     const tipEnergy = (mergedLineGeo?.userData.tipEnergy ?? 1) * clampedOpacity

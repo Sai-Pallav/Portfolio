@@ -4,11 +4,11 @@ import { useThree, createPortal } from '@react-three/fiber'
 import { H_VAL } from './generateWireGeometry'
 import { generateRefinedNeuralField } from './neuralPocketBounds'
 import { useWireframeConfig } from './WireframeConfigContext'
-import { FlowTimeContext, FlowTrigContext, SIGNAL_CYCLE_SECONDS } from './animationContract'
+import { NeuralTimeContext, FlowTrigContext, SIGNAL_CYCLE_SECONDS } from './animationContract'
 import { getWireThemeConfig } from './wireThemeConfig'
 
-// Peak flow-field displacement of a node from its rest position, in CSS pixels.
-const NEURAL_FLOW_PEAK_PX = 7.0
+// Largest distance a node wanders from its rest position, in CSS pixels.
+const NEURAL_WANDER_PX = 13.0
 const VIOLET_WIRE_CONFIG = getWireThemeConfig('midnight-violet')
 
 function subscribeReducedMotion(callback) {
@@ -385,31 +385,67 @@ const POCKET_MASK_GLSL = `
   PocketMaskEval evalStaticPocketMask(vec3 fixedPos, float yLocal) {
     return evalPocketMaskWaves(fixedPos, yLocal, aWaveBias, aWaveCos, aWaveSin, aPocketFrame.w);
   }
+
+  // The same pocket with its strands re-evaluated dPhase radians later in the wave cycle. Masks that
+  // average a few of these (about +/-0.3 s) fade as a strand sweeps past instead of flipping on or off.
+  const int ENVELOPE_SAMPLES = 5;
+  const float ENVELOPE_STEP = 0.25;
+
+  PocketMaskEval shiftPocketPhase(PocketMaskEval p, vec4 waveBias, vec4 waveCos, vec4 waveSin, float yLocal, float dPhase) {
+    float c = cos(dPhase);
+    float s = sin(dPhase);
+    vec2 trig = vec2(uFlowTrig.x * c - uFlowTrig.y * s, uFlowTrig.y * c + uFlowTrig.x * s);
+    PocketMaskEval q = p;
+    q.strandY = waveBias + waveCos * trig.x + waveSin * trig.y;
+    q.lo = -safeMax(safeMax(-q.strandY.x, -q.strandY.y), safeMax(-q.strandY.z, -q.strandY.w));
+    q.hi =  safeMax(safeMax( q.strandY.x,  q.strandY.y), safeMax( q.strandY.z,  q.strandY.w));
+    q.radius = max(0.5 * (q.hi - q.lo), 1e-5);
+    q.minStrandDist = min(
+      min(abs(yLocal - q.strandY.x), abs(yLocal - q.strandY.y)),
+      min(abs(yLocal - q.strandY.z), abs(yLocal - q.strandY.w))
+    );
+    q.halfHeightPx = q.radius * p.pxPerLocalY;
+    q.distInsidePx = min(yLocal - q.lo, q.hi - yLocal) * p.pxPerLocalY;
+    return q;
+  }
+
+  float envelopeSamplePhase(int k) {
+    return ENVELOPE_STEP * (float(k) - 0.5 * float(ENVELOPE_SAMPLES - 1));
+  }
 `
 
 
 const NEURAL_3D_TRANSFORM_GLSL = `
-  // Divergence-free flow field: three slow stream-function modes evaluated on the REST world position.
-  // D = (dPsi/dy, -dPsi/dx) can neither bunch nor spread nodes, so the web never opens gaps, and the
-  // long wavelengths (>> node spacing) move neighbours together while distant regions drift apart.
-  vec2 flowFieldDirection(vec2 p, float timeVal) {
+  // Deterministic per-node random numbers from the REST world position. Every caller (the star, both
+  // ends of each edge, a signal riding the edge) passes the same rest position, so all agree exactly.
+  vec4 nodeHash(vec3 p) {
+    vec4 p4 = fract(p.xyzx * 37.0 * vec4(0.1031, 0.1030, 0.0973, 0.1099));
+    p4 += dot(p4, p4.wzxy + 33.33);
+    return fract((p4.xxyz + p4.yzzw) * p4.zywx);
+  }
+
+  // Wander: every node orbits its own home, but neighbours sit in three phase groups 120 degrees apart
+  // (assigned at build time), so at any moment nearby nodes head in different directions while each small
+  // neighbourhood's motion sums to about zero: as one node leaves a patch, its neighbours move in, and the
+  // moving web never opens holes. The orbit turns slowly and differently across the wing (smooth in
+  // position, so neighbours still cancel), giving each region its own direction of travel.
+  vec2 nodeWanderDirection(vec3 restPos, float timeVal, float phaseGroup) {
     const float TAU = 6.28318530718;
-    vec2 d1 = vec2(0.906, 0.423);
-    vec2 d2 = vec2(-0.423, 0.906);
-    vec2 d3 = vec2(-0.940, -0.342);
-    float th1 = dot(d1, p) * (TAU / 2.2) + loopedNeuralPhase(timeVal, TAU / 40.0) + 0.7;
-    float th2 = dot(d2, p) * (TAU / 3.1) + loopedNeuralPhase(timeVal, TAU / 60.0) + 2.9;
-    float th3 = dot(d3, p) * (TAU / 4.3) - loopedNeuralPhase(timeVal, TAU / 80.0) + 4.4;
-    return 0.50 * cos(th1) * vec2(d1.y, -d1.x)
-         + 0.33 * cos(th2) * vec2(d2.y, -d2.x)
-         + 0.17 * cos(th3) * vec2(d3.y, -d3.x);
+    vec4 h = nodeHash(restPos);
+    float offset = phaseGroup * (TAU / 3.0) + 0.30 * (h.z - 0.5);
+    float a = loopedNeuralPhase(timeVal, 0.46) + offset;
+    float b = loopedNeuralPhase(timeVal, 0.37) + offset + 1.1;
+    float turn = loopedNeuralPhase(timeVal, 0.09) + 0.9 * dot(restPos.xy, vec2(0.62, 0.38));
+    vec2 orbit = vec2(cos(a), 0.85 * sin(b)) * 0.78;
+    float ct = cos(turn);
+    float st = sin(turn);
+    return vec2(ct * orbit.x - st * orbit.y, st * orbit.x + ct * orbit.y);
   }
 
   vec3 computeFlowField(
     vec3 restPos,
     float uCoord,
-    float distInsidePx,
-    float halfHeightPx,
+    float wanderCode,
     float viewZ,
     float proj11,
     float vpHeight,
@@ -418,18 +454,20 @@ const NEURAL_3D_TRANSFORM_GLSL = `
   ) {
     if (driftScale <= 0.001) return vec3(0.0);
 
-    // Keep the converging inner tip, the far outer edge and the live ribbon walls still.
+    // Keep the converging inner tip and the far outer edge still. The damping must depend only on rest
+    // data: tying it to the live ribbon walls made nodes snap back every time a strand swept past.
     float tipDamp = smoothstep(0.08, 0.14, uCoord);
     float outerDamp = 1.0 - smoothstep(0.94, 0.985, uCoord);
-    float safeWallMargin = max(0.28 * halfHeightPx, 5.0);
-    float wallDamp = smoothstep(0.0, 1.0, clamp(distInsidePx / safeWallMargin, 0.0, 1.0));
-    float flowDamp = tipDamp * outerDamp * wallDamp;
+    // Baked per node as group * 2 + scale: the phase group, and a smaller wander in sparse areas.
+    float phaseGroup = floor(wanderCode * 0.5);
+    float wanderScale = clamp(wanderCode - 2.0 * phaseGroup, 0.0, 1.0);
+    float flowDamp = tipDamp * outerDamp * wanderScale;
     if (flowDamp <= 0.001) return vec3(0.0);
 
     // Screen-plane motion only, so the depth cue (and brightness) never flickers.
     float worldPerPx = max(-viewZ, 1e-4) / (proj11 * 0.5 * max(vpHeight, 1.0));
-    vec2 dir = flowFieldDirection(restPos.xy, timeVal);
-    return vec3(dir * (${NEURAL_FLOW_PEAK_PX.toFixed(1)} * worldPerPx * flowDamp * driftScale), 0.0);
+    vec2 dir = nodeWanderDirection(restPos, timeVal, phaseGroup);
+    return vec3(dir * (${NEURAL_WANDER_PX.toFixed(1)} * worldPerPx * flowDamp * driftScale), 0.0);
   }
 
   struct NeuralTransformResult {
@@ -447,6 +485,7 @@ const NEURAL_3D_TRANSFORM_GLSL = `
     float z0,
     float localRadius,
     float uCoord,
+    float wanderScale,
     vec4 waveBias,
     vec4 waveCos,
     vec4 waveSin,
@@ -459,8 +498,7 @@ const NEURAL_3D_TRANSFORM_GLSL = `
     vec3 flowOffset = computeFlowField(
       baseWorldPos,
       uCoord,
-      p.distInsidePx,
-      p.halfHeightPx,
+      wanderScale,
       p.view.z,
       projectionMatrix[1][1],
       uViewportHeight,
@@ -546,6 +584,7 @@ const NeuralLineShader = {
         z0A,
         aPocketFrame.z,
         aRelativeCoord.x,
+        aRelativeCoord.w,
         aWaveBias,
         aWaveCos,
         aWaveSin,
@@ -585,6 +624,7 @@ const NeuralLineShader = {
         aLineStyle.w,
         rB,
         uB,
+        aLineStyle.z,
         aPartnerBias,
         aPartnerCos,
         aPartnerSin,
@@ -594,16 +634,34 @@ const NeuralLineShader = {
       );
 
       float featherPartner = lineWallFeatherPx(resB.pocket.halfHeightPx);
+      // Whole-edge visibility, averaged over the same short wave-cycle window as the stars so an edge fades
+      // instead of blinking when a strand sweeps past an endpoint; fragments are still clipped at the wall.
+      float maskSelf = 0.0;
+      float maskPartner = 0.0;
+      #ifndef NEURAL_VIOLET_POLISH
+      float strandYield = 0.0;
+      #endif
+      for (int k = 0; k < ENVELOPE_SAMPLES; k++) {
+        float dPhase = envelopeSamplePhase(k);
+        PocketMaskEval pa = shiftPocketPhase(resA.pocket, aWaveBias, aWaveCos, aWaveSin, resA.liveY, dPhase);
+        PocketMaskEval pb = shiftPocketPhase(resB.pocket, aPartnerBias, aPartnerCos, aPartnerSin, resB.liveY, dPhase);
+        #ifdef NEURAL_VIOLET_POLISH
+        maskSelf += smoothstep(-0.25 * featherSelf, 0.90 * featherSelf, pa.distInsidePx);
+        maskPartner += smoothstep(-0.25 * featherPartner, 0.90 * featherPartner, pb.distInsidePx);
+        #else
+        maskSelf += smoothstep(0.0, featherSelf, pa.distInsidePx);
+        maskPartner += smoothstep(0.0, featherPartner, pb.distInsidePx);
+        strandYield += mix(0.68, 1.0, smoothstep(0.0, 0.052 * pa.radius + 0.010, pa.minStrandDist));
+        #endif
+      }
+      float envelopeWeight = 1.0 / float(ENVELOPE_SAMPLES);
+      maskSelf *= envelopeWeight;
+      maskPartner *= envelopeWeight;
       #ifdef NEURAL_VIOLET_POLISH
-      float maskSelf = smoothstep(-0.25 * featherSelf, 0.90 * featherSelf, resA.pocket.distInsidePx);
-      float maskPartner = smoothstep(-0.25 * featherPartner, 0.90 * featherPartner, resB.pocket.distInsidePx);
       // Keep an edge while either end is inside the live pocket; the fragment pass clips it at the wall.
       vEndpointWallMask = max(maskSelf, maskPartner);
       #else
-      float maskSelf = smoothstep(0.0, featherSelf, resA.pocket.distInsidePx);
-      float maskPartner = smoothstep(0.0, featherPartner, resB.pocket.distInsidePx);
-      float strandYield = mix(0.68, 1.0, smoothstep(0.0, 0.052 * resA.pocket.radius + 0.010, resA.pocket.minStrandDist));
-      pocketMask *= strandYield;
+      pocketMask *= strandYield * envelopeWeight;
       vEndpointWallMask = min(maskSelf, maskPartner);
       #endif
 
@@ -794,6 +852,7 @@ const NeuralPointShader = {
         aRelativeCoord.z * aPocketFrame.z,
         aPocketFrame.z,
         aRelativeCoord.x,
+        aRelativeCoord.w,
         aWaveBias,
         aWaveCos,
         aWaveSin,
@@ -815,6 +874,7 @@ const NeuralPointShader = {
           aPeerCyl.y,
           aPeerCyl.z,
           aPeerCyl.w,
+          aPointStyle.w,
           aPartnerBias,
           aPartnerCos,
           aPartnerSin,
@@ -869,44 +929,61 @@ const NeuralPointShader = {
       #endif
       float pointCss = clamp(targetCss, 0.0, maxTierCss);
 
-      float wallEdgePx = vTier > 1.5
-        ? (0.24 * pointCss + 0.8)
-        : (0.14 * pointCss - min(1.2, 0.015 * res.pocket.halfHeightPx));
-      float featherPx = vTier > 1.5
-        ? clamp(0.08 * res.pocket.halfHeightPx, 5.0, 11.0)
-        : clamp(0.065 * res.pocket.halfHeightPx, 4.0, 9.5);
+      // The wall mask and strand damping follow the sweeping ribbon strands. Evaluated at a single instant
+      // they flip stars on and off every time a strand passes; averaged over a short window of the wave
+      // cycle (about +/-0.3 s) the same masks fade stars in and out, and the fragment wall clip still keeps
+      // the sprite edge crisp against the ribbon.
+      float pocketMask = 0.0;
+      float strandYield = 0.0;
       #ifdef NEURAL_VIOLET_POLISH
-      // Clip the sprite in the fragment shader and fade junction centers with their wires.
-      wallEdgePx = vTier > 1.5 ? min(0.45, 0.025 * res.pocket.halfHeightPx) : 0.0;
-      featherPx = neuralWallFeatherPx(res.pocket.halfHeightPx);
+      float hubOverlapSum = 0.0;
       #endif
-      float pocketMask = smoothstep(wallEdgePx, wallEdgePx + featherPx, res.pocket.distInsidePx);
-      #ifdef NEURAL_VIOLET_POLISH
-      vec4 ptStrandDist = abs(res.liveY - res.pocket.strandY);
-      float ptPairCross = min(max(ptStrandDist.x, ptStrandDist.y), max(ptStrandDist.z, ptStrandDist.w));
-      float ptWallNorm = res.pocket.distInsidePx / max(res.pocket.halfHeightPx, 1e-4);
-      float ptCrestReach = (1.0 - smoothstep(0.04, 0.14, ptWallNorm)) * smoothstep(0.42, 0.72, aRelativeCoord.x);
-      float strandYield;
-      if (vTier > 1.5) {
-        float strandBand = 0.115 * res.pocket.radius + 0.018;
-        float strandProx = 1.0 - smoothstep(0.0, strandBand, res.pocket.minStrandDist);
-        float crossProx = (1.0 - smoothstep(0.03, 0.22, ptPairCross / max(res.pocket.radius, 1e-4)))
-          * smoothstep(0.14, 0.24, aRelativeCoord.x)
-          * smoothstep(0.10, 0.32, ptWallNorm);
-        float hubOverlap = clamp(max(strandProx, 0.88 * crossProx) * (1.0 - 0.45 * ptCrestReach), 0.0, 1.0);
-        vHubStrandDamp = hubOverlap;
-        strandYield = mix(1.0, 0.34, hubOverlap);
-      } else {
-        strandYield = mix(
-          mix(0.72, 1.0, smoothstep(0.0, 0.058 * res.pocket.radius + 0.012, res.pocket.minStrandDist)),
-          1.0,
-          0.65 * ptCrestReach
-        );
+      for (int k = 0; k < ENVELOPE_SAMPLES; k++) {
+        PocketMaskEval pk = shiftPocketPhase(res.pocket, aWaveBias, aWaveCos, aWaveSin, res.liveY, envelopeSamplePhase(k));
+        float wallEdgePx = vTier > 1.5
+          ? (0.24 * pointCss + 0.8)
+          : (0.14 * pointCss - min(1.2, 0.015 * pk.halfHeightPx));
+        float featherPx = vTier > 1.5
+          ? clamp(0.08 * pk.halfHeightPx, 5.0, 11.0)
+          : clamp(0.065 * pk.halfHeightPx, 4.0, 9.5);
+        #ifdef NEURAL_VIOLET_POLISH
+        // Clip the sprite in the fragment shader and fade junction centers with their wires.
+        wallEdgePx = vTier > 1.5 ? min(0.45, 0.025 * pk.halfHeightPx) : 0.0;
+        featherPx = neuralWallFeatherPx(pk.halfHeightPx);
+        #endif
+        pocketMask += smoothstep(wallEdgePx, wallEdgePx + featherPx, pk.distInsidePx);
+        #ifdef NEURAL_VIOLET_POLISH
+        vec4 ptStrandDist = abs(res.liveY - pk.strandY);
+        float ptPairCross = min(max(ptStrandDist.x, ptStrandDist.y), max(ptStrandDist.z, ptStrandDist.w));
+        float ptWallNorm = pk.distInsidePx / max(pk.halfHeightPx, 1e-4);
+        float ptCrestReach = (1.0 - smoothstep(0.04, 0.14, ptWallNorm)) * smoothstep(0.42, 0.72, aRelativeCoord.x);
+        if (vTier > 1.5) {
+          float strandBand = 0.115 * pk.radius + 0.018;
+          float strandProx = 1.0 - smoothstep(0.0, strandBand, pk.minStrandDist);
+          float crossProx = (1.0 - smoothstep(0.03, 0.22, ptPairCross / max(pk.radius, 1e-4)))
+            * smoothstep(0.14, 0.24, aRelativeCoord.x)
+            * smoothstep(0.10, 0.32, ptWallNorm);
+          float hubOverlap = clamp(max(strandProx, 0.88 * crossProx) * (1.0 - 0.45 * ptCrestReach), 0.0, 1.0);
+          hubOverlapSum += hubOverlap;
+          strandYield += mix(1.0, 0.34, hubOverlap);
+        } else {
+          strandYield += mix(
+            mix(0.72, 1.0, smoothstep(0.0, 0.058 * pk.radius + 0.012, pk.minStrandDist)),
+            1.0,
+            0.65 * ptCrestReach
+          );
+        }
+        #else
+        strandYield += vTier > 1.5
+          ? mix(0.80, 1.0, smoothstep(0.0, 0.055 * pk.radius + 0.012, pk.minStrandDist))
+          : mix(0.72, 1.0, smoothstep(0.0, 0.058 * pk.radius + 0.012, pk.minStrandDist));
+        #endif
       }
-      #else
-      float strandYield = vTier > 1.5
-        ? mix(0.80, 1.0, smoothstep(0.0, 0.055 * res.pocket.radius + 0.012, res.pocket.minStrandDist))
-        : mix(0.72, 1.0, smoothstep(0.0, 0.058 * res.pocket.radius + 0.012, res.pocket.minStrandDist));
+      float envelopeWeight = 1.0 / float(ENVELOPE_SAMPLES);
+      pocketMask *= envelopeWeight;
+      strandYield *= envelopeWeight;
+      #ifdef NEURAL_VIOLET_POLISH
+      vHubStrandDamp = hubOverlapSum * envelopeWeight;
       #endif
 
       // One shared slow breath for the whole web, plus a flash when a signal passes through this node.
@@ -1251,7 +1328,7 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
 }) {
   const { viewport, scene, gl, size: canvasSize } = useThree()
   const flowTrigUniform = useContext(FlowTrigContext)
-  const timeUniform = useContext(FlowTimeContext)
+  const timeUniform = useContext(NeuralTimeContext)
   const prefersReducedMotion = useSyncExternalStore(
     subscribeReducedMotion,
     getReducedMotion,
@@ -1558,7 +1635,7 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
     if (typeof window !== 'undefined') {
       window.__neuralMotionState = {
         driftActive,
-        peakFlowPx: NEURAL_FLOW_PEAK_PX,
+        peakWanderPx: NEURAL_WANDER_PX,
         signalCycleSeconds: SIGNAL_CYCLE_SECONDS,
         signalRoutes: mergedGeometries.signalRoutes,
         timeUniform,

@@ -233,7 +233,7 @@ export default memo(function ContactSection() {
       */}
 
       {/* Interactive Floating Wireframe Controller Panel */}
-      <WireframeController />
+      <WireframeController isInView={isInViewRepeat} />
     </section>
   </WireframeConfigProvider>
   )

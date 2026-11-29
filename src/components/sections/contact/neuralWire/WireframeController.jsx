@@ -1,14 +1,34 @@
-import { useState, useCallback, useRef, useEffect, memo } from 'react'
+import { useState, useCallback, useRef, useEffect, useMemo, memo } from 'react'
+import {
+  ArrowUpRight,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  GripVertical,
+  Maximize2,
+  Minus,
+  Pause,
+  Play,
+  RotateCcw,
+} from 'lucide-react'
 import {
   useWireframeConfig,
   DEFAULT_SIDE_CONFIG,
+  DEFAULT_ANIMATION_SPEEDS,
   PRESETS,
 } from './WireframeConfigContext'
 import {
   isWaveAnimationPaused,
   setWaveAnimationPaused,
   seekWaveAnimationTime,
+  currentWaveAnimationTime,
   FLOW_PERIOD,
+  isNeuralAnimationPaused,
+  setNeuralAnimationPaused,
+  seekNeuralAnimationTime,
+  currentNeuralAnimationTime,
+  SIGNAL_CYCLE_SECONDS,
 } from './animationContract'
 
 /* ─── Thin scrollbar style injected once ──────────────────────────────── */
@@ -40,61 +60,718 @@ function injectScrollbarStyle() {
   document.head.appendChild(s)
 }
 
-/* ─── Section divider ─────────────────────────────────────────────────── */
-function SectionLabel({ children, right }) {
+/* ─── Single-source-of-truth parameter schema (47 unique params, 0 duplicates) ─── */
+const CONTROLLER_TABS = [
+  {
+    id: 'structure',
+    label: 'Structure',
+    sections: [
+      {
+        id: 'scale',
+        title: 'Overall Scale & Volume',
+        right: 'Span · Height · Depth',
+        controls: [
+          {
+            paramKey: 'lengthMultiplier',
+            label: 'Total Length',
+            description: 'Proportional horizontal scale across the entire ribbon span',
+            min: 0.2,
+            max: 3.0,
+            step: 0.05,
+            unit: 'x',
+          },
+          {
+            paramKey: 'breadthMultiplier',
+            label: 'Ribbon Height (Breadth)',
+            description: 'Vertical height and overall envelope spread of the wave ribbons',
+            min: 0.2,
+            max: 3.5,
+            step: 0.05,
+            unit: 'x',
+          },
+          {
+            paramKey: 'depthMultiplier',
+            label: 'Depth (Z-Spread)',
+            description: 'Volumetric thickness along the camera Z-depth axis',
+            min: 0.1,
+            max: 3.0,
+            step: 0.05,
+            unit: 'x',
+          },
+        ],
+      },
+      {
+        id: 'filaments',
+        title: 'Silk Filaments',
+        right: 'Strands & Fiber Width',
+        controls: [
+          {
+            paramKey: 'stringCount',
+            label: 'Strings per Ribbon',
+            description: 'Number of bundled silk filaments per hero wave (2 to 30)',
+            min: 2,
+            max: 30,
+            step: 1,
+            unit: ' strings',
+          },
+          {
+            paramKey: 'stringWidth',
+            label: 'String Width & Aura',
+            description: 'Thickness of individual companion strands and halo aura spread',
+            min: 0.2,
+            max: 4.0,
+            step: 0.05,
+            unit: 'x',
+          },
+          {
+            paramKey: 'strandSpread',
+            label: 'Companion Filament Spread',
+            description: 'Radial fullness of companion silk strands around each wave',
+            min: 0.1,
+            max: 3.0,
+            step: 0.05,
+            unit: 'x',
+          },
+        ],
+      },
+      {
+        id: 'spacing',
+        title: 'Inter-Ribbon Spacing',
+        right: 'Taper & Pair Gaps',
+        controls: [
+          {
+            paramKey: 'ribbonSpacingInner',
+            label: 'Inner Globe Spacing',
+            description: 'Ribbon convergence spacing where waves enter the central globe',
+            min: 0.0,
+            max: 2.0,
+            step: 0.05,
+            unit: 'x',
+          },
+          {
+            paramKey: 'ribbonSpacingOuter',
+            label: 'Outer Wingtip Spacing',
+            description: 'Ribbon fan-out multiplier at the outer wingtips',
+            min: 0.0,
+            max: 3.0,
+            step: 0.05,
+            unit: 'x',
+          },
+          {
+            paramKey: 'distRibbon01',
+            label: 'Gap: Ribbon 1 ↔ Ribbon 2',
+            description: 'Vertical gap between Ribbon 1 (Upper Arch) and Ribbon 2 (Lower Arch)',
+            min: -0.8,
+            max: 1.5,
+            step: 0.02,
+            unit: 'u',
+          },
+          {
+            paramKey: 'distRibbon12',
+            label: 'Gap: Ribbon 2 ↔ Ribbon 3',
+            description: 'Vertical gap between Ribbon 2 (Lower Arch) and Ribbon 3 (Violet Accent)',
+            min: -0.8,
+            max: 1.5,
+            step: 0.02,
+            unit: 'u',
+          },
+          {
+            paramKey: 'distRibbon23',
+            label: 'Gap: Ribbon 3 ↔ Ribbon 4',
+            description: 'Vertical gap between Ribbon 3 (Violet Accent) and Ribbon 4 (Counter-Braid)',
+            min: -0.8,
+            max: 1.5,
+            step: 0.02,
+            unit: 'u',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'waves',
+    label: 'Waves',
+    sections: [
+      {
+        id: 'masterWave',
+        title: 'Master Waveform',
+        right: 'Global Oscillation',
+        controls: [
+          {
+            paramKey: 'amplitude',
+            label: 'Master Wave Amplitude',
+            description: 'Scales vertical wave crests across all 4 ribbons simultaneously',
+            min: 0.0,
+            max: 3.0,
+            step: 0.05,
+            unit: 'x',
+          },
+          {
+            paramKey: 'frequency',
+            label: 'Master Frequency / Cycles',
+            description: 'Oscillation cycles per span — higher values produce tighter loops',
+            min: 0.2,
+            max: 5.0,
+            step: 0.05,
+            unit: 'x',
+          },
+          {
+            paramKey: 'zAmplitude',
+            label: 'Z-Depth Wave Amplitude',
+            description: 'Oscillation depth into and out of the screen plane',
+            min: 0.0,
+            max: 3.0,
+            step: 0.05,
+            unit: 'x',
+          },
+          {
+            paramKey: 'wingSweep',
+            label: 'Wing Sweep Curvature',
+            description: 'Parabolic upward or downward sweep of the outer wing arc',
+            min: -0.8,
+            max: 1.5,
+            step: 0.02,
+            unit: '',
+          },
+        ],
+      },
+      {
+        id: 'ribbon1',
+        title: 'Ribbon 1 · Upper Arch',
+        right: 'Cyan-White Core',
+        controls: [
+          {
+            paramKey: 'ribbon1Amp',
+            label: 'Amplitude',
+            description: 'Crest height multiplier for the Upper Arch ribbon',
+            min: 0.0,
+            max: 3.0,
+            step: 0.05,
+            unit: 'x',
+          },
+          {
+            paramKey: 'ribbon1YOffset',
+            label: 'Vertical Shift (Y)',
+            description: 'Vertical offset for the Upper Arch ribbon',
+            min: -1.5,
+            max: 1.5,
+            step: 0.02,
+            unit: 'u',
+          },
+          {
+            paramKey: 'ribbon1Freq',
+            label: 'Frequency Multiplier',
+            description: 'Relative oscillation density for Ribbon 1',
+            min: 0.2,
+            max: 3.0,
+            step: 0.05,
+            unit: 'x',
+          },
+        ],
+      },
+      {
+        id: 'ribbon2',
+        title: 'Ribbon 2 · Lower Arch',
+        right: 'Cyan-White Core',
+        controls: [
+          {
+            paramKey: 'ribbon2Amp',
+            label: 'Amplitude',
+            description: 'Trough depth multiplier for the Lower Arch ribbon',
+            min: 0.0,
+            max: 3.0,
+            step: 0.05,
+            unit: 'x',
+          },
+          {
+            paramKey: 'ribbon2YOffset',
+            label: 'Vertical Shift (Y)',
+            description: 'Vertical offset for the Lower Arch ribbon',
+            min: -1.5,
+            max: 1.5,
+            step: 0.02,
+            unit: 'u',
+          },
+          {
+            paramKey: 'ribbon2Freq',
+            label: 'Frequency Multiplier',
+            description: 'Relative oscillation density for Ribbon 2',
+            min: 0.2,
+            max: 3.0,
+            step: 0.05,
+            unit: 'x',
+          },
+        ],
+      },
+      {
+        id: 'ribbon3',
+        title: 'Ribbon 3 · Violet Accent',
+        right: '#b83dff Accent',
+        controls: [
+          {
+            paramKey: 'ribbon3Amp',
+            label: 'Amplitude',
+            description: 'Wave amplitude multiplier for the violet accent ribbon',
+            min: 0.0,
+            max: 3.0,
+            step: 0.05,
+            unit: 'x',
+          },
+          {
+            paramKey: 'ribbon3YOffset',
+            label: 'Vertical Shift (Y)',
+            description: 'Vertical offset for the violet accent ribbon',
+            min: -1.5,
+            max: 1.5,
+            step: 0.02,
+            unit: 'u',
+          },
+          {
+            paramKey: 'ribbon3Freq',
+            label: 'Frequency Multiplier',
+            description: 'Relative oscillation density for Ribbon 3',
+            min: 0.2,
+            max: 3.0,
+            step: 0.05,
+            unit: 'x',
+          },
+        ],
+      },
+      {
+        id: 'ribbon4',
+        title: 'Ribbon 4 · Counter-Braid',
+        right: 'Electric Blue-Cyan',
+        controls: [
+          {
+            paramKey: 'ribbon4Amp',
+            label: 'Amplitude',
+            description: 'Wave amplitude multiplier for the secondary counter-braid ribbon',
+            min: 0.0,
+            max: 3.0,
+            step: 0.05,
+            unit: 'x',
+          },
+          {
+            paramKey: 'ribbon4YOffset',
+            label: 'Vertical Shift (Y)',
+            description: 'Vertical offset for the counter-braid ribbon',
+            min: -1.5,
+            max: 1.5,
+            step: 0.02,
+            unit: 'u',
+          },
+          {
+            paramKey: 'ribbon4Freq',
+            label: 'Frequency Multiplier',
+            description: 'Relative oscillation density for Ribbon 4',
+            min: 0.2,
+            max: 3.0,
+            step: 0.05,
+            unit: 'x',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'ends',
+    label: 'Ends & Tilt',
+    sections: [
+      {
+        id: 'innerEnd',
+        title: 'Inner End (Globe Socket)',
+        right: 'Entry & Feather',
+        controls: [
+          {
+            paramKey: 'innerExtension',
+            label: 'Inner End Length',
+            description: 'Extends inner tip inward towards or into the central globe',
+            min: -2.0,
+            max: 3.0,
+            step: 0.05,
+            unit: 'u',
+          },
+          {
+            paramKey: 'innerGap',
+            label: 'Inner Gap Fine Offset',
+            description: 'Fine horizontal clearance where ribbon enters the globe rim',
+            min: -1.0,
+            max: 1.0,
+            step: 0.02,
+            unit: 'u',
+          },
+          {
+            paramKey: 'innerYOffset',
+            label: 'Inner Height Offset (Y)',
+            description: 'Raises or lowers the inner connection point',
+            min: -2.0,
+            max: 2.0,
+            step: 0.05,
+            unit: 'u',
+          },
+          {
+            paramKey: 'innerFade',
+            label: 'Inner Tip Feather Fade',
+            description: 'Smoothstep alpha fade distance at the inner globe entry',
+            min: 0.01,
+            max: 0.80,
+            step: 0.01,
+            unit: '',
+          },
+        ],
+      },
+      {
+        id: 'outerEnd',
+        title: 'Outer End (Wingtips)',
+        right: 'Reach · Flutter · Flare',
+        controls: [
+          {
+            paramKey: 'outerExtension',
+            label: 'Outer End Length (Extension)',
+            description: 'Extends outer wingtips further outward past screen borders',
+            min: -2.0,
+            max: 12.0,
+            step: 0.10,
+            unit: 'u',
+          },
+          {
+            paramKey: 'outerXOffset',
+            label: 'Outer X Fine Offset',
+            description: 'Fine horizontal nudge of the outer wingtip boundary',
+            min: -2.0,
+            max: 2.0,
+            step: 0.05,
+            unit: 'u',
+          },
+          {
+            paramKey: 'outerYOffset',
+            label: 'Outer Height Offset (Y)',
+            description: 'Lifts or drops the outer wingtip elevation',
+            min: -4.0,
+            max: 4.0,
+            step: 0.05,
+            unit: 'u',
+          },
+          {
+            paramKey: 'outerZOffset',
+            label: 'Outer Depth Offset (Z)',
+            description: 'Shifts outer wingtip depth towards or away from camera',
+            min: -3.0,
+            max: 3.0,
+            step: 0.05,
+            unit: 'u',
+          },
+          {
+            paramKey: 'outerFlexibility',
+            label: 'Outer Ends Flexibility',
+            description: 'Staggered silk trail length & harmonic expansion at outer tips',
+            min: 0.0,
+            max: 3.0,
+            step: 0.05,
+            unit: 'x',
+          },
+          {
+            paramKey: 'outerFlare',
+            label: 'Outer Ends Flare (Fan-Out)',
+            description: 'Vertical separation & fan-out of ribbons at outer tips',
+            min: 0.0,
+            max: 3.0,
+            step: 0.05,
+            unit: 'x',
+          },
+          {
+            paramKey: 'outerFade',
+            label: 'Outer Tip Soft Fade',
+            description: 'Feather fade distance so outer tips dissolve smoothly',
+            min: 0.0,
+            max: 0.45,
+            step: 0.01,
+            unit: '',
+          },
+        ],
+      },
+      {
+        id: 'globalTransform',
+        title: 'Global Position & 3D Tilt',
+        right: 'Offset & Rotation',
+        controls: [
+          {
+            paramKey: 'xOffset',
+            label: 'Horizontal Shift (X)',
+            description: 'Moves the entire wing assembly inward or outward',
+            min: -2.0,
+            max: 2.0,
+            step: 0.05,
+            unit: 'u',
+          },
+          {
+            paramKey: 'yOffset',
+            label: 'Vertical Shift (Y)',
+            description: 'Moves the entire ribbon assembly up or down',
+            min: -2.5,
+            max: 2.5,
+            step: 0.05,
+            unit: 'u',
+          },
+          {
+            paramKey: 'zOffset',
+            label: 'Depth Shift (Z)',
+            description: 'Pushes the assembly towards or away from the camera',
+            min: -3.0,
+            max: 3.0,
+            step: 0.05,
+            unit: 'u',
+          },
+          {
+            paramKey: 'tiltZ',
+            label: '2D Tilt (Z-Rotation)',
+            description: 'In-plane screen tilt angle',
+            min: -60,
+            max: 60,
+            step: 1,
+            unit: '°',
+          },
+          {
+            paramKey: 'pitchX',
+            label: '3D Pitch (X-Rotation)',
+            description: 'Forward/backward 3D tilt angle',
+            min: -60,
+            max: 60,
+            step: 1,
+            unit: '°',
+          },
+          {
+            paramKey: 'yawY',
+            label: '3D Yaw (Y-Rotation)',
+            description: 'Left/right 3D perspective yaw angle',
+            min: -60,
+            max: 60,
+            step: 1,
+            unit: '°',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'style',
+    label: 'Glow',
+    sections: [
+      {
+        id: 'luminance',
+        title: 'Luminance & Opacity',
+        right: 'Filaments & Halo',
+        controls: [
+          {
+            paramKey: 'wireOpacity',
+            label: 'Wire Opacity',
+            description: 'Overall line opacity of hero ribbons and companion silk strands',
+            min: 0.0,
+            max: 2.0,
+            step: 0.05,
+            unit: 'x',
+          },
+          {
+            paramKey: 'glowIntensity',
+            label: 'Glow Intensity',
+            description: 'Halo bloom, neural constellation brightness, and stardust glow',
+            min: 0.0,
+            max: 3.0,
+            step: 0.05,
+            unit: 'x',
+          },
+        ],
+      },
+      {
+        id: 'particles',
+        title: 'Constellation & Beads',
+        right: 'Nodes & Dots',
+        controls: [
+          {
+            paramKey: 'nodeScale',
+            label: 'Node & Bead Scale',
+            description: 'Scale of neural constellation stars, mist, and beaded dot streams',
+            min: 0.0,
+            max: 3.0,
+            step: 0.05,
+            unit: 'x',
+          },
+        ],
+      },
+    ],
+  },
+]
+
+const TAB_KEYS_MAP = Object.fromEntries(
+  CONTROLLER_TABS.map((tab) => [
+    tab.id,
+    tab.sections.flatMap((sec) => sec.controls.map((c) => c.paramKey)),
+  ])
+)
+
+const ALL_PARAM_KEYS = Object.keys(DEFAULT_SIDE_CONFIG)
+const SPEED_KEYS = Object.keys(DEFAULT_ANIMATION_SPEEDS)
+const SPEED_QUICK_PRESETS = [0.25, 0.5, 1, 1.5, 2, 3]
+const ANIMATION_SPEED_SPECS = [
+  {
+    sectionId: 'waveAnimSpeed',
+    paramKey: 'waveSpeed',
+    title: 'Wave Animation Speed',
+    label: 'Wave Speed Multiplier',
+    description: 'Controls playback rate of ribbon flow, silk filaments, stardust, and pocket travel',
+    baseCycleSeconds: FLOW_PERIOD || 4.0,
+    cycleLabel: 'cycle',
+  },
+  {
+    sectionId: 'neuralAnimSpeed',
+    paramKey: 'neuralSpeed',
+    title: 'Neural Network Speed',
+    label: 'Neural Speed Multiplier',
+    description: 'Controls playback rate of node orbital wander, traveling signals, flashes, and mist drift',
+    baseCycleSeconds: SIGNAL_CYCLE_SECONDS || 24.0,
+    cycleLabel: 'signal loop',
+  },
+]
+
+function formatCycleLabel(baseSeconds, speed, isPaused, suffix) {
+  if (isPaused) return 'Paused'
+  if (speed <= 0.001) return 'Frozen (0.00x)'
+  return `${(baseSeconds / speed).toFixed(baseSeconds >= 10 ? 1 : 2)}s ${suffix}`
+}
+
+function normalizeZero(n) {
+  return Math.abs(n) < 1e-9 ? 0 : n
+}
+
+function formatSliderValue(val, step) {
+  const clean = normalizeZero(Number(val))
+  if (!Number.isFinite(clean)) return '0'
+  if (Number.isInteger(step)) return String(Math.round(clean))
+  return clean.toFixed(2)
+}
+
+function snapToStep(val, min, max, step) {
+  const clamped = Math.max(min, Math.min(max, val))
+  if (Number.isInteger(step)) return Math.round(clamped)
+  const decimals = (String(step).split('.')[1] || '').length
+  const snapped = min + Math.round((clamped - min) / step) * step
+  return normalizeZero(Number(Math.max(min, Math.min(max, snapped)).toFixed(Math.max(2, decimals))))
+}
+
+function isParamModified(config, key) {
+  const val = config[key] ?? DEFAULT_SIDE_CONFIG[key]
+  return Math.abs(val - DEFAULT_SIDE_CONFIG[key]) > 0.001
+}
+
+function clampPositionToViewport(x, y, width, height) {
+  if (typeof window === 'undefined') return { x, y }
+  const margin = 10
+  const maxX = Math.max(margin, window.innerWidth - width - margin)
+  const maxY = Math.max(margin, window.innerHeight - height - margin)
+  return {
+    x: Math.max(margin, Math.min(maxX, x)),
+    y: Math.max(margin, Math.min(maxY, y)),
+  }
+}
+
+/* ─── Collapsible Section Container ──────────────────────────────────── */
+function ControlSection({
+  title,
+  right,
+  modifiedCount = 0,
+  isCollapsed,
+  onToggleCollapse,
+  onResetSection,
+  children,
+}) {
   return (
-    <div className="mt-2 mb-0.5 px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-cyan-400 bg-cyan-950/30 rounded border border-cyan-800/30 flex items-center justify-between">
-      <span>{children}</span>
-      {right && <span className="text-[9px] text-cyan-300 font-normal">{right}</span>}
+    <div className="rounded-xl border border-white/[0.06] bg-white/[0.015] overflow-hidden">
+      <div className="flex items-center justify-between px-2.5 py-1.5 bg-cyan-950/25 border-b border-cyan-800/20">
+        <button
+          type="button"
+          onClick={onToggleCollapse}
+          className="flex items-center gap-1.5 text-left flex-1 min-w-0 group"
+          aria-expanded={!isCollapsed}
+        >
+          <span className="text-cyan-400/80 group-hover:text-cyan-300 transition-transform duration-150 inline-flex items-center justify-center w-3">
+            {isCollapsed ? <ChevronRight className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+          </span>
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-cyan-300 truncate">
+            {title}
+          </span>
+          {modifiedCount > 0 && (
+            <span className="px-1.5 py-0.2 rounded-full bg-cyan-500/20 border border-cyan-400/30 text-[9px] font-mono text-cyan-200 shrink-0">
+              {modifiedCount}
+            </span>
+          )}
+        </button>
+        <div className="flex items-center gap-2 shrink-0 ml-2">
+          {right && <span className="text-[9px] text-neutral-400 hidden sm:inline">{right}</span>}
+          {modifiedCount > 0 && (
+            <button
+              type="button"
+              onClick={onResetSection}
+              title={`Reset ${title} to defaults`}
+              className="p-1 rounded bg-white/5 hover:bg-cyan-500/20 text-neutral-400 hover:text-cyan-200 transition-colors"
+            >
+              <RotateCcw className="w-2.5 h-2.5" />
+            </button>
+          )}
+        </div>
+      </div>
+      {!isCollapsed && <div className="p-1 space-y-0.5">{children}</div>}
     </div>
   )
 }
 
 /**
  * Smooth horizontal scroll container supporting:
- * 1. Mouse wheel horizontal scrolling (including deltaY -> horizontal mapping for standard mice)
- * 2. Click-and-drag grab-to-scroll with mouse
- * 3. Left & Right clickable chevron buttons with soft gradient fade
- * 4. Custom thin cyan scrollbar
+ * 1. Mouse wheel horizontal scrolling (deltaY -> horizontal)
+ * 2. Click-and-drag grab-to-scroll
+ * 3. Left & Right chevron buttons
+ * 4. ResizeObserver + MutationObserver to keep chevron visibility synced
  */
-function HorizontalScrollContainer({ children, className = '', containerRef = null }) {
-  const innerRef = useRef(null)
-  const ref = containerRef || innerRef
+function HorizontalScrollContainer({ children, className = '' }) {
+  const scrollRef = useRef(null)
   const [canScrollLeft, setCanScrollLeft] = useState(false)
   const [canScrollRight, setCanScrollRight] = useState(false)
   const isDraggingRef = useRef(false)
   const dragInfoRef = useRef({ startX: 0, scrollLeft: 0, hasMoved: false })
 
-  const updateScrollState = () => {
-    const el = ref.current
+  const updateScrollState = useCallback(() => {
+    const el = scrollRef.current
     if (!el) return
     setCanScrollLeft(el.scrollLeft > 4)
     setCanScrollRight(el.scrollLeft < el.scrollWidth - el.clientWidth - 4)
-  }
+  }, [])
 
   useEffect(() => {
-    const el = ref.current
+    const el = scrollRef.current
     if (!el) return
 
     updateScrollState()
-    const onScroll = () => updateScrollState()
-    el.addEventListener('scroll', onScroll, { passive: true })
+    el.addEventListener('scroll', updateScrollState, { passive: true })
     window.addEventListener('resize', updateScrollState)
 
     const mo = new MutationObserver(updateScrollState)
     mo.observe(el, { childList: true, subtree: true })
 
+    let ro = null
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(updateScrollState)
+      ro.observe(el)
+    }
+
     return () => {
-      el.removeEventListener('scroll', onScroll)
+      el.removeEventListener('scroll', updateScrollState)
       window.removeEventListener('resize', updateScrollState)
       mo.disconnect()
+      ro?.disconnect()
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ref])
+  }, [updateScrollState])
 
-  // Mouse wheel listener dedicated to horizontal container
   useEffect(() => {
-    const el = ref.current
+    const el = scrollRef.current
     if (!el) return
 
     const handleWheel = (e) => {
@@ -107,13 +784,11 @@ function HorizontalScrollContainer({ children, className = '', containerRef = nu
 
     el.addEventListener('wheel', handleWheel, { passive: false })
     return () => el.removeEventListener('wheel', handleWheel)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ref])
+  }, [updateScrollState])
 
-  // Click-and-drag mouse handler
   const handlePointerDown = (e) => {
     if (e.button !== 0) return
-    const el = ref.current
+    const el = scrollRef.current
     if (!el) return
 
     isDraggingRef.current = true
@@ -133,14 +808,16 @@ function HorizontalScrollContainer({ children, className = '', containerRef = nu
       updateScrollState()
     }
 
-    const onPointerUp = () => {
+    const onPointerEnd = () => {
       isDraggingRef.current = false
       window.removeEventListener('pointermove', onPointerMove)
-      window.removeEventListener('pointerup', onPointerUp)
+      window.removeEventListener('pointerup', onPointerEnd)
+      window.removeEventListener('pointercancel', onPointerEnd)
     }
 
     window.addEventListener('pointermove', onPointerMove)
-    window.addEventListener('pointerup', onPointerUp)
+    window.addEventListener('pointerup', onPointerEnd)
+    window.addEventListener('pointercancel', onPointerEnd)
   }
 
   const handleClickCapture = (e) => {
@@ -152,7 +829,7 @@ function HorizontalScrollContainer({ children, className = '', containerRef = nu
   }
 
   const scrollByDelta = (dx) => {
-    ref.current?.scrollBy({ left: dx, behavior: 'smooth' })
+    scrollRef.current?.scrollBy({ left: dx, behavior: 'smooth' })
   }
 
   return (
@@ -169,11 +846,11 @@ function HorizontalScrollContainer({ children, className = '', containerRef = nu
       )}
 
       <div
-        ref={ref}
+        ref={scrollRef}
         onPointerDown={handlePointerDown}
         onClickCapture={handleClickCapture}
         data-scroll-x="true"
-        className={`wf-scroll-x overflow-x-auto scroll-smooth cursor-grab active:cursor-grabbing select-none ${className}`}
+        className={`wf-scroll-x overflow-x-auto cursor-grab active:cursor-grabbing select-none ${className}`}
       >
         {children}
       </div>
@@ -208,28 +885,22 @@ function ControlSlider({
   onChange,
   onReset,
 }) {
-  const isChanged = Math.abs((value ?? defaultValue) - defaultValue) > 0.001
   const displayVal = value !== undefined && value !== null ? value : defaultValue
+  const isChanged = Math.abs(displayVal - defaultValue) > 0.001
   const [isEditing, setIsEditing] = useState(false)
   const [tempVal, setTempVal] = useState('')
 
   const handleStartEdit = () => {
-    setTempVal(
-      typeof displayVal === 'number'
-        ? Number.isInteger(step)
-          ? String(displayVal)
-          : displayVal.toFixed(2)
-        : String(displayVal)
-    )
+    setTempVal(formatSliderValue(displayVal, step))
     setIsEditing(true)
   }
 
   const handleCommitEdit = () => {
     setIsEditing(false)
     const parsed = parseFloat(tempVal)
-    if (!isNaN(parsed)) {
-      const clamped = Math.max(min, Math.min(max, parsed))
-      onChange(paramKey, clamped)
+    if (Number.isFinite(parsed)) {
+      const snapped = snapToStep(parsed, min, max, step)
+      onChange(paramKey, snapped)
     }
   }
 
@@ -242,15 +913,15 @@ function ControlSlider({
   }
 
   return (
-    <div className="flex flex-col gap-1 py-1.5 px-2.5 rounded-lg transition-colors hover:bg-white/[0.03]">
+    <div className="flex flex-col gap-1 py-1.5 px-2 rounded-lg transition-colors hover:bg-white/[0.03]">
       <div className="flex items-center justify-between text-xs">
-        <div className="flex items-center gap-1.5">
-          <span className="font-medium text-neutral-200">{label}</span>
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="font-medium text-neutral-200 truncate">{label}</span>
           {isChanged && (
-            <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" title="Modified" />
+            <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 shrink-0" title="Modified from default" />
           )}
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 shrink-0">
           {isEditing ? (
             <input
               type="number"
@@ -259,6 +930,8 @@ function ControlSlider({
               onBlur={handleCommitEdit}
               onKeyDown={handleKeyDown}
               autoFocus
+              min={min}
+              max={max}
               step={step}
               className="w-16 px-1 py-0.5 text-[11px] font-mono rounded bg-black/80 border border-cyan-400 text-cyan-300 text-right focus:outline-none"
             />
@@ -269,21 +942,18 @@ function ControlSlider({
               title="Click to type exact value"
               className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-white/5 hover:bg-cyan-950/40 border border-white/10 hover:border-cyan-500/40 text-cyan-300 min-w-[48px] text-right tabular-nums transition-colors cursor-text"
             >
-              {typeof displayVal === 'number'
-                ? Number.isInteger(step)
-                  ? displayVal
-                  : displayVal.toFixed(2)
-                : displayVal}
+              {formatSliderValue(displayVal, step)}
               {unit}
             </button>
           )}
           {isChanged && (
             <button
+              type="button"
               onClick={() => onReset(paramKey, defaultValue)}
-              title="Reset to default"
-              className="text-neutral-500 hover:text-cyan-400 text-[10px] p-0.5 rounded transition-colors"
+              title="Reset parameter to default"
+              className="text-neutral-500 hover:text-cyan-400 p-1 rounded transition-colors"
             >
-              ↺
+              <RotateCcw className="w-2.5 h-2.5" />
             </button>
           )}
         </div>
@@ -308,13 +978,19 @@ function ControlSlider({
   )
 }
 
-export default memo(function WireframeController() {
+export default memo(function WireframeController({ isInView = true }) {
   const {
     leftConfig,
     rightConfig,
+    animationSpeeds,
     linkSides,
     activeSideTab,
+    setSideMode,
+    activePresetKey,
     updateParam,
+    updateAnimationSpeed,
+    resetAnimationSpeeds,
+    resetParams,
     applyPreset,
     resetToDefaults,
     saveToLocalStorage,
@@ -322,109 +998,200 @@ export default memo(function WireframeController() {
     loadCustomJson,
   } = useWireframeConfig()
 
-  const [isOpen, setIsOpen] = useState(true)
-  const [activeCategory, setActiveCategory] = useState('dimensions')
-  const [copyFeedback, setCopyFeedback] = useState(false)
+  // Start in sleek Minimize Mode by default so the Contact scene remains unobstructed on load
+  const [isOpen, setIsOpen] = useState(false)
+  const [activeCategory, setActiveCategory] = useState('structure')
+  const [collapsedSections, setCollapsedSections] = useState({})
+  const [copyStatus, setCopyStatus] = useState(null) // null | 'copied' | 'error'
   const [saveFeedback, setSaveFeedback] = useState(false)
   const [pasteInput, setPasteInput] = useState('')
-  const [pasteError, setPasteError] = useState(null)
+  const [pasteStatus, setPasteStatus] = useState(null) // null | { type: 'error' | 'success', message: string }
 
-  // ── PAUSE / FREEZE ANIMATION STATE ──
-  const [isPaused, setIsPaused] = useState(() => isWaveAnimationPaused)
-  const [freezeTime, setFreezeTime] = useState(0)
+  const copyTimerRef = useRef(null)
+  const saveTimerRef = useRef(null)
+  const pasteTimerRef = useRef(null)
 
   useEffect(() => {
-    const handlePauseChange = (e) => {
-      setIsPaused(Boolean(e.detail?.paused))
+    return () => {
+      clearTimeout(copyTimerRef.current)
+      clearTimeout(saveTimerRef.current)
+      clearTimeout(pasteTimerRef.current)
     }
-    const handleSeekChange = (e) => {
-      if (typeof e.detail?.time === 'number') {
-        setFreezeTime(e.detail.time)
+  }, [])
+
+  // ── SEPARATE PAUSE / FREEZE ANIMATION STATES (Waves vs Neural Network) ──
+  const [isWavePaused, setIsWavePaused] = useState(() => isWaveAnimationPaused)
+  const [waveFreezeTime, setWaveFreezeTime] = useState(
+    () => currentWaveAnimationTime % (FLOW_PERIOD || 4.0)
+  )
+  const [isNeuralPaused, setIsNeuralPaused] = useState(() => isNeuralAnimationPaused)
+  const [neuralFreezeTime, setNeuralFreezeTime] = useState(
+    () => currentNeuralAnimationTime % (SIGNAL_CYCLE_SECONDS || 24.0)
+  )
+
+  useEffect(() => {
+    const wavePeriod = FLOW_PERIOD || 4.0
+    const neuralPeriod = SIGNAL_CYCLE_SECONDS || 24.0
+
+    const handleWavePauseChange = (e) => {
+      const paused = Boolean(e.detail?.paused)
+      setIsWavePaused(paused)
+      if (paused && typeof e.detail?.time === 'number') {
+        setWaveFreezeTime(e.detail.time % wavePeriod)
       }
     }
-    window.addEventListener('wave-animation-pause-change', handlePauseChange)
-    window.addEventListener('wave-animation-seek', handleSeekChange)
+    const handleWaveSeekChange = (e) => {
+      if (typeof e.detail?.time === 'number') {
+        setWaveFreezeTime(e.detail.time % wavePeriod)
+      }
+    }
+    const handleNeuralPauseChange = (e) => {
+      const paused = Boolean(e.detail?.paused)
+      setIsNeuralPaused(paused)
+      if (paused && typeof e.detail?.time === 'number') {
+        setNeuralFreezeTime(e.detail.time % neuralPeriod)
+      }
+    }
+    const handleNeuralSeekChange = (e) => {
+      if (typeof e.detail?.time === 'number') {
+        setNeuralFreezeTime(e.detail.time % neuralPeriod)
+      }
+    }
+
+    window.addEventListener('wave-animation-pause-change', handleWavePauseChange)
+    window.addEventListener('wave-animation-seek', handleWaveSeekChange)
+    window.addEventListener('neural-animation-pause-change', handleNeuralPauseChange)
+    window.addEventListener('neural-animation-seek', handleNeuralSeekChange)
     return () => {
-      window.removeEventListener('wave-animation-pause-change', handlePauseChange)
-      window.removeEventListener('wave-animation-seek', handleSeekChange)
+      window.removeEventListener('wave-animation-pause-change', handleWavePauseChange)
+      window.removeEventListener('wave-animation-seek', handleWaveSeekChange)
+      window.removeEventListener('neural-animation-pause-change', handleNeuralPauseChange)
+      window.removeEventListener('neural-animation-seek', handleNeuralSeekChange)
     }
   }, [])
 
-  const togglePause = useCallback(() => {
-    setIsPaused((prev) => {
-      const next = !prev
-      setWaveAnimationPaused(next)
-      return next
-    })
-  }, [])
+  const toggleWavePause = useCallback(() => {
+    const next = !isWavePaused
+    setIsWavePaused(next)
+    setWaveAnimationPaused(next)
+  }, [isWavePaused])
 
-  const handleSeek = useCallback((time) => {
-    const t = Math.max(0, Math.min(FLOW_PERIOD || 4.0, Number(time)))
-    setFreezeTime(t)
+  const handleWaveSeek = useCallback((time) => {
+    const period = FLOW_PERIOD || 4.0
+    const t = Math.max(0, Math.min(period, Number(time)))
+    setWaveFreezeTime(t)
     seekWaveAnimationTime(t)
   }, [])
 
-  // ── DRAGGABLE PANEL POSITION STATE ──
-  const [panelPos, setPanelPos] = useState(null) // null = default bottom-right
+  const toggleNeuralPause = useCallback(() => {
+    const next = !isNeuralPaused
+    setIsNeuralPaused(next)
+    setNeuralAnimationPaused(next)
+  }, [isNeuralPaused])
+
+  const handleNeuralSeek = useCallback((time) => {
+    const period = SIGNAL_CYCLE_SECONDS || 24.0
+    const t = Math.max(0, Math.min(period, Number(time)))
+    setNeuralFreezeTime(t)
+    seekNeuralAnimationTime(t)
+  }, [])
+
+  // ── DRAGGABLE PANEL & PILL POSITION STATE ──
+  const [panelPos, setPanelPos] = useState(null) // null = docked bottom-left
   const [isDraggingPanel, setIsDraggingPanel] = useState(false)
   const panelRef = useRef(null)
+  const pillRef = useRef(null)
+  const pillDragMovedRef = useRef(false)
   const dragStartRef = useRef({ startMouseX: 0, startMouseY: 0, startPanelX: 0, startPanelY: 0 })
 
   // ── RESIZABLE PANEL ──
   const [panelWidth, setPanelWidth] = useState(390)
   const [panelHeight, setPanelHeight] = useState(null) // null = auto
   const isResizingRef = useRef(false)
-  const resizeStartRef = useRef({ mx: 0, my: 0, w: 390, h: 0 })
+  const resizeStartRef = useRef({ mx: 0, my: 0, w: 390, h: 520, left: 0, top: 0 })
 
   const handleResizePointerDown = useCallback((e) => {
     e.stopPropagation()
     e.preventDefault()
     isResizingRef.current = true
     const rect = panelRef.current?.getBoundingClientRect()
+    const anchorX = panelPos ? panelPos.x : (rect ? rect.left : 16)
+    const anchorY = panelPos ? panelPos.y : (rect ? rect.top : 100)
+
     if (!panelPos && rect) {
       setPanelPos({ x: rect.left, y: rect.top })
     }
+
     resizeStartRef.current = {
       mx: e.clientX,
       my: e.clientY,
       w: rect ? rect.width : panelWidth,
       h: rect ? rect.height : 520,
+      left: anchorX,
+      top: anchorY,
     }
+
     const onMove = (ev) => {
       if (!isResizingRef.current) return
       const dw = ev.clientX - resizeStartRef.current.mx
       const dh = ev.clientY - resizeStartRef.current.my
-      setPanelWidth(Math.max(300, Math.min(620, resizeStartRef.current.w + dw)))
-      setPanelHeight(Math.max(260, Math.min(window.innerHeight - 40, resizeStartRef.current.h + dh)))
+      const maxAvailableW = Math.max(300, Math.min(620, window.innerWidth - resizeStartRef.current.left - 12))
+      const maxAvailableH = Math.max(280, window.innerHeight - resizeStartRef.current.top - 12)
+      setPanelWidth(Math.max(300, Math.min(maxAvailableW, resizeStartRef.current.w + dw)))
+      setPanelHeight(Math.max(280, Math.min(maxAvailableH, resizeStartRef.current.h + dh)))
     }
-    const onUp = () => {
+
+    const onEnd = () => {
       isResizingRef.current = false
       window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointerup', onEnd)
+      window.removeEventListener('pointercancel', onEnd)
     }
+
     window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointerup', onEnd)
+    window.addEventListener('pointercancel', onEnd)
   }, [panelPos, panelWidth])
 
   // Inject scrollbar style once
-  useEffect(() => { injectScrollbarStyle() }, [])
+  useEffect(() => {
+    injectScrollbarStyle()
+  }, [])
 
   const scrollContainerRef = useRef(null)
-  const tabsContainerRef = useRef(null)
 
-  // Auto-scroll active tab button into center view
+  // Auto-scroll active tab button into view when switching tabs
   useEffect(() => {
-    if (!tabsContainerRef.current) return
-    const activeBtn = tabsContainerRef.current.querySelector(`[data-tab-id="${activeCategory}"]`)
+    if (!isOpen || !panelRef.current) return
+    const activeBtn = panelRef.current.querySelector(`[data-tab-id="${activeCategory}"]`)
     if (activeBtn) {
       activeBtn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
     }
-  }, [activeCategory])
+  }, [activeCategory, isOpen])
+
+  // Keep floating position clamped inside viewport on window resize
+  useEffect(() => {
+    if (!panelPos) return
+    const handleViewportResize = () => {
+      const el = isOpen ? panelRef.current : pillRef.current
+      const w = el ? el.offsetWidth : (isOpen ? panelWidth : 240)
+      const h = el ? el.offsetHeight : (isOpen ? (panelHeight || 520) : 44)
+      setPanelPos((prev) => (prev ? clampPositionToViewport(prev.x, prev.y, w, h) : null))
+    }
+    window.addEventListener('resize', handleViewportResize)
+    return () => window.removeEventListener('resize', handleViewportResize)
+  }, [panelPos, isOpen, panelWidth, panelHeight])
 
   // ── MOUSE WHEEL & LENIS SCROLL CONTROL ──
-  // Pauses Lenis page scroll when mouse enters controller panel.
-  // Routes wheel events to active horizontal containers, code blocks, or main controls body.
+  // Re-binds cleanly whenever expanded state or section visibility changes.
   useEffect(() => {
+    if (!isOpen || !isInView) {
+      if (window.lenis && typeof window.lenis.start === 'function') {
+        window.lenis.start()
+      }
+      return
+    }
+
     const panel = panelRef.current
     if (!panel) return
 
@@ -440,29 +1207,11 @@ export default memo(function WireframeController() {
       }
     }
 
-    panel.addEventListener('mouseenter', handleMouseEnter)
-    panel.addEventListener('mouseleave', handleMouseLeave)
-
-    return () => {
-      panel.removeEventListener('mouseenter', handleMouseEnter)
-      panel.removeEventListener('mouseleave', handleMouseLeave)
-      if (window.lenis && typeof window.lenis.start === 'function') {
-        window.lenis.start()
-      }
-    }
-  }, [])
-
-  useEffect(() => {
-    const panel = panelRef.current
-    if (!panel) return
-
     const handleWheel = (e) => {
-      // 1. If mouse is over a designated horizontal scroll container, let its listener handle it
       if (e.target.closest('[data-scroll-x="true"]')) {
         return
       }
 
-      // 2. If mouse is over a pre or textarea, let its native or local scroll work
       const textBlock = e.target.closest('pre, textarea')
       if (textBlock) {
         if (Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey) {
@@ -477,7 +1226,6 @@ export default memo(function WireframeController() {
         }
       }
 
-      // 3. Otherwise, smoothly scroll the main controls container vertically
       if (scrollContainerRef.current) {
         e.stopPropagation()
         e.preventDefault()
@@ -485,12 +1233,63 @@ export default memo(function WireframeController() {
       }
     }
 
+    panel.addEventListener('mouseenter', handleMouseEnter)
+    panel.addEventListener('mouseleave', handleMouseLeave)
     panel.addEventListener('wheel', handleWheel, { passive: false })
-    return () => panel.removeEventListener('wheel', handleWheel)
-  }, [])
+
+    return () => {
+      panel.removeEventListener('mouseenter', handleMouseEnter)
+      panel.removeEventListener('mouseleave', handleMouseLeave)
+      panel.removeEventListener('wheel', handleWheel)
+      if (window.lenis && typeof window.lenis.start === 'function') {
+        window.lenis.start()
+      }
+    }
+  }, [isOpen, isInView])
 
   // Current config being edited
-  const currentConfig = linkSides || activeSideTab === 'left' ? leftConfig : rightConfig
+  const currentConfig = linkSides
+    ? leftConfig
+    : (activeSideTab === 'right' ? rightConfig : leftConfig)
+
+  const speedModifiedCount = useMemo(
+    () =>
+      SPEED_KEYS.reduce(
+        (acc, k) =>
+          acc + (Math.abs((animationSpeeds?.[k] ?? DEFAULT_ANIMATION_SPEEDS[k]) - DEFAULT_ANIMATION_SPEEDS[k]) > 0.001 ? 1 : 0),
+        0
+      ),
+    [animationSpeeds]
+  )
+
+  const totalModifiedCount = useMemo(() => {
+    const leftEdits = ALL_PARAM_KEYS.reduce((acc, k) => acc + (isParamModified(leftConfig, k) ? 1 : 0), 0)
+    const wingEdits = linkSides
+      ? leftEdits
+      : leftEdits + ALL_PARAM_KEYS.reduce((acc, k) => acc + (isParamModified(rightConfig, k) ? 1 : 0), 0)
+    return wingEdits + speedModifiedCount
+  }, [leftConfig, rightConfig, linkSides, speedModifiedCount])
+
+  // Live modification counts across all params + speeds and per tab
+  const modifiedCount = useMemo(
+    () =>
+      ALL_PARAM_KEYS.reduce((acc, k) => acc + (isParamModified(currentConfig, k) ? 1 : 0), 0) +
+      speedModifiedCount,
+    [currentConfig, speedModifiedCount]
+  )
+
+  const tabModifiedCounts = useMemo(() => {
+    const counts = {}
+    for (const [tabId, keys] of Object.entries(TAB_KEYS_MAP)) {
+      counts[tabId] = keys.reduce((acc, k) => acc + (isParamModified(currentConfig, k) ? 1 : 0), 0)
+    }
+    counts.speed = speedModifiedCount
+    return counts
+  }, [currentConfig, speedModifiedCount])
+
+  const handleSpeedReset = useCallback((key) => {
+    resetAnimationSpeeds([key])
+  }, [resetAnimationSpeeds])
 
   const handleSliderChange = useCallback((key, val) => {
     updateParam(key, val)
@@ -500,40 +1299,49 @@ export default memo(function WireframeController() {
     updateParam(key, defaultVal)
   }, [updateParam])
 
+  const toggleSectionCollapse = useCallback((sectionId) => {
+    setCollapsedSections((prev) => ({ ...prev, [sectionId]: !prev[sectionId] }))
+  }, [])
+
   const handleCopy = useCallback(async () => {
     const success = await copyConfigJson()
-    if (success) {
-      setCopyFeedback(true)
-      setTimeout(() => setCopyFeedback(false), 2200)
-    }
+    clearTimeout(copyTimerRef.current)
+    setCopyStatus(success ? 'copied' : 'error')
+    copyTimerRef.current = setTimeout(() => setCopyStatus(null), 2200)
   }, [copyConfigJson])
 
   const handleSave = useCallback(() => {
     const success = saveToLocalStorage()
     if (success) {
+      clearTimeout(saveTimerRef.current)
       setSaveFeedback(true)
-      setTimeout(() => setSaveFeedback(false), 2200)
+      saveTimerRef.current = setTimeout(() => setSaveFeedback(false), 2200)
     }
   }, [saveToLocalStorage])
 
   const handleLoadJson = useCallback(() => {
     if (!pasteInput.trim()) return
     const success = loadCustomJson(pasteInput)
+    clearTimeout(pasteTimerRef.current)
     if (success) {
-      setPasteError(null)
       setPasteInput('')
+      setPasteStatus({ type: 'success', message: 'Configuration applied successfully.' })
+      pasteTimerRef.current = setTimeout(() => setPasteStatus(null), 2500)
     } else {
-      setPasteError('Invalid JSON format. Please verify structure.')
+      setPasteStatus({
+        type: 'error',
+        message: 'Invalid JSON or no recognized wave parameters found.',
+      })
     }
   }, [pasteInput, loadCustomJson])
 
-  // ── HEADER DRAG HANDLER (Move controller anywhere) ──
+  // ── HEADER DRAG HANDLER (Expanded mode) ──
   const handleHeaderPointerDown = (e) => {
     if (e.target.closest('button') || e.target.closest('input')) return
     e.preventDefault()
 
     const rect = panelRef.current?.getBoundingClientRect()
-    const currentX = panelPos ? panelPos.x : (rect ? rect.left : window.innerWidth - 410)
+    const currentX = panelPos ? panelPos.x : (rect ? rect.left : 24)
     const currentY = panelPos ? panelPos.y : (rect ? rect.top : window.innerHeight - 560)
 
     dragStartRef.current = {
@@ -555,68 +1363,202 @@ export default memo(function WireframeController() {
       const newX = dragStartRef.current.startPanelX + deltaX
       const newY = dragStartRef.current.startPanelY + deltaY
 
-      // Clamp within viewport
-      const panelWidth = panelRef.current ? panelRef.current.offsetWidth : 390
-      const panelHeight = panelRef.current ? panelRef.current.offsetHeight : 520
-      const clampedX = Math.max(10, Math.min(window.innerWidth - panelWidth - 10, newX))
-      const clampedY = Math.max(10, Math.min(window.innerHeight - panelHeight - 10, newY))
-
-      setPanelPos({ x: clampedX, y: clampedY })
+      const w = panelRef.current ? panelRef.current.offsetWidth : 390
+      const h = panelRef.current ? panelRef.current.offsetHeight : 520
+      setPanelPos(clampPositionToViewport(newX, newY, w, h))
     }
 
-    const handlePointerUp = () => {
+    const handlePointerEnd = () => {
       setIsDraggingPanel(false)
     }
 
     window.addEventListener('pointermove', handlePointerMove)
-    window.addEventListener('pointerup', handlePointerUp)
+    window.addEventListener('pointerup', handlePointerEnd)
+    window.addEventListener('pointercancel', handlePointerEnd)
+    window.addEventListener('blur', handlePointerEnd)
     return () => {
       window.removeEventListener('pointermove', handlePointerMove)
-      window.removeEventListener('pointerup', handlePointerUp)
+      window.removeEventListener('pointerup', handlePointerEnd)
+      window.removeEventListener('pointercancel', handlePointerEnd)
+      window.removeEventListener('blur', handlePointerEnd)
     }
   }, [isDraggingPanel])
 
-  // If collapsed: Sleek minimized floating pill
+  // ── MINIMIZED PILL DRAG + EXPAND HANDLERS ──
+  const handlePillPointerDown = (e) => {
+    if (e.button !== 0 || e.target.closest('[data-pill-action]')) return
+    const rect = pillRef.current?.getBoundingClientRect()
+    if (!rect) return
+
+    pillDragMovedRef.current = false
+    const startX = e.clientX
+    const startY = e.clientY
+    const originX = panelPos ? panelPos.x : rect.left
+    const originY = panelPos ? panelPos.y : rect.top
+    const pillW = rect.width
+    const pillH = rect.height
+
+    const onMove = (ev) => {
+      const dx = ev.clientX - startX
+      const dy = ev.clientY - startY
+      if (!pillDragMovedRef.current && Math.hypot(dx, dy) > 4) {
+        pillDragMovedRef.current = true
+      }
+      if (pillDragMovedRef.current) {
+        setPanelPos(clampPositionToViewport(originX + dx, originY + dy, pillW, pillH))
+      }
+    }
+
+    const onEnd = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onEnd)
+      window.removeEventListener('pointercancel', onEnd)
+      if (pillDragMovedRef.current) {
+        setTimeout(() => {
+          pillDragMovedRef.current = false
+        }, 0)
+      }
+    }
+
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onEnd)
+    window.addEventListener('pointercancel', onEnd)
+  }
+
+  const handleExpandFromMinimized = useCallback(() => {
+    if (pillDragMovedRef.current) {
+      pillDragMovedRef.current = false
+      return
+    }
+    if (panelPos && typeof window !== 'undefined') {
+      const estW = Math.min(panelWidth, window.innerWidth * 0.9)
+      const estH = panelHeight || Math.min(620, window.innerHeight - 36)
+      setPanelPos(clampPositionToViewport(panelPos.x, panelPos.y, estW, estH))
+    }
+    setIsOpen(true)
+  }, [panelPos, panelWidth, panelHeight])
+
+  const handleMinimize = useCallback(() => {
+    if (panelPos && typeof window !== 'undefined') {
+      setPanelPos((prev) => (prev ? clampPositionToViewport(prev.x, prev.y, 260, 44) : null))
+    }
+    setIsOpen(false)
+  }, [panelPos])
+
+  const visibilityClass = isInView
+    ? 'opacity-100 pointer-events-auto translate-y-0'
+    : 'opacity-0 pointer-events-none translate-y-2'
+
+  const anyPaused = isWavePaused || isNeuralPaused
+  const pausedStatusLabel =
+    isWavePaused && isNeuralPaused
+      ? 'All Paused'
+      : isWavePaused
+        ? 'Waves Paused'
+        : isNeuralPaused
+          ? 'Neural Paused'
+          : null
+
+  // ── MINIMIZED MODE (Sleek floating pill docked bottom-left, clear of right FABs) ──
   if (!isOpen) {
     return (
       <div
-        style={
-          panelPos
+        ref={pillRef}
+        onPointerDown={handlePillPointerDown}
+        style={{
+          touchAction: 'none',
+          ...(panelPos
             ? {
               left: `${panelPos.x}px`,
               top: `${panelPos.y}px`,
               right: 'auto',
               bottom: 'auto',
             }
-            : undefined
-        }
-        className="fixed bottom-6 right-6 z-50 pointer-events-auto select-none"
+            : {}),
+        }}
+        className={`fixed ${!panelPos ? 'bottom-6 left-4 md:bottom-8 md:left-8' : ''} z-50 max-w-[92vw] select-none transition-[opacity,transform] duration-200 ${visibilityClass}`}
       >
-        <button
-          onClick={() => setIsOpen(true)}
+        <div
           style={{
-            borderColor: 'var(--border-glow)',
-            boxShadow: '0 8px 32px var(--accent-glow)',
+            borderColor: anyPaused ? 'rgba(245, 158, 11, 0.45)' : 'var(--border-glow)',
+            boxShadow: anyPaused
+              ? '0 8px 32px rgba(245, 158, 11, 0.2)'
+              : '0 8px 32px var(--accent-glow)',
           }}
-          className="group flex items-center gap-2.5 px-4 py-2.5 rounded-full bg-neutral-950/85 backdrop-blur-xl border text-white hover:brightness-110 transition-all duration-300"
+          className="flex items-center rounded-full bg-neutral-950/90 backdrop-blur-xl border text-white overflow-hidden"
         >
-          <span className="relative flex h-2.5 w-2.5">
-            <span
-              className="animate-ping absolute inline-flex h-full w-full rounded-full opacity-75"
-              style={{ backgroundColor: 'var(--accent-hover)' }}
-            />
-            <span
-              className="relative inline-flex rounded-full h-2.5 w-2.5"
-              style={{ backgroundColor: 'var(--accent)' }}
-            />
-          </span>
-          <span className="text-xs font-medium tracking-wide text-neutral-200 group-hover:text-white">
-            🎛️ Wireframe Ribbon Controls
-          </span>
-        </button>
+          {/* First button is always the primary expand control */}
+          <button
+            type="button"
+            onClick={handleExpandFromMinimized}
+            title="Expand Side Ribbon Controls (drag pill to reposition)"
+            className="group flex items-center gap-2 pl-3.5 pr-2.5 py-2 text-left hover:bg-white/[0.06] transition-colors cursor-pointer min-w-0"
+          >
+            <span className="relative flex h-2.5 w-2.5 shrink-0">
+              {!anyPaused && (
+                <span
+                  className="animate-ping absolute inline-flex h-full w-full rounded-full opacity-75"
+                  style={{ backgroundColor: 'var(--accent-hover)' }}
+                />
+              )}
+              <span
+                className="relative inline-flex rounded-full h-2.5 w-2.5"
+                style={{ backgroundColor: anyPaused ? '#f59e0b' : 'var(--accent)' }}
+              />
+            </span>
+            <span className="text-xs font-medium tracking-wide text-neutral-200 group-hover:text-white whitespace-nowrap truncate">
+              Side Ribbon Controls
+            </span>
+            {pausedStatusLabel && (
+              <span className="hidden sm:inline-block px-1.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 text-[9px] font-mono text-amber-300 shrink-0">
+                {pausedStatusLabel}
+              </span>
+            )}
+            {modifiedCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-500/35 text-[9px] font-mono text-cyan-300 shrink-0">
+                {modifiedCount}
+              </span>
+            )}
+            <ArrowUpRight className="w-3.5 h-3.5 text-neutral-400 group-hover:text-cyan-300 transition-colors shrink-0" />
+          </button>
+
+          {/* Separate inline Pause/Resume buttons for Waves and Neural Network */}
+          <button
+            type="button"
+            data-pill-action="wave"
+            onClick={toggleWavePause}
+            title={isWavePaused ? 'Resume waves animation' : 'Pause waves animation'}
+            aria-label={isWavePaused ? 'Resume waves animation' : 'Pause waves animation'}
+            className={`px-2.5 py-2 border-l border-white/10 inline-flex items-center gap-1 text-[10px] font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0 ${isWavePaused
+              ? 'text-amber-300 bg-amber-500/15 hover:bg-amber-500/25'
+              : 'text-neutral-300 hover:text-white hover:bg-white/[0.06]'
+              }`}
+          >
+            {isWavePaused ? <Play className="w-2.5 h-2.5 fill-current" /> : <Pause className="w-2.5 h-2.5" />}
+            <span>Waves</span>
+          </button>
+
+          <button
+            type="button"
+            data-pill-action="neural"
+            onClick={toggleNeuralPause}
+            title={isNeuralPaused ? 'Resume neural network animation' : 'Pause neural network animation'}
+            aria-label={isNeuralPaused ? 'Resume neural network animation' : 'Pause neural network animation'}
+            className={`px-2.5 pr-3 py-2 border-l border-white/10 inline-flex items-center gap-1 text-[10px] font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0 ${isNeuralPaused
+              ? 'text-amber-300 bg-amber-500/15 hover:bg-amber-500/25'
+              : 'text-neutral-300 hover:text-white hover:bg-white/[0.06]'
+              }`}
+          >
+            {isNeuralPaused ? <Play className="w-2.5 h-2.5 fill-current" /> : <Pause className="w-2.5 h-2.5" />}
+            <span>Neural</span>
+          </button>
+        </div>
       </div>
     )
   }
+
+  // ── EXPANDED MODE ──
+  const activeTabSchema = CONTROLLER_TABS.find((t) => t.id === activeCategory)
 
   return (
     <div
@@ -631,185 +1573,290 @@ export default memo(function WireframeController() {
             right: 'auto',
             bottom: 'auto',
             width: `${panelWidth}px`,
+            maxHeight: panelHeight ? `${panelHeight}px` : 'min(620px, calc(100vh - 32px))',
             ...(panelHeight ? { height: `${panelHeight}px` } : {}),
           }
           : {
             width: `${panelWidth}px`,
+            maxHeight: panelHeight ? `${panelHeight}px` : 'min(620px, calc(100vh - 48px))',
             ...(panelHeight ? { height: `${panelHeight}px` } : {}),
           }
       }
-      className={`fixed ${!panelPos ? 'bottom-4 right-4 md:bottom-6 md:right-6' : ''} z-50 max-w-[90vw] flex flex-col bg-neutral-950/92 backdrop-blur-2xl border border-white/10 rounded-2xl shadow-[0_12px_48px_rgba(0,0,0,0.85)] text-white overflow-hidden pointer-events-auto select-none font-sans transition-shadow ${isDraggingPanel ? 'shadow-[0_20px_60px_rgba(0,200,255,0.25)] border-cyan-500/40' : ''
+      className={`fixed ${!panelPos ? 'bottom-6 left-4 md:bottom-8 md:left-8' : ''} z-50 max-w-[92vw] flex flex-col bg-neutral-950/92 backdrop-blur-2xl border border-white/10 rounded-2xl shadow-[0_12px_48px_rgba(0,0,0,0.85)] text-white overflow-hidden select-none font-sans transition-[opacity,transform,box-shadow] duration-200 ${visibilityClass} ${isDraggingPanel ? 'shadow-[0_20px_60px_rgba(0,200,255,0.25)] border-cyan-500/40' : ''
         }`}
     >
       {/* ── DRAGGABLE HEADER ── */}
       <div
         onPointerDown={handleHeaderPointerDown}
-        className={`flex items-center justify-between px-3.5 py-2.5 border-b border-white/10 bg-white/[0.03] cursor-grab active:cursor-grabbing select-none ${isDraggingPanel ? 'bg-cyan-500/10' : ''
+        onDoubleClick={(e) => {
+          if (!e.target.closest('button') && !e.target.closest('input')) handleMinimize()
+        }}
+        style={{ touchAction: 'none' }}
+        className={`flex items-center justify-between px-3.5 py-2.5 border-b border-white/10 bg-white/[0.03] cursor-grab active:cursor-grabbing select-none shrink-0 ${isDraggingPanel ? 'bg-cyan-500/10' : ''
           }`}
-        title="Click and drag anywhere on this header to move the window"
+        title="Drag header to move · Double-click to minimize"
       >
-        <div className="flex items-center gap-2">
-          <span className="text-neutral-400 text-xs tracking-tighter font-mono font-bold" title="Drag Handle">
-            ⋮⋮
-          </span>
-          <span className="text-sm">🎛️</span>
-          <div>
-            <h3 className="text-xs font-semibold tracking-wide text-white flex items-center gap-1.5">
-              Side Ribbon Controls
+        <div className="flex items-center gap-2 min-w-0">
+          <GripVertical className="w-3.5 h-3.5 text-neutral-500 shrink-0" title="Drag Handle" />
+          <div className="min-w-0">
+            <h3 className="text-xs font-semibold tracking-wide text-white flex items-center gap-1.5 truncate">
+              <span>Side Ribbon Controls</span>
               {panelPos && (
-                <span className="text-[9px] text-cyan-400 font-normal px-1 py-0.2 rounded bg-cyan-950 border border-cyan-800/40">
+                <span className="text-[9px] text-cyan-400 font-normal px-1.5 py-0.2 rounded bg-cyan-950 border border-cyan-800/40">
                   Floating
                 </span>
               )}
             </h3>
-            <p className="text-[10px] text-neutral-400 leading-none">Drag header · resize corner ↘</p>
+            <p className="text-[10px] text-neutral-400 leading-none mt-0.5 truncate">
+              Drag header · Resize corner · {ALL_PARAM_KEYS.length + SPEED_KEYS.length} controls
+            </p>
           </div>
         </div>
-        <div className="flex items-center gap-1">
-          <button
-            onClick={togglePause}
-            className={`text-[10px] px-2 py-0.5 rounded font-medium flex items-center gap-1 transition-all border ${isPaused
-              ? 'bg-amber-500/20 text-amber-300 border-amber-500/50 shadow-[0_0_12px_rgba(245,158,11,0.3)] animate-pulse'
-              : 'bg-white/5 hover:bg-white/10 text-neutral-300 hover:text-white border-white/10'
-              }`}
-            title={isPaused ? 'Resume wave animation' : 'Pause wave animation to adjust parameters'}
-          >
-            <span>{isPaused ? '▶' : '⏸'}</span>
-            <span>{isPaused ? 'Resume' : 'Pause'}</span>
-          </button>
+        <div className="flex items-center gap-1 shrink-0">
           {panelPos && (
             <button
+              type="button"
               onClick={() => setPanelPos(null)}
-              className="text-[10px] px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/10 text-neutral-400 hover:text-white transition-colors border border-white/10"
-              title="Snap back to default corner"
+              className="text-[10px] px-1.5 py-1 rounded bg-white/5 hover:bg-white/10 text-neutral-400 hover:text-white transition-colors border border-white/10 inline-flex items-center gap-1"
+              title="Dock back to bottom-left corner"
             >
-              ↺ Corner
+              <RotateCcw className="w-2.5 h-2.5" />
+              <span>Dock</span>
+            </button>
+          )}
+          {(panelWidth !== 390 || panelHeight !== null) && (
+            <button
+              type="button"
+              onClick={() => {
+                setPanelWidth(390)
+                setPanelHeight(null)
+              }}
+              className="p-1 rounded bg-white/5 hover:bg-white/10 text-neutral-400 hover:text-white transition-colors border border-white/10 inline-flex items-center justify-center"
+              title="Reset panel size"
+            >
+              <Maximize2 className="w-2.5 h-2.5" />
             </button>
           )}
           <button
-            onClick={() => { setPanelWidth(390); setPanelHeight(null) }}
-            className="text-[10px] px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/10 text-neutral-400 hover:text-white transition-colors border border-white/10"
-            title="Reset panel size"
+            type="button"
+            onClick={handleMinimize}
+            className="w-6 h-6 flex items-center justify-center rounded-md hover:bg-white/10 text-neutral-400 hover:text-white transition-colors"
+            title="Minimize to pill"
+            aria-label="Minimize controller"
           >
-            ⊡
-          </button>
-          <button
-            onClick={() => setIsOpen(false)}
-            className="w-6 h-6 flex items-center justify-center rounded-md hover:bg-white/10 text-neutral-400 hover:text-white text-xs transition-colors"
-            title="Minimize controller"
-          >
-            _
+            <Minus className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
 
-      {/* ── PAUSE / FREEZE PHASE SCRUBBER (Active when paused) ── */}
-      {isPaused && (
-        <div className="px-3 py-1.5 border-b border-amber-500/30 bg-amber-950/30 flex items-center justify-between text-[11px] gap-2">
-          <div className="flex items-center gap-1.5 text-amber-300 font-medium shrink-0">
-            <span>⏸</span>
-            <span>Frozen at {freezeTime.toFixed(2)}s</span>
+      {/* ── SEPARATE ANIMATION PLAYBACK BAR (Waves & Neural Network) ── */}
+      <div className="px-3 py-1.5 border-b border-white/10 bg-white/[0.02] flex items-center justify-between gap-2 shrink-0">
+        <span className="text-[10px] font-medium uppercase tracking-wider text-neutral-400 shrink-0">
+          Playback
+        </span>
+        <div className="flex items-center gap-1.5 flex-1 justify-end">
+          <button
+            type="button"
+            data-pause-control="waves"
+            onClick={toggleWavePause}
+            className={`text-[10px] px-2.5 py-1 rounded-md font-medium inline-flex items-center gap-1.5 transition-all border ${isWavePaused
+              ? 'bg-amber-500/20 text-amber-300 border-amber-500/50 shadow-[0_0_10px_rgba(245,158,11,0.22)]'
+              : 'bg-white/5 hover:bg-white/10 text-neutral-200 hover:text-white border-white/10'
+              }`}
+            title={isWavePaused ? 'Resume wave ribbon motion' : 'Pause wave ribbon motion'}
+          >
+            {isWavePaused ? <Play className="w-2.5 h-2.5 fill-current" /> : <Pause className="w-2.5 h-2.5" />}
+            <span>{isWavePaused ? 'Resume Waves' : 'Pause Waves'}</span>
+          </button>
+          <button
+            type="button"
+            data-pause-control="neural"
+            onClick={toggleNeuralPause}
+            className={`text-[10px] px-2.5 py-1 rounded-md font-medium inline-flex items-center gap-1.5 transition-all border ${isNeuralPaused
+              ? 'bg-amber-500/20 text-amber-300 border-amber-500/50 shadow-[0_0_10px_rgba(245,158,11,0.22)]'
+              : 'bg-white/5 hover:bg-white/10 text-neutral-200 hover:text-white border-white/10'
+              }`}
+            title={isNeuralPaused ? 'Resume neural network drift & signals' : 'Pause neural network drift & signals'}
+          >
+            {isNeuralPaused ? <Play className="w-2.5 h-2.5 fill-current" /> : <Pause className="w-2.5 h-2.5" />}
+            <span>{isNeuralPaused ? 'Resume Neural' : 'Pause Neural'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* ── WAVES FREEZE PHASE SCRUBBER (Active when waves are paused) ── */}
+      {isWavePaused && (
+        <div
+          data-scrubber="waves"
+          className="px-3 py-1.5 border-b border-amber-500/25 bg-amber-950/25 flex items-center justify-between text-[11px] gap-2 shrink-0"
+        >
+          <div className="flex items-center gap-1.5 text-amber-300 font-medium shrink-0 tabular-nums">
+            <Pause className="w-2.5 h-2.5" />
+            <span className="text-[10px]">Waves {waveFreezeTime.toFixed(2)}s</span>
           </div>
-          <div className="flex items-center gap-1.5 flex-1 max-w-[190px]">
+          <div className="flex items-center flex-1 max-w-[160px]">
             <input
               type="range"
               min={0}
-              max={4.0}
+              max={FLOW_PERIOD || 4.0}
               step={0.05}
-              value={freezeTime}
-              onChange={(e) => handleSeek(parseFloat(e.target.value))}
+              value={waveFreezeTime}
+              onChange={(e) => handleWaveSeek(parseFloat(e.target.value))}
               className="w-full accent-amber-400 cursor-pointer h-1.5 bg-white/20 rounded"
-              title="Scrub frozen wave phase (0.0s to 4.0s)"
+              title={`Scrub frozen wave phase (0.0s to ${(FLOW_PERIOD || 4.0).toFixed(1)}s)`}
             />
           </div>
           <div className="flex items-center gap-1 shrink-0">
-            <button
-              onClick={() => handleSeek(0)}
-              className="px-1.5 py-0.5 rounded text-[10px] bg-white/10 hover:bg-white/20 text-neutral-200 transition-colors"
-              title="Freeze at t = 0s"
-            >
-              0s
-            </button>
-            <button
-              onClick={() => handleSeek(1.0)}
-              className="px-1.5 py-0.5 rounded text-[10px] bg-white/10 hover:bg-white/20 text-neutral-200 transition-colors"
-              title="Freeze at t = 1.0s (25%)"
-            >
-              1s
-            </button>
-            <button
-              onClick={() => handleSeek(2.0)}
-              className="px-1.5 py-0.5 rounded text-[10px] bg-white/10 hover:bg-white/20 text-neutral-200 transition-colors"
-              title="Freeze at t = 2.0s (50%)"
-            >
-              2s
-            </button>
-            <button
-              onClick={() => handleSeek(3.0)}
-              className="px-1.5 py-0.5 rounded text-[10px] bg-white/10 hover:bg-white/20 text-neutral-200 transition-colors"
-              title="Freeze at t = 3.0s (75%)"
-            >
-              3s
-            </button>
+            {[0, 1, 2, 3].map((sec) => (
+              <button
+                key={sec}
+                type="button"
+                onClick={() => handleWaveSeek(sec)}
+                className={`px-1.5 py-0.5 rounded text-[10px] transition-colors ${Math.abs(waveFreezeTime - sec) < 0.06
+                  ? 'bg-amber-400/25 text-amber-200 border border-amber-400/40'
+                  : 'bg-white/10 hover:bg-white/20 text-neutral-200'
+                  }`}
+                title={`Freeze waves at t = ${sec}.0s`}
+              >
+                {sec}s
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* ── NEURAL NETWORK FREEZE PHASE SCRUBBER (Active when neural network is paused) ── */}
+      {isNeuralPaused && (
+        <div
+          data-scrubber="neural"
+          className="px-3 py-1.5 border-b border-amber-500/25 bg-amber-950/25 flex items-center justify-between text-[11px] gap-2 shrink-0"
+        >
+          <div className="flex items-center gap-1.5 text-amber-300 font-medium shrink-0 tabular-nums">
+            <Pause className="w-2.5 h-2.5" />
+            <span className="text-[10px]">Neural {neuralFreezeTime.toFixed(1)}s</span>
+          </div>
+          <div className="flex items-center flex-1 max-w-[155px]">
+            <input
+              type="range"
+              min={0}
+              max={SIGNAL_CYCLE_SECONDS || 24.0}
+              step={0.2}
+              value={neuralFreezeTime}
+              onChange={(e) => handleNeuralSeek(parseFloat(e.target.value))}
+              className="w-full accent-amber-400 cursor-pointer h-1.5 bg-white/20 rounded"
+              title={`Scrub frozen neural signal phase (0s to ${SIGNAL_CYCLE_SECONDS || 24}s)`}
+            />
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            {[0, 6, 12, 18].map((sec) => (
+              <button
+                key={sec}
+                type="button"
+                onClick={() => handleNeuralSeek(sec)}
+                className={`px-1.5 py-0.5 rounded text-[10px] transition-colors ${Math.abs(neuralFreezeTime - sec) < 0.3
+                  ? 'bg-amber-400/25 text-amber-200 border border-amber-400/40'
+                  : 'bg-white/10 hover:bg-white/20 text-neutral-200'
+                  }`}
+                title={`Freeze neural network at t = ${sec}s`}
+              >
+                {sec}s
+              </button>
+            ))}
           </div>
         </div>
       )}
 
       {/* ── PRESETS BAR ── */}
-      <div className="px-3 py-2 border-b border-white/5 bg-white/[0.01]">
+      <div className="px-3 py-2 border-b border-white/5 bg-white/[0.01] shrink-0">
         <div className="flex items-center justify-between mb-1.5">
-          <span className="text-[10px] font-medium uppercase tracking-wider text-neutral-400">Quick Presets</span>
-          <button
-            onClick={resetToDefaults}
-            className="text-[10px] text-neutral-400 hover:text-cyan-300 transition-colors"
-          >
-            Reset All Defaults
-          </button>
+          <span className="text-[10px] font-medium uppercase tracking-wider text-neutral-400">
+            Quick Presets
+          </span>
+          <span className="text-[10px] text-cyan-300/80 font-mono">
+            {activePresetKey ? PRESETS[activePresetKey].name : 'Custom'}
+          </span>
         </div>
         <HorizontalScrollContainer className="flex gap-1.5 pb-1">
-          {Object.entries(PRESETS).map(([key, item]) => (
-            <button
-              key={key}
-              onClick={() => applyPreset(key)}
-              title={item.description}
-              className="shrink-0 px-2.5 py-1 text-[11px] rounded-full whitespace-nowrap bg-white/5 hover:bg-cyan-500/20 hover:border-cyan-500/40 border border-white/10 text-neutral-300 hover:text-cyan-200 transition-all duration-200"
-            >
-              {item.name}
-            </button>
-          ))}
+          {Object.entries(PRESETS).map(([key, item]) => {
+            const isActive = activePresetKey === key
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => applyPreset(key)}
+                title={item.description}
+                className={`shrink-0 px-2.5 py-1 text-[11px] rounded-full whitespace-nowrap border transition-all duration-200 ${isActive
+                  ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-200 font-medium'
+                  : 'bg-white/5 hover:bg-cyan-500/15 hover:border-cyan-500/40 border-white/10 text-neutral-300 hover:text-cyan-200'
+                  }`}
+              >
+                {item.name}
+              </button>
+            )
+          })}
         </HorizontalScrollContainer>
       </div>
 
-      {/* ── CHANNEL SYMMETRY STATUS ── */}
-      <div className="flex items-center justify-between px-3 py-1.5 border-b border-white/5 bg-cyan-950/20 text-[11px]">
-        <div className="flex items-center gap-1.5 text-cyan-300 font-medium">
-          <span>🔗</span>
-          <span>Symmetrical Ribbons (Left & Right Mirrored)</span>
+      {/* ── SIDE TARGET & SYMMETRY CONTROL ── */}
+      <div className="flex items-center justify-between px-3 py-1.5 border-b border-white/5 bg-cyan-950/20 text-[11px] shrink-0 gap-2">
+        <span className="text-[10px] text-cyan-300 font-medium truncate">
+          {linkSides
+            ? 'Symmetrical (Left & Right Mirrored)'
+            : `Independent (${activeSideTab === 'right' ? 'Right' : 'Left'} Wing)`}
+        </span>
+        <div className="inline-flex rounded-md bg-black/50 p-0.5 border border-white/10 shrink-0">
+          {[
+            { id: 'both', label: 'Both' },
+            { id: 'left', label: 'Left' },
+            { id: 'right', label: 'Right' },
+          ].map((mode) => {
+            const isSelected = linkSides ? mode.id === 'both' : activeSideTab === mode.id
+            return (
+              <button
+                key={mode.id}
+                type="button"
+                onClick={() => setSideMode(mode.id)}
+                title={
+                  mode.id === 'both'
+                    ? 'Mirror active settings across both wings'
+                    : `Edit ${mode.label} wing independently`
+                }
+                className={`px-2 py-0.5 rounded text-[10px] font-medium transition-colors ${isSelected
+                  ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/40'
+                  : 'text-neutral-400 hover:text-white border border-transparent'
+                  }`}
+              >
+                {mode.label}
+              </button>
+            )
+          })}
         </div>
-        <span className="text-[10px] text-neutral-400">1 unified control</span>
       </div>
 
       {/* ── CATEGORY TABS ── */}
-      <div className="border-b border-white/10 bg-black/40">
-        <HorizontalScrollContainer containerRef={tabsContainerRef} className="flex text-[11px] pb-0.5">
+      <div className="border-b border-white/10 bg-black/40 shrink-0">
+        <HorizontalScrollContainer className="flex text-[11px]">
           {[
-            { id: 'dimensions', label: '📏 Size & Strings' },
-            { id: 'waves', label: '〰️ Waves & Amplitudes' },
-            { id: 'heroRibbons', label: '🎚️ 4 Ribbons Detail' },
-            { id: 'ends', label: '🎯 Ends & Tilt' },
-            { id: 'style', label: '✨ Glow' },
-            { id: 'json', label: '📋 Values' },
+            ...CONTROLLER_TABS.map((t) => ({ id: t.id, label: t.label, count: tabModifiedCounts[t.id] || 0 })),
+            { id: 'speed', label: 'Speed', count: tabModifiedCounts.speed || 0 },
+            { id: 'json', label: 'JSON', count: 0 },
           ].map((tab) => (
             <button
               key={tab.id}
+              type="button"
               data-tab-id={tab.id}
               onClick={() => setActiveCategory(tab.id)}
-              className={`shrink-0 px-3 py-2 text-center whitespace-nowrap border-b-2 text-xs font-medium transition-all duration-200 ${activeCategory === tab.id
+              className={`shrink-0 px-2.5 py-2 flex items-center gap-1 whitespace-nowrap border-b-2 text-xs font-medium transition-all duration-200 ${activeCategory === tab.id
                 ? 'border-cyan-400 text-cyan-300 font-semibold bg-white/[0.04]'
                 : 'border-transparent text-neutral-400 hover:text-neutral-200 hover:bg-white/[0.02]'
                 }`}
             >
-              {tab.label}
+              <span>{tab.label}</span>
+              {tab.count > 0 && (
+                <span className="px-1 rounded-full bg-cyan-500/20 text-cyan-300 text-[9px] font-mono">
+                  {tab.count}
+                </span>
+              )}
             </button>
           ))}
         </HorizontalScrollContainer>
@@ -820,770 +1867,145 @@ export default memo(function WireframeController() {
         ref={scrollContainerRef}
         data-lenis-prevent="true"
         data-lenis-prevent
-        className="wf-scroll flex-1 overflow-y-auto overflow-x-hidden px-2 py-2 space-y-1 text-xs overscroll-contain"
-        style={{ maxHeight: panelHeight ? `${panelHeight - 180}px` : '64vh' }}
+        className="wf-scroll flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-2 py-2 space-y-2 text-xs overscroll-contain"
       >
-        {/* ══════════════════════════════════════════════════════
-            1. SIZE & SPREAD TAB
-        ══════════════════════════════════════════════════════ */}
-        {activeCategory === 'dimensions' && (
-          <div className="space-y-0.5 pb-2">
-            <SectionLabel right="Vertical & Fibers">Ribbon Spread & Breadth</SectionLabel>
-            <ControlSlider
-              label="Width (Ribbon Breadth)"
-              description="Vertical height & overall width/spread of the ribbons"
-              paramKey="breadthMultiplier"
-              min={0.2} max={3.5} step={0.05} unit="x"
-              value={currentConfig.breadthMultiplier}
-              defaultValue={DEFAULT_SIDE_CONFIG.breadthMultiplier}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Strand Spread"
-              description="Radial spread & fullness of companion silk filaments"
-              paramKey="strandSpread"
-              min={0.1} max={3.0} step={0.05} unit="x"
-              value={currentConfig.strandSpread}
-              defaultValue={DEFAULT_SIDE_CONFIG.strandSpread}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
+        {activeTabSchema &&
+          activeTabSchema.sections.map((section) => {
+            const sectionKeys = section.controls.map((c) => c.paramKey)
+            const secModified = sectionKeys.reduce(
+              (acc, k) => acc + (isParamModified(currentConfig, k) ? 1 : 0),
+              0
+            )
+            return (
+              <ControlSection
+                key={section.id}
+                title={section.title}
+                right={section.right}
+                modifiedCount={secModified}
+                isCollapsed={Boolean(collapsedSections[section.id])}
+                onToggleCollapse={() => toggleSectionCollapse(section.id)}
+                onResetSection={() => resetParams(sectionKeys)}
+              >
+                {section.controls.map((ctrl) => (
+                  <ControlSlider
+                    key={ctrl.paramKey}
+                    label={ctrl.label}
+                    description={ctrl.description}
+                    paramKey={ctrl.paramKey}
+                    min={ctrl.min}
+                    max={ctrl.max}
+                    step={ctrl.step}
+                    unit={ctrl.unit}
+                    value={currentConfig[ctrl.paramKey]}
+                    defaultValue={DEFAULT_SIDE_CONFIG[ctrl.paramKey]}
+                    onChange={handleSliderChange}
+                    onReset={handleSliderReset}
+                  />
+                ))}
+              </ControlSection>
+            )
+          })}
 
-            <SectionLabel right="Bundle & Filaments">String Strands & Fiber Width</SectionLabel>
-            <ControlSlider
-              label="String Count (Strings per Ribbon)"
-              description="Number of bundled silk strings running through each wave (2 to 30 strands)"
-              paramKey="stringCount"
-              min={2} max={30} step={1} unit=" strings"
-              value={currentConfig.stringCount ?? DEFAULT_SIDE_CONFIG.stringCount}
-              defaultValue={DEFAULT_SIDE_CONFIG.stringCount}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="String Width / Thickness"
-              description="Width and thickness of individual strings in the ribbon bundle"
-              paramKey="stringWidth"
-              min={0.2} max={4.0} step={0.05} unit="x"
-              value={currentConfig.stringWidth ?? DEFAULT_SIDE_CONFIG.stringWidth}
-              defaultValue={DEFAULT_SIDE_CONFIG.stringWidth}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-
-            <SectionLabel>Proportional Scales</SectionLabel>
-            <ControlSlider
-              label="Total Length Multiplier"
-              description="Proportional scale multiplier across the entire ribbon span"
-              paramKey="lengthMultiplier"
-              min={0.2} max={3.0} step={0.05} unit="x"
-              value={currentConfig.lengthMultiplier}
-              defaultValue={DEFAULT_SIDE_CONFIG.lengthMultiplier}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Depth (Z-Spread)"
-              description="Volumetric thickness along the camera depth axis"
-              paramKey="depthMultiplier"
-              min={0.1} max={3.0} step={0.05} unit="x"
-              value={currentConfig.depthMultiplier}
-              defaultValue={DEFAULT_SIDE_CONFIG.depthMultiplier}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-
-            <SectionLabel right="Ends & Reach">Outer End Length & Reach</SectionLabel>
-            <ControlSlider
-              label="Outer End Length (Extension)"
-              description="Extends ribbon outer ends far outward past screen borders"
-              paramKey="outerExtension"
-              min={-2.0} max={12.0} step={0.10} unit="u"
-              value={currentConfig.outerExtension ?? 1.5}
-              defaultValue={DEFAULT_SIDE_CONFIG.outerExtension}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Outer Ends Flexibility"
-              description="Harmonic wave flexibility & flutter at outer ends"
-              paramKey="outerFlexibility"
-              min={0.0} max={3.0} step={0.05} unit="x"
-              value={currentConfig.outerFlexibility ?? 1.0}
-              defaultValue={DEFAULT_SIDE_CONFIG.outerFlexibility}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Outer Ends Flare (Fan-Out)"
-              description="Vertical fan-out & separation of ribbon streams at outer tips"
-              paramKey="outerFlare"
-              min={0.0} max={3.0} step={0.05} unit="x"
-              value={currentConfig.outerFlare ?? 0.6}
-              defaultValue={DEFAULT_SIDE_CONFIG.outerFlare}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Ribbon Spacing: Outer Wingtips"
-              description="Distance multiplier between all ribbons at outer wingtips (fanning out)"
-              paramKey="ribbonSpacingOuter"
-              min={0.0} max={3.0} step={0.05} unit="x"
-              value={currentConfig.ribbonSpacingOuter ?? 1.0}
-              defaultValue={DEFAULT_SIDE_CONFIG.ribbonSpacingOuter}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Ribbon Spacing: Inner Globe End"
-              description="Distance multiplier between all ribbons at inner globe connection (converging)"
-              paramKey="ribbonSpacingInner"
-              min={0.0} max={2.0} step={0.05} unit="x"
-              value={currentConfig.ribbonSpacingInner ?? 1.0}
-              defaultValue={DEFAULT_SIDE_CONFIG.ribbonSpacingInner}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-
-            <SectionLabel right="Inner End">Inner End & Globe Connection</SectionLabel>
-            <ControlSlider
-              label="Inner End Length"
-              description="Lengthens ribbon towards/into the central globe"
-              paramKey="innerExtension"
-              min={-2.0} max={3.0} step={0.05} unit="u"
-              value={currentConfig.innerExtension ?? 0.0}
-              defaultValue={DEFAULT_SIDE_CONFIG.innerExtension}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Inner Gap Fine Offset"
-              description="Fine gap offset where ribbon connects near globe center"
-              paramKey="innerGap"
-              min={-1.0} max={1.0} step={0.02} unit="u"
-              value={currentConfig.innerGap ?? 0.0}
-              defaultValue={DEFAULT_SIDE_CONFIG.innerGap}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-
-            <SectionLabel>Global Position</SectionLabel>
-            <ControlSlider
-              label="Vertical Shift (Y)"
-              description="Moves entire ribbon assembly up or down"
-              paramKey="yOffset"
-              min={-2.5} max={2.5} step={0.05}
-              value={currentConfig.yOffset}
-              defaultValue={DEFAULT_SIDE_CONFIG.yOffset}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Horizontal Shift (X)"
-              description="Moves ribbon assembly left or right"
-              paramKey="xOffset"
-              min={-2.0} max={2.0} step={0.05}
-              value={currentConfig.xOffset}
-              defaultValue={DEFAULT_SIDE_CONFIG.xOffset}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Depth Shift (Z)"
-              description="Pushes assembly towards/away from camera"
-              paramKey="zOffset"
-              min={-3.0} max={3.0} step={0.05}
-              value={currentConfig.zOffset ?? 0.0}
-              defaultValue={DEFAULT_SIDE_CONFIG.zOffset}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-
-            <SectionLabel>Rotation & Tilt</SectionLabel>
-            <ControlSlider
-              label="2D Tilt (Z-Rotation)"
-              description="In-plane screen tilt angle"
-              paramKey="tiltZ"
-              min={-60} max={60} step={1} unit="°"
-              value={currentConfig.tiltZ}
-              defaultValue={DEFAULT_SIDE_CONFIG.tiltZ}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="3D Pitch (X-Rotation)"
-              description="Forward/backward 3D tilt"
-              paramKey="pitchX"
-              min={-60} max={60} step={1} unit="°"
-              value={currentConfig.pitchX}
-              defaultValue={DEFAULT_SIDE_CONFIG.pitchX}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="3D Yaw (Y-Rotation)"
-              description="Left/right 3D spin"
-              paramKey="yawY"
-              min={-60} max={60} step={1} unit="°"
-              value={currentConfig.yawY}
-              defaultValue={DEFAULT_SIDE_CONFIG.yawY}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-          </div>
-        )}
-
-        {/* ══════════════════════════════════════════════════════
-            2. WAVES & MOTION TAB
-        ══════════════════════════════════════════════════════ */}
-        {activeCategory === 'waves' && (
-          <div className="space-y-0.5 pb-2">
-            <SectionLabel right="Global Multiplier">Master Wave Amplitude</SectionLabel>
-            <ControlSlider
-              label="Master Wave Amplitude"
-              description="Scales all 4 hero ribbons together symmetrically (0 = flat beam, 3 = very steep)"
-              paramKey="amplitude"
-              min={0.0} max={3.0} step={0.05} unit="x"
-              value={currentConfig.amplitude}
-              defaultValue={DEFAULT_SIDE_CONFIG.amplitude}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-
-            <SectionLabel right="4 Hero Ribbons (Symmetrical)">Individual Ribbon Amplitude</SectionLabel>
-            <ControlSlider
-              label="Ribbon 1: Upper Arch Amplitude"
-              description="Cyan-White upper almond wave crest amplitude"
-              paramKey="ribbon1Amp"
-              min={0.0} max={3.0} step={0.05} unit="x"
-              value={currentConfig.ribbon1Amp ?? 1.0}
-              defaultValue={DEFAULT_SIDE_CONFIG.ribbon1Amp}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Ribbon 2: Lower Arch Amplitude"
-              description="Cyan-White lower almond wave trough amplitude"
-              paramKey="ribbon2Amp"
-              min={0.0} max={3.0} step={0.05} unit="x"
-              value={currentConfig.ribbon2Amp ?? 1.0}
-              defaultValue={DEFAULT_SIDE_CONFIG.ribbon2Amp}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Ribbon 3: Violet Accent Amplitude"
-              description="Magenta/violet (#b83dff) center-to-lower accent wave amplitude"
-              paramKey="ribbon3Amp"
-              min={0.0} max={3.0} step={0.05} unit="x"
-              value={currentConfig.ribbon3Amp ?? 1.0}
-              defaultValue={DEFAULT_SIDE_CONFIG.ribbon3Amp}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Ribbon 4: Counter-Braid Amplitude"
-              description="Electric blue-cyan secondary counter-braid wave amplitude"
-              paramKey="ribbon4Amp"
-              min={0.0} max={3.0} step={0.05} unit="x"
-              value={currentConfig.ribbon4Amp ?? 1.0}
-              defaultValue={DEFAULT_SIDE_CONFIG.ribbon4Amp}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-
-            <SectionLabel>Frequency & Wavelength</SectionLabel>
-            <ControlSlider
-              label="Frequency / Wavelength"
-              description="Cycles per span — more = tighter oscillating loops"
-              paramKey="frequency"
-              min={0.2} max={5.0} step={0.05} unit="x"
-              value={currentConfig.frequency}
-              defaultValue={DEFAULT_SIDE_CONFIG.frequency}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-
-            <SectionLabel>Depth & Screen-Plane</SectionLabel>
-            <ControlSlider
-              label="Z-Depth Wave Amplitude"
-              description="Oscillation depth into and out of the screen plane"
-              paramKey="zAmplitude"
-              min={0.0} max={3.0} step={0.05} unit="x"
-              value={currentConfig.zAmplitude}
-              defaultValue={DEFAULT_SIDE_CONFIG.zAmplitude}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-
-            <SectionLabel right="Tips & Flutter">Curvature, Shape & Outer Ends</SectionLabel>
-            <ControlSlider
-              label="Wing Sweep Curvature"
-              description="Parabolic upward sweep of the outer wing arc"
-              paramKey="wingSweep"
-              min={-0.8} max={1.5} step={0.02}
-              value={currentConfig.wingSweep}
-              defaultValue={DEFAULT_SIDE_CONFIG.wingSweep}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Outer Ends Flexibility"
-              description="Harmonic wave whip & flutter amplitude at outer ends"
-              paramKey="outerFlexibility"
-              min={0.0} max={3.0} step={0.05} unit="x"
-              value={currentConfig.outerFlexibility ?? 1.0}
-              defaultValue={DEFAULT_SIDE_CONFIG.outerFlexibility}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Outer Ends Flare (Fan-Out)"
-              description="Vertical separation & fan-out of ribbons at outer tips"
-              paramKey="outerFlare"
-              min={0.0} max={3.0} step={0.05} unit="x"
-              value={currentConfig.outerFlare ?? 0.6}
-              defaultValue={DEFAULT_SIDE_CONFIG.outerFlare}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-
-            <SectionLabel>Rotation & Tilt</SectionLabel>
-            <ControlSlider
-              label="2D Tilt (Z-Rotation)"
-              description="In-plane screen tilt angle"
-              paramKey="tiltZ"
-              min={-60} max={60} step={1} unit="°"
-              value={currentConfig.tiltZ}
-              defaultValue={DEFAULT_SIDE_CONFIG.tiltZ}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="3D Pitch (X-Rotation)"
-              description="Forward/backward 3D tilt"
-              paramKey="pitchX"
-              min={-60} max={60} step={1} unit="°"
-              value={currentConfig.pitchX}
-              defaultValue={DEFAULT_SIDE_CONFIG.pitchX}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="3D Yaw (Y-Rotation)"
-              description="Left/right 3D spin"
-              paramKey="yawY"
-              min={-60} max={60} step={1} unit="°"
-              value={currentConfig.yawY}
-              defaultValue={DEFAULT_SIDE_CONFIG.yawY}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-          </div>
-        )}
-
-        {/* ══════════════════════════════════════════════════════
-            3. 4 INDIVIDUAL HERO RIBBONS DETAIL (SYMMETRICAL)
-        ══════════════════════════════════════════════════════ */}
-        {activeCategory === 'heroRibbons' && (
-          <div className="space-y-1 pb-2">
-            <div className="px-2.5 py-2 rounded-lg bg-cyan-950/40 border border-cyan-800/40 text-[11px] text-cyan-200">
-              <span className="font-semibold block text-cyan-300">4 Hero Ribbons inside each side bundle:</span>
-              <span className="text-[10px] text-neutral-400">
-                Adjust amplitude, height offset, and frequency for each individual ribbon independently (mirrored on Left & Right).
-              </span>
+        {activeCategory === 'speed' && (
+          <div data-section-group="animation-speeds" className="space-y-2">
+            <div className="px-2.5 py-1.5 rounded-lg bg-cyan-950/20 border border-cyan-500/15 text-[10px] text-neutral-300 flex items-center justify-between gap-2">
+              <span>Controls temporal speed across both wings</span>
+              <span className="font-mono text-cyan-300 shrink-0">2 animations</span>
             </div>
-
-            {/* ── Ribbon 1: Upper Arch ── */}
-            <SectionLabel right="Cyan-White Core">Ribbon 1: Upper Arch</SectionLabel>
-            <ControlSlider
-              label="Ribbon 1 Amplitude"
-              description="Wave crest height of upper arch ribbon"
-              paramKey="ribbon1Amp"
-              min={0.0} max={3.0} step={0.05} unit="x"
-              value={currentConfig.ribbon1Amp ?? 1.0}
-              defaultValue={DEFAULT_SIDE_CONFIG.ribbon1Amp}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Ribbon 1 Height Shift (Y)"
-              description="Vertical position offset of upper arch ribbon"
-              paramKey="ribbon1YOffset"
-              min={-1.5} max={1.5} step={0.02} unit="u"
-              value={currentConfig.ribbon1YOffset ?? 0.0}
-              defaultValue={DEFAULT_SIDE_CONFIG.ribbon1YOffset}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Ribbon 1 Frequency"
-              description="Wave oscillation density and cycles for Ribbon 1"
-              paramKey="ribbon1Freq"
-              min={0.2} max={3.0} step={0.05} unit="x"
-              value={currentConfig.ribbon1Freq ?? 1.0}
-              defaultValue={DEFAULT_SIDE_CONFIG.ribbon1Freq}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-
-            {/* ── Ribbon 2: Lower Arch ── */}
-            <SectionLabel right="Cyan-White Core">Ribbon 2: Lower Arch</SectionLabel>
-            <ControlSlider
-              label="Ribbon 2 Amplitude"
-              description="Wave trough depth of lower arch ribbon"
-              paramKey="ribbon2Amp"
-              min={0.0} max={3.0} step={0.05} unit="x"
-              value={currentConfig.ribbon2Amp ?? 1.0}
-              defaultValue={DEFAULT_SIDE_CONFIG.ribbon2Amp}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Ribbon 2 Height Shift (Y)"
-              description="Vertical position offset of lower arch ribbon"
-              paramKey="ribbon2YOffset"
-              min={-1.5} max={1.5} step={0.02} unit="u"
-              value={currentConfig.ribbon2YOffset ?? 0.0}
-              defaultValue={DEFAULT_SIDE_CONFIG.ribbon2YOffset}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Ribbon 2 Frequency"
-              description="Wave oscillation density and cycles for Ribbon 2"
-              paramKey="ribbon2Freq"
-              min={0.2} max={3.0} step={0.05} unit="x"
-              value={currentConfig.ribbon2Freq ?? 1.0}
-              defaultValue={DEFAULT_SIDE_CONFIG.ribbon2Freq}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-
-            {/* ── Ribbon 3: Violet Accent Ribbon ── */}
-            <SectionLabel right="#b83dff Accent">Ribbon 3: Violet Accent Ribbon</SectionLabel>
-            <ControlSlider
-              label="Ribbon 3 Amplitude"
-              description="Magenta/violet center-to-lower accent wave amplitude"
-              paramKey="ribbon3Amp"
-              min={0.0} max={3.0} step={0.05} unit="x"
-              value={currentConfig.ribbon3Amp ?? 1.0}
-              defaultValue={DEFAULT_SIDE_CONFIG.ribbon3Amp}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Ribbon 3 Height Shift (Y)"
-              description="Vertical position offset of violet accent ribbon"
-              paramKey="ribbon3YOffset"
-              min={-1.5} max={1.5} step={0.02} unit="u"
-              value={currentConfig.ribbon3YOffset ?? 0.0}
-              defaultValue={DEFAULT_SIDE_CONFIG.ribbon3YOffset}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Ribbon 3 Frequency"
-              description="Wave oscillation density and cycles for Ribbon 3"
-              paramKey="ribbon3Freq"
-              min={0.2} max={3.0} step={0.05} unit="x"
-              value={currentConfig.ribbon3Freq ?? 1.0}
-              defaultValue={DEFAULT_SIDE_CONFIG.ribbon3Freq}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-
-            {/* ── Ribbon 4: Counter-Braid Ribbon ── */}
-            <SectionLabel right="Electric Blue-Cyan">Ribbon 4: Counter-Braid</SectionLabel>
-            <ControlSlider
-              label="Ribbon 4 Amplitude"
-              description="Electric blue-cyan secondary counter-braid wave amplitude"
-              paramKey="ribbon4Amp"
-              min={0.0} max={3.0} step={0.05} unit="x"
-              value={currentConfig.ribbon4Amp ?? 1.0}
-              defaultValue={DEFAULT_SIDE_CONFIG.ribbon4Amp}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Ribbon 4 Height Shift (Y)"
-              description="Vertical position offset of counter-braid ribbon"
-              paramKey="ribbon4YOffset"
-              min={-1.5} max={1.5} step={0.02} unit="u"
-              value={currentConfig.ribbon4YOffset ?? 0.0}
-              defaultValue={DEFAULT_SIDE_CONFIG.ribbon4YOffset}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Ribbon 4 Frequency"
-              description="Wave oscillation density and cycles for Ribbon 4"
-              paramKey="ribbon4Freq"
-              min={0.2} max={3.0} step={0.05} unit="x"
-              value={currentConfig.ribbon4Freq ?? 1.0}
-              defaultValue={DEFAULT_SIDE_CONFIG.ribbon4Freq}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-
-            {/* ── Inter-Ribbon Distance / Spacing Controls ── */}
-            <SectionLabel right="Inter-Ribbon Gaps">🔗 Inter-Ribbon Distances</SectionLabel>
-            <div className="px-2.5 py-2 rounded-lg bg-cyan-950/40 border border-cyan-800/40 text-[11px] text-cyan-200">
-              <span className="font-semibold block text-cyan-300">Pairwise Distances & Spacing:</span>
-              <span className="text-[10px] text-neutral-400">
-                Increase or decrease the distance between adjacent ribbons.
-              </span>
-            </div>
-
-            <ControlSlider
-              label="Distance: Ribbon 0 ↔ Ribbon 1"
-              description="Vertical distance / gap between Ribbon 0 (Upper Arch) and Ribbon 1 (Lower Arch)"
-              paramKey="distRibbon01"
-              min={-0.8} max={1.5} step={0.02} unit="u"
-              value={currentConfig.distRibbon01 ?? 0.0}
-              defaultValue={DEFAULT_SIDE_CONFIG.distRibbon01}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Distance: Ribbon 1 ↔ Ribbon 2"
-              description="Vertical distance / gap between Ribbon 1 (Lower Arch) and Ribbon 2 (Violet Accent)"
-              paramKey="distRibbon12"
-              min={-0.8} max={1.5} step={0.02} unit="u"
-              value={currentConfig.distRibbon12 ?? 0.0}
-              defaultValue={DEFAULT_SIDE_CONFIG.distRibbon12}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Distance: Ribbon 2 ↔ Ribbon 3"
-              description="Vertical distance / gap between Ribbon 2 (Violet Accent) and Ribbon 3 (Counter-Braid)"
-              paramKey="distRibbon23"
-              min={-0.8} max={1.5} step={0.02} unit="u"
-              value={currentConfig.distRibbon23 ?? 0.0}
-              defaultValue={DEFAULT_SIDE_CONFIG.distRibbon23}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-
-            <SectionLabel right="Outer / Inner Taper">Global Ribbon Spacing (Outer vs Inner)</SectionLabel>
-            <ControlSlider
-              label="Ribbon Spacing: Outer Wingtips"
-              description="Distance multiplier between all ribbons at outer wingtips (fanning out)"
-              paramKey="ribbonSpacingOuter"
-              min={0.0} max={3.0} step={0.05} unit="x"
-              value={currentConfig.ribbonSpacingOuter ?? 1.0}
-              defaultValue={DEFAULT_SIDE_CONFIG.ribbonSpacingOuter}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Ribbon Spacing: Inner Globe End"
-              description="Distance multiplier between all ribbons at inner globe connection (converging)"
-              paramKey="ribbonSpacingInner"
-              min={0.0} max={2.0} step={0.05} unit="x"
-              value={currentConfig.ribbonSpacingInner ?? 1.0}
-              defaultValue={DEFAULT_SIDE_CONFIG.ribbonSpacingInner}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
+            {ANIMATION_SPEED_SPECS.map((spec) => {
+              const currentSpeed = animationSpeeds?.[spec.paramKey] ?? DEFAULT_ANIMATION_SPEEDS[spec.paramKey]
+              const defaultSpeed = DEFAULT_ANIMATION_SPEEDS[spec.paramKey]
+              const isChanged = Math.abs(currentSpeed - defaultSpeed) > 0.001
+              const isPausedAnim = spec.paramKey === 'waveSpeed' ? isWavePaused : isNeuralPaused
+              const cycleStatus = formatCycleLabel(spec.baseCycleSeconds, currentSpeed, isPausedAnim, spec.cycleLabel)
+              return (
+                <ControlSection
+                  key={spec.sectionId}
+                  title={spec.title}
+                  right={cycleStatus}
+                  modifiedCount={isChanged ? 1 : 0}
+                  isCollapsed={Boolean(collapsedSections[spec.sectionId])}
+                  onToggleCollapse={() => toggleSectionCollapse(spec.sectionId)}
+                  onResetSection={() => resetAnimationSpeeds([spec.paramKey])}
+                >
+                  <ControlSlider
+                    label={spec.label}
+                    description={spec.description}
+                    paramKey={spec.paramKey}
+                    min={0.0}
+                    max={4.0}
+                    step={0.05}
+                    unit="x"
+                    value={currentSpeed}
+                    defaultValue={defaultSpeed}
+                    onChange={updateAnimationSpeed}
+                    onReset={handleSpeedReset}
+                  />
+                  <div className="flex items-center justify-between gap-1 px-2 pb-1.5 pt-0.5">
+                    <span className="text-[9px] uppercase tracking-wider text-neutral-500 shrink-0">
+                      Presets
+                    </span>
+                    <div className="flex items-center gap-1 flex-wrap justify-end">
+                      {SPEED_QUICK_PRESETS.map((rate) => {
+                        const isRateActive = Math.abs(currentSpeed - rate) < 0.001
+                        return (
+                          <button
+                            key={rate}
+                            type="button"
+                            data-speed-preset={`${spec.paramKey}:${rate}`}
+                            onClick={() => updateAnimationSpeed(spec.paramKey, rate)}
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-mono transition-colors border ${isRateActive
+                              ? 'bg-cyan-500/25 border-cyan-400/50 text-cyan-200'
+                              : 'bg-white/5 hover:bg-white/10 border-white/10 text-neutral-300 hover:text-white'
+                              }`}
+                            title={`Set ${spec.title} to ${rate}x`}
+                          >
+                            {rate}x
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                </ControlSection>
+              )
+            })}
           </div>
         )}
 
-        {/* ══════════════════════════════════════════════════════
-            3. ENDS & POSITION TAB
-        ══════════════════════════════════════════════════════ */}
-        {activeCategory === 'ends' && (
-          <div className="space-y-0.5 pb-2">
-            <SectionLabel>Inner End (Globe Interface)</SectionLabel>
-            <ControlSlider
-              label="Inner End Length"
-              description="Stretches inner tip closer to/into central globe"
-              paramKey="innerExtension"
-              min={-2.0} max={3.0} step={0.05} unit="u"
-              value={currentConfig.innerExtension ?? 0.0}
-              defaultValue={DEFAULT_SIDE_CONFIG.innerExtension}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Inner Height Offset"
-              description="Raise or lower the inner connection point"
-              paramKey="innerYOffset"
-              min={-2.0} max={2.0} step={0.05}
-              value={currentConfig.innerYOffset}
-              defaultValue={DEFAULT_SIDE_CONFIG.innerYOffset}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Inner Gap Fine Offset"
-              description="Fine offset where ribbon connects near globe edge"
-              paramKey="innerGap"
-              min={-1.0} max={1.0} step={0.02} unit="u"
-              value={currentConfig.innerGap ?? 0.0}
-              defaultValue={DEFAULT_SIDE_CONFIG.innerGap}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Inner Tip Feather Fade"
-              description="Smoothstep fade distance at inner tip edge"
-              paramKey="innerFade"
-              min={0.01} max={0.80} step={0.01}
-              value={currentConfig.innerFade}
-              defaultValue={DEFAULT_SIDE_CONFIG.innerFade}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-
-            <SectionLabel right="Reach & Flexibility">Outer End Reach & Flexibility</SectionLabel>
-            <ControlSlider
-              label="Outer End Length (Extension)"
-              description="Stretches outer tip further outward past screen borders"
-              paramKey="outerExtension"
-              min={-2.0} max={12.0} step={0.10} unit="u"
-              value={currentConfig.outerExtension ?? 1.5}
-              defaultValue={DEFAULT_SIDE_CONFIG.outerExtension}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Outer Ends Flexibility"
-              description="Fluid wave whip & harmonic flutter at the outer tips"
-              paramKey="outerFlexibility"
-              min={0.0} max={3.0} step={0.05} unit="x"
-              value={currentConfig.outerFlexibility ?? 1.0}
-              defaultValue={DEFAULT_SIDE_CONFIG.outerFlexibility}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Outer Ends Flare (Fan-Out)"
-              description="Vertical separation & fan-out of ribbons at outer tips"
-              paramKey="outerFlare"
-              min={0.0} max={3.0} step={0.05} unit="x"
-              value={currentConfig.outerFlare ?? 0.6}
-              defaultValue={DEFAULT_SIDE_CONFIG.outerFlare}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Outer Tip Soft Fade"
-              description="Feather fade distance so outer tips dissolve softly into space"
-              paramKey="outerFade"
-              min={0.0} max={0.45} step={0.01}
-              value={currentConfig.outerFade ?? DEFAULT_SIDE_CONFIG.outerFade}
-              defaultValue={DEFAULT_SIDE_CONFIG.outerFade}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Outer Height Offset (Y)"
-              description="Vertical position of the outer end"
-              paramKey="outerYOffset"
-              min={-4.0} max={4.0} step={0.05}
-              value={currentConfig.outerYOffset}
-              defaultValue={DEFAULT_SIDE_CONFIG.outerYOffset}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Outer Depth Offset (Z)"
-              description="Z-depth position of the outer end"
-              paramKey="outerZOffset"
-              min={-3.0} max={3.0} step={0.05}
-              value={currentConfig.outerZOffset ?? 0.0}
-              defaultValue={DEFAULT_SIDE_CONFIG.outerZOffset}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Outer X Fine Offset"
-              description="Fine horizontal nudge of outer end"
-              paramKey="outerXOffset"
-              min={-2.0} max={2.0} step={0.05}
-              value={currentConfig.outerXOffset ?? 0.0}
-              defaultValue={DEFAULT_SIDE_CONFIG.outerXOffset}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-
-            <SectionLabel>Overall Positioning & Tilt</SectionLabel>
-            <ControlSlider
-              label="Vertical Shift (Y Offset)"
-              description="Moves entire ribbon structure up (+) or down (-)"
-              paramKey="yOffset"
-              min={-2.5} max={2.5} step={0.05}
-              value={currentConfig.yOffset}
-              defaultValue={DEFAULT_SIDE_CONFIG.yOffset}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Horizontal Shift (X Offset)"
-              description="Moves entire ribbon structure left or right"
-              paramKey="xOffset"
-              min={-2.0} max={2.0} step={0.05}
-              value={currentConfig.xOffset}
-              defaultValue={DEFAULT_SIDE_CONFIG.xOffset}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Depth Shift (Z Offset)"
-              description="Pushes/pulls the ribbon towards or away from camera"
-              paramKey="zOffset"
-              min={-3.0} max={3.0} step={0.05}
-              value={currentConfig.zOffset ?? 0.0}
-              defaultValue={DEFAULT_SIDE_CONFIG.zOffset}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="2D Tilt (Z-Rotation)"
-              description="Rotational tilt angle in the screen plane"
-              paramKey="tiltZ"
-              min={-60} max={60} step={1} unit="°"
-              value={currentConfig.tiltZ}
-              defaultValue={DEFAULT_SIDE_CONFIG.tiltZ}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="3D Pitch (X-Rotation)"
-              description="Pitch tilt forward/backward in 3D perspective"
-              paramKey="pitchX"
-              min={-60} max={60} step={1} unit="°"
-              value={currentConfig.pitchX}
-              defaultValue={DEFAULT_SIDE_CONFIG.pitchX}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="3D Yaw (Y-Rotation)"
-              description="Yaw angle left/right in 3D perspective"
-              paramKey="yawY"
-              min={-60} max={60} step={1} unit="°"
-              value={currentConfig.yawY}
-              defaultValue={DEFAULT_SIDE_CONFIG.yawY}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-          </div>
-        )}
-
-        {/* ══════════════════════════════════════════════════════
-            4. GLOW & STYLE TAB
-        ══════════════════════════════════════════════════════ */}
-        {activeCategory === 'style' && (
-          <div className="space-y-0.5 pb-2">
-            <SectionLabel>Opacity & Brightness</SectionLabel>
-            <ControlSlider
-              label="Wire Opacity"
-              description="Overall line opacity of ribbons and companion strands"
-              paramKey="wireOpacity"
-              min={0.0} max={2.0} step={0.05} unit="x"
-              value={currentConfig.wireOpacity}
-              defaultValue={DEFAULT_SIDE_CONFIG.wireOpacity}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-            <ControlSlider
-              label="Glow Intensity"
-              description="Halo bloom and optical fiber glow intensity"
-              paramKey="glowIntensity"
-              min={0.0} max={3.0} step={0.05} unit="x"
-              value={currentConfig.glowIntensity}
-              defaultValue={DEFAULT_SIDE_CONFIG.glowIntensity}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-
-            <SectionLabel>Nodes & Particles</SectionLabel>
-            <ControlSlider
-              label="Node & Flare Size"
-              description="Size of curve-crossing flares and graph nodes"
-              paramKey="nodeScale"
-              min={0.0} max={3.0} step={0.05} unit="x"
-              value={currentConfig.nodeScale}
-              defaultValue={DEFAULT_SIDE_CONFIG.nodeScale}
-              onChange={handleSliderChange} onReset={handleSliderReset}
-            />
-          </div>
-        )}
-
-        {/* 5. VALUES & JSON TAB */}
         {activeCategory === 'json' && (
-          <div className="space-y-2.5 px-1 py-1">
-            <div className="p-2.5 rounded-lg bg-black/60 border border-white/10 text-xs">
-              <span className="text-[11px] font-semibold text-cyan-300 block mb-1">
-                Active Parameters JSON
-              </span>
+          <div className="space-y-2.5 px-0.5 py-0.5">
+            <div className="p-2.5 rounded-xl bg-black/60 border border-white/10 text-xs">
+              <div className="flex items-center justify-between mb-1">
+                <span className="text-[11px] font-semibold text-cyan-300">
+                  Active Parameters JSON
+                </span>
+                <span className="text-[10px] font-mono text-neutral-400">
+                  {linkSides ? 'Mirrored' : 'Split L/R'}
+                </span>
+              </div>
               <p className="text-[10px] text-neutral-400 mb-2">
-                Click Copy below to capture all configured values, or paste custom values to load.
+                Export current values via Copy below or save persistently in browser storage.
               </p>
               <pre
-                data-scroll-x="true"
-                className="wf-scroll-x text-[10px] text-neutral-200 font-mono bg-neutral-900/90 p-2.5 rounded border border-white/5 overflow-x-auto max-h-48 select-text"
+                className="wf-scroll text-[10px] text-neutral-200 font-mono bg-neutral-900/90 p-2.5 rounded border border-white/5 overflow-auto max-h-48 select-text"
               >
                 {JSON.stringify(
                   linkSides
-                    ? currentConfig
-                    : { left: leftConfig, right: rightConfig },
+                    ? { ...currentConfig, animationSpeeds }
+                    : { left: leftConfig, right: rightConfig, animationSpeeds },
                   null,
                   2
                 )}
               </pre>
             </div>
 
-            <div className="flex gap-2">
-              <button
-                onClick={handleCopy}
-                className="flex-1 py-2 px-3 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-black font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors shadow-lg shadow-cyan-500/20"
-              >
-                {copyFeedback ? '✓ Copied to Clipboard!' : '📋 Copy Config JSON'}
-              </button>
-              <button
-                onClick={handleSave}
-                className="py-2 px-3 rounded-lg bg-white/10 hover:bg-white/20 text-neutral-200 font-medium text-xs transition-colors border border-white/10"
-              >
-                {saveFeedback ? '✓ Saved!' : '💾 Save to Browser'}
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={handleSave}
+              className="w-full py-2 px-3 rounded-lg bg-white/10 hover:bg-white/15 text-neutral-100 font-medium text-xs transition-colors border border-white/10"
+            >
+              {saveFeedback ? '✓ Saved to Browser Storage!' : 'Save to Browser Storage'}
+            </button>
 
             <div className="pt-2 border-t border-white/10">
               <span className="text-[10px] uppercase font-semibold tracking-wider text-neutral-400 block mb-1">
@@ -1591,17 +2013,26 @@ export default memo(function WireframeController() {
               </span>
               <textarea
                 value={pasteInput}
-                onChange={(e) => setPasteInput(e.target.value)}
+                onChange={(e) => {
+                  setPasteInput(e.target.value)
+                  if (pasteStatus) setPasteStatus(null)
+                }}
                 placeholder='Paste JSON here e.g. {"innerExtension": 1.2, "outerExtension": 2.0, ...}'
-                className="w-full h-16 p-2 rounded-lg bg-black/50 border border-white/10 text-[11px] font-mono text-neutral-300 focus:outline-none focus:border-cyan-400 select-text"
+                className="w-full h-20 p-2 rounded-lg bg-black/50 border border-white/10 text-[11px] font-mono text-neutral-300 focus:outline-none focus:border-cyan-400 select-text"
               />
-              {pasteError && (
-                <span className="text-[10px] text-red-400 block mt-1">{pasteError}</span>
+              {pasteStatus && (
+                <span
+                  className={`text-[10px] block mt-1 ${pasteStatus.type === 'error' ? 'text-red-400' : 'text-emerald-400'
+                    }`}
+                >
+                  {pasteStatus.message}
+                </span>
               )}
               <button
+                type="button"
                 onClick={handleLoadJson}
                 disabled={!pasteInput.trim()}
-                className="mt-1.5 w-full py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-neutral-300 disabled:opacity-40 text-xs font-medium transition-colors"
+                className="mt-1.5 w-full py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-200 disabled:opacity-40 text-xs font-medium transition-colors"
               >
                 Apply Pasted JSON
               </button>
@@ -1610,21 +2041,43 @@ export default memo(function WireframeController() {
         )}
       </div>
 
-      {/* ── FOOTER ACTIONS ── */}
-      <div className="flex items-center justify-between px-3.5 py-2 border-t border-white/10 bg-black/60 text-[11px]">
+      {/* ── FOOTER ACTIONS (Single canonical Copy & Reset All controls) ── */}
+      <div className="flex items-center justify-between px-3.5 py-2 border-t border-white/10 bg-black/60 text-[11px] shrink-0">
         <button
+          type="button"
           onClick={handleCopy}
-          className="text-cyan-400 hover:text-cyan-300 font-medium flex items-center gap-1 transition-colors"
+          className={`font-medium inline-flex items-center gap-1.5 transition-colors ${copyStatus === 'error'
+            ? 'text-red-400'
+            : copyStatus === 'copied'
+              ? 'text-emerald-400'
+              : 'text-cyan-400 hover:text-cyan-300'
+            }`}
         >
-          {copyFeedback ? '✓ Copied!' : '📋 Copy Values'}
+          {copyStatus === 'copied' ? (
+            <>
+              <Check className="w-3 h-3" />
+              <span>Copied JSON</span>
+            </>
+          ) : copyStatus === 'error' ? (
+            <span>Copy Failed</span>
+          ) : (
+            <>
+              <Copy className="w-3 h-3" />
+              <span>Copy JSON</span>
+            </>
+          )}
         </button>
-        <div className="flex items-center gap-2 text-neutral-500 text-[10px]">
+        <div className="flex items-center gap-2 text-neutral-500 text-[10px] font-mono">
+          <span>{modifiedCount > 0 ? `${modifiedCount} edited` : 'Default'}</span>
+          <span>·</span>
           <span>W:{Math.round(panelWidth)}px</span>
           {panelHeight && <span>H:{Math.round(panelHeight)}px</span>}
         </div>
         <button
+          type="button"
           onClick={resetToDefaults}
-          className="text-neutral-400 hover:text-white transition-colors"
+          disabled={totalModifiedCount === 0 && linkSides}
+          className="text-neutral-400 hover:text-white disabled:opacity-40 disabled:pointer-events-none transition-colors"
         >
           Reset All
         </button>
@@ -1634,7 +2087,7 @@ export default memo(function WireframeController() {
       <div
         onPointerDown={handleResizePointerDown}
         title="Drag to resize panel"
-        className="absolute bottom-0 right-0 w-5 h-5 cursor-se-resize flex items-end justify-end pb-0.5 pr-0.5 opacity-40 hover:opacity-100 transition-opacity z-10"
+        className="absolute bottom-0 right-0 w-6 h-6 cursor-se-resize flex items-end justify-end pb-1 pr-1 opacity-45 hover:opacity-100 transition-opacity z-10"
         style={{ touchAction: 'none' }}
       >
         <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
