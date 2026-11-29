@@ -308,7 +308,8 @@ const POCKET_MASK_GLSL = `
 
   #ifdef NEURAL_VIOLET_POLISH
   float neuralWallFeatherPx(float halfHeightPx) {
-    return clamp(0.07 * halfHeightPx, 1e-4, 4.0);
+    float tallCrest = smoothstep(30.0, 92.0, halfHeightPx);
+    return clamp(0.068 * halfHeightPx, 1e-4, mix(3.6, 1.85, tallCrest));
   }
   #endif
 
@@ -318,7 +319,7 @@ const POCKET_MASK_GLSL = `
     float innerSpan = max(0.11, innerFade * 0.52);
     float innerMask = pocketEase((aRelativeCoord.x - innerStart) / innerSpan);
     #ifdef NEURAL_VIOLET_POLISH
-    float outerMask = 1.0 - pocketEase((aRelativeCoord.x - 0.885) / 0.090);
+    float outerMask = 1.0 - pocketEase((aRelativeCoord.x - 0.935) / 0.060);
     #else
     float outerMask = 1.0 - pocketEase((aRelativeCoord.x - 0.945) / 0.055);
     #endif
@@ -481,8 +482,8 @@ const NEURAL_3D_TRANSFORM_GLSL = `
     float safeR = max(localRadius, 0.002);
     float depth01 = smoothstep(-safeR, safeR, z0);
     #ifdef NEURAL_VIOLET_POLISH
-    // Lift the rear floor so back-facing filaments read as faint web, not empty space; the front is unchanged.
-    depth01 = mix(0.40, 1.0, depth01);
+    // Keep back-facing lattice recessed below the front shell while still readable as volumetric depth.
+    depth01 = mix(0.28, 1.0, depth01);
     #endif
 
     NeuralTransformResult res;
@@ -555,7 +556,13 @@ const NeuralLineShader = {
 
       float featherSelf = lineWallFeatherPx(resA.pocket.halfHeightPx);
       float lineOpacity = mix(uLineOpacityPair.x, uLineOpacityPair.y, wingSide);
+      #ifdef NEURAL_VIOLET_POLISH
+      float tipT = clamp((aRelativeCoord.x - 0.024) / 0.105, 0.0, 1.0);
+      float tipVis = mix(pocketEase(tipT), tipT * (2.0 - tipT), 0.45) * (1.0 - step(0.5, aRelativeCoord.x));
+      float pocketMask = lineOpacity * max(flowPocketVisibility(), tipVis);
+      #else
       float pocketMask = lineOpacity * flowPocketVisibility();
+      #endif
       vec3 xAxis = mix(uXAxisLeft, uXAxisRight, wingSide);
       float signWing = mix(-1.0, 1.0, wingSide);
       float xLen2 = max(dot(xAxis, xAxis), 1e-6);
@@ -668,15 +675,21 @@ const NeuralLineShader = {
       float frontLift = smoothstep(0.50, 1.0, depth01);
       float depthOpacity = mix(0.50, 1.30, depth01) * (1.0 + 0.27 * frontLift);
       #ifdef NEURAL_VIOLET_POLISH
-      depthOpacity *= mix(0.85, 1.0, smoothstep(0.0, 0.50, depth01)) * (1.0 + 0.10 * frontLift);
+      float backShell = 1.0 - smoothstep(0.28, 0.64, depth01);
+      depthOpacity = depthOpacity * mix(0.84, 1.0, smoothstep(0.24, 0.56, depth01)) * (1.0 + 0.27 * frontLift) + 0.44 * backShell;
       float radius = max(0.5 * (hi - lo), 1e-5);
+      float wallNorm = fragDistInPx / max(radius * vPxPerLocalY, 1e-4);
       vec4 strandDist = abs(vLocalY - vStrandY);
       float nearestStrand = min(min(strandDist.x, strandDist.y), min(strandDist.z, strandDist.w));
-      float ribbonClearance = smoothstep(0.0, 0.052 * radius + 0.010, nearestStrand);
+      float strandPad = 0.052 * radius + 0.010 * smoothstep(0.04, 0.16, vLongitudinal);
+      float ribbonClearance = smoothstep(0.0, max(strandPad, 1e-4), nearestStrand);
+      // Tighten inward wall margin along tall outer arch crests while keeping inner X-crossing clearance intact.
+      float crestWallReach = (1.0 - smoothstep(0.04, 0.14, wallNorm)) * smoothstep(0.42, 0.72, vLongitudinal);
+      ribbonClearance = mix(ribbonClearance, 1.0, 0.72 * crestWallReach);
       float pairCross = min(max(strandDist.x, strandDist.y), max(strandDist.z, strandDist.w));
       float crossing = (1.0 - smoothstep(0.025, 0.16, pairCross / radius))
         * smoothstep(0.16, 0.24, vLongitudinal)
-        * smoothstep(0.12, 0.35, fragDistInPx / max(radius * vPxPerLocalY, 1e-4));
+        * smoothstep(0.12, 0.35, wallNorm);
       alphaMask *= mix(mix(0.68, 0.88, depth01), 1.0, ribbonClearance)
         * (1.0 - crossing * mix(0.15, 0.05, depth01));
       #endif
@@ -691,11 +704,16 @@ const NeuralLineShader = {
       float accent = clamp(vHubAccent, 0.0, 1.0);
       #ifdef NEURAL_VIOLET_POLISH
       float pathway = smoothstep(0.04, 0.31, accent);
-      float restBoost = mix(0.86, 1.04, pathway);
-      vec3 lineCol = mix(uBaseColor, uMidColor, mix(0.38, 0.76, depth01) + 0.16 * pathway);
-      vec3 frontTint = mix(uHotColor, vec3(0.78, 0.82, 1.0), 0.45);
-      lineCol = mix(lineCol, frontTint, 0.22 * smoothstep(0.45, 1.0, depth01));
-      float alphaCap = mix(0.62, 0.40, frontLift);
+      float restBoost = mix(0.88, 1.05, pathway);
+      vec3 deepIndigo = uBaseColor * 0.92;
+      vec3 royalMid = mix(uMidColor, vec3(0.46, 0.24, 0.82), 0.42);
+      vec3 backMid = mix(deepIndigo, royalMid, mix(0.24, 0.80, depth01) + 0.14 * pathway);
+      vec3 lineCol = mix(backMid, deepIndigo, 0.36 * (1.0 - smoothstep(0.26, 0.64, depth01)));
+      vec3 backRoyalViolet = mix(uBaseColor, vec3(0.24, 0.11, 0.45), 0.70);
+      lineCol = mix(lineCol, backRoyalViolet, 0.74 * backShell);
+      vec3 frontTint = mix(uHotColor, vec3(0.78, 0.62, 0.98), 0.44);
+      lineCol = mix(lineCol, frontTint, 0.24 * smoothstep(0.56, 1.0, depth01));
+      float alphaCap = mix(0.44, 0.50, frontLift);
       #else
       float restBoost = 1.0 + 0.06 * accent;
       vec3 webTint = mix(uBaseColor, uMidColor, mix(0.40, 0.72, depth01) + 0.08);
@@ -705,9 +723,15 @@ const NeuralLineShader = {
       float alphaCap = mix(0.62, 0.52, frontLift);
       #endif
 
+      #ifdef NEURAL_VIOLET_POLISH
+      lineCol = mix(lineCol, mix(uHotColor, frontTint, 0.30), 0.56 * trail);
+      alphaCap = mix(alphaCap, 0.72, trail);
+      float outAlpha = clamp(alphaMask * depthOpacity * restBoost * vLineBreath * (1.0 + 1.95 * trail), 0.0, alphaCap);
+      #else
       lineCol = mix(lineCol, uHotColor, 0.65 * trail);
       alphaCap = mix(alphaCap, 0.80, trail);
       float outAlpha = clamp(alphaMask * depthOpacity * restBoost * vLineBreath * (1.0 + 2.2 * trail), 0.0, alphaCap);
+      #endif
       if (outAlpha <= 0.001) discard;
       gl_FragColor = vec4(lineCol, outAlpha);
     }
@@ -738,6 +762,7 @@ const NeuralPointShader = {
     varying float vDepth01;
     #ifdef NEURAL_VIOLET_POLISH
     varying vec4 vPointWall;
+    varying float vHubStrandDamp;
     #endif
     ${POCKET_MASK_GLSL}
     ${NEURAL_3D_TRANSFORM_GLSL}
@@ -760,6 +785,7 @@ const NeuralPointShader = {
       vFlash = 0.0;
       #ifdef NEURAL_VIOLET_POLISH
       vPointWall = vec4(0.0, 1.0, 1e3, 1e3);
+      vHubStrandDamp = 0.0;
       #endif
 
       NeuralTransformResult res = applyNeural3DTransform(
@@ -823,8 +849,9 @@ const NeuralPointShader = {
         ? mix(0.47, 1.08, depth01)
         : mix(0.44, 1.06, depth01);
       #ifdef NEURAL_VIOLET_POLISH
-      depthCue *= mix(0.88, 1.0, smoothstep(0.0, 0.50, depth01));
-      if (vTier < 0.5) depthCue *= mix(0.78, 1.0, smoothstep(0.10, 0.60, depth01));
+      depthCue *= mix(0.95, 1.04, smoothstep(0.26, 0.72, depth01));
+      if (vTier >= -0.5 && vTier < 0.5) depthCue *= mix(0.90, 1.06, smoothstep(0.28, 0.76, depth01));
+      else if (vTier < -0.5) depthCue *= mix(0.74, 1.06, smoothstep(0.28, 0.76, depth01));
       #endif
       float depthSize = vTier > 1.5
         ? mix(0.78, 1.12, depth01)
@@ -836,7 +863,7 @@ const NeuralPointShader = {
       float minFloor = vTier < 1.5 ? 1.45 : 0.0;
       float targetCss = max(minFloor, aPointStyle.x * nodeScale * funnel * persp * depthSize);
       #ifdef NEURAL_VIOLET_POLISH
-      float maxTierCss = vTier > 1.5 ? 11.2 : (vTier < 0.0 ? 2.2 : 10.5);
+      float maxTierCss = vTier > 1.5 ? 13.8 : (vTier < 0.0 ? 2.2 : 10.5);
       #else
       float maxTierCss = vTier > 1.5 ? 16.5 : 10.5;
       #endif
@@ -850,20 +877,32 @@ const NeuralPointShader = {
         : clamp(0.065 * res.pocket.halfHeightPx, 4.0, 9.5);
       #ifdef NEURAL_VIOLET_POLISH
       // Clip the sprite in the fragment shader and fade junction centers with their wires.
-      wallEdgePx = vTier > 1.5 ? min(0.85, 0.035 * res.pocket.halfHeightPx) : 0.0;
+      wallEdgePx = vTier > 1.5 ? min(0.45, 0.025 * res.pocket.halfHeightPx) : 0.0;
       featherPx = neuralWallFeatherPx(res.pocket.halfHeightPx);
       #endif
       float pocketMask = smoothstep(wallEdgePx, wallEdgePx + featherPx, res.pocket.distInsidePx);
       #ifdef NEURAL_VIOLET_POLISH
       vec4 ptStrandDist = abs(res.liveY - res.pocket.strandY);
       float ptPairCross = min(max(ptStrandDist.x, ptStrandDist.y), max(ptStrandDist.z, ptStrandDist.w));
-      float strandYield = vTier > 1.5
-        ? mix(0.55, 1.0, smoothstep(0.0, 0.055 * res.pocket.radius + 0.012, res.pocket.minStrandDist))
-          * (1.0 - 0.12 * smoothstep(0.16, 0.24, aRelativeCoord.x)
-            * smoothstep(0.12, 0.35, res.pocket.distInsidePx / max(res.pocket.halfHeightPx, 1e-4))
-            * (1.0 - smoothstep(0.10, 0.50, depth01))
-            * (1.0 - smoothstep(0.025, 0.16, ptPairCross / res.pocket.radius)))
-        : mix(0.72, 1.0, smoothstep(0.0, 0.058 * res.pocket.radius + 0.012, res.pocket.minStrandDist));
+      float ptWallNorm = res.pocket.distInsidePx / max(res.pocket.halfHeightPx, 1e-4);
+      float ptCrestReach = (1.0 - smoothstep(0.04, 0.14, ptWallNorm)) * smoothstep(0.42, 0.72, aRelativeCoord.x);
+      float strandYield;
+      if (vTier > 1.5) {
+        float strandBand = 0.115 * res.pocket.radius + 0.018;
+        float strandProx = 1.0 - smoothstep(0.0, strandBand, res.pocket.minStrandDist);
+        float crossProx = (1.0 - smoothstep(0.03, 0.22, ptPairCross / max(res.pocket.radius, 1e-4)))
+          * smoothstep(0.14, 0.24, aRelativeCoord.x)
+          * smoothstep(0.10, 0.32, ptWallNorm);
+        float hubOverlap = clamp(max(strandProx, 0.88 * crossProx) * (1.0 - 0.45 * ptCrestReach), 0.0, 1.0);
+        vHubStrandDamp = hubOverlap;
+        strandYield = mix(1.0, 0.34, hubOverlap);
+      } else {
+        strandYield = mix(
+          mix(0.72, 1.0, smoothstep(0.0, 0.058 * res.pocket.radius + 0.012, res.pocket.minStrandDist)),
+          1.0,
+          0.65 * ptCrestReach
+        );
+      }
       #else
       float strandYield = vTier > 1.5
         ? mix(0.80, 1.0, smoothstep(0.0, 0.055 * res.pocket.radius + 0.012, res.pocket.minStrandDist))
@@ -878,8 +917,9 @@ const NeuralPointShader = {
 
       vAlpha = aPointStyle.y * glowIntensity * depthCue * flowPocketVisibility() * pocketMask * strandYield;
       #ifdef NEURAL_VIOLET_POLISH
-      if (vTier < 0.0) vAlpha *= mix(0.18, 0.32, depth01);
-      else if (vTier <= 1.5) vAlpha *= mix(1.0, 1.14, smoothstep(0.35, 0.90, depth01));
+      if (vTier < 0.0) vAlpha *= mix(0.16, 0.30, depth01);
+      else if (vTier <= 1.5) vAlpha *= mix(1.02, 1.24, smoothstep(0.48, 0.95, depth01));
+      else vAlpha *= mix(1.08, 1.54, smoothstep(0.46, 0.95, depth01));
       #endif
       vAlpha *= 1.0 + 0.6 * flash;
 
@@ -910,6 +950,7 @@ const NeuralPointShader = {
     varying float vDepth01;
     #ifdef NEURAL_VIOLET_POLISH
     varying vec4 vPointWall;
+    varying float vHubStrandDamp;
     #endif
 
     void main() {
@@ -923,10 +964,12 @@ const NeuralPointShader = {
         // Travelling signal: soft hot core with a small halo, kept below the Tier-1 hub flares.
         float core = exp(-40.0 * r2);
         float halo = exp(-9.0 * r2) * 0.35 * cutoff;
-        vec3 col = mix(uMidColor, uHotColor, clamp(0.15 + 0.9 * core, 0.0, 1.0));
         #ifdef NEURAL_VIOLET_POLISH
-        float signalCap = 0.58;
+        vec3 sigHot = mix(uHotColor, vec3(0.78, 0.84, 1.0), 0.25);
+        vec3 col = mix(uMidColor, sigHot, clamp(0.15 + 0.85 * core, 0.0, 1.0));
+        float signalCap = 0.60;
         #else
+        vec3 col = mix(uMidColor, uHotColor, clamp(0.15 + 0.9 * core, 0.0, 1.0));
         float signalCap = 0.75;
         #endif
         gl_FragColor = vec4(col, clamp(vAlpha * (0.9 * core + halo), 0.0, signalCap));
@@ -946,11 +989,20 @@ const NeuralPointShader = {
       float wakeLift = 1.0 + 0.30 * flash;
       float wakeTint = flash * 0.30;
       float depth01 = clamp(vDepth01, 0.0, 1.0);
+      #ifdef NEURAL_VIOLET_POLISH
+      float frontFocus = smoothstep(0.42, 0.96, depth01);
+      float backDeep = 1.0 - smoothstep(0.24, 0.72, depth01);
+      float frontSpec = smoothstep(0.58, 1.0, depth01);
+      float depthHotScale = mix(0.40, 1.12, frontFocus);
+      if (vTier < 1.5) depthHotScale *= vTier > 0.5 ? 0.76 : 0.42;
+      vec3 nodeBackViolet = mix(uBaseColor, vec3(0.24, 0.11, 0.45), 0.70);
+      vec3 nodeDeepIndigo = mix(uBaseColor * 0.92, nodeBackViolet, 0.80 * backDeep);
+      vec3 nodeMidViolet = mix(uMidColor, vec3(0.46, 0.24, 0.82), 0.42);
+      vec3 nodeFrontTint = mix(uHotColor, vec3(0.78, 0.62, 0.98), 0.44);
+      #else
       float frontFocus = smoothstep(0.25, 0.92, depth01);
       float backDeep = 1.0 - smoothstep(0.05, 0.65, depth01);
       float depthHotScale = mix(0.45, 1.10, frontFocus);
-      #ifdef NEURAL_VIOLET_POLISH
-      if (vTier < 1.5) depthHotScale *= vTier > 0.5 ? 0.70 : 0.38;
       #endif
 
       if (vTier > 1.5) {
@@ -961,42 +1013,69 @@ const NeuralPointShader = {
         float glint = (exp(-960.0 * p.x * p.x - 48.0 * p.y * p.y)
           + exp(-960.0 * p.y * p.y - 48.0 * p.x * p.x)) * 0.30 * cutoff;
         #ifdef NEURAL_VIOLET_POLISH
-        halo *= 0.83;
-        glint *= 0.20;
-        #endif
+        float strandDamp = clamp(vHubStrandDamp, 0.0, 1.0);
+        bloom = exp(-30.0 * r2) * 0.78 * mix(1.0, 0.56, strandDamp);
+        halo = exp(-10.5 * r2) * 0.32 * cutoff * mix(1.0, 0.42, strandDamp);
+        glint *= 0.26 * mix(1.0, 0.35, strandDamp);
+        vec3 hubHaloViolet = mix(uMidColor, vec3(0.72, 0.58, 0.98), 0.48);
+        vec3 hubVioletWhite = mix(uHotColor, vec3(0.90, 0.84, 1.0), 0.35);
+        float midMix = clamp(bloom * 1.25 + halo * 0.78 + 0.42 - 0.18 * troughDeep - 0.28 * backDeep, 0.0, 1.0);
+        vec3 col = mix(nodeDeepIndigo, hubHaloViolet, midMix);
+        col = mix(col, mix(hubHaloViolet, hubVioletWhite, 0.32), 0.30 * frontSpec);
+        float hotWeight = clamp(
+          ((core * 1.45 + glint * 0.76) * (1.0 - 0.30 * troughDeep) + (core * 0.45 + bloom * 0.22) * peakCool + core * wakeTint) * depthHotScale,
+          0.0,
+          mix(0.45, 0.78, frontFocus) + 0.08 * flash
+        ) * mix(1.0, 0.58, strandDamp);
+        col = mix(col, hubVioletWhite, hotWeight);
+        float light = (core * 0.98 + bloom * 0.74 + halo * 1.18 + glint * 0.80) * vTwinkle * wakeLift;
+        gl_FragColor = vec4(col, clamp(vAlpha * light, 0.0, (mix(0.60, 0.82, frontFocus) + 0.06 * flash) * mix(1.0, 0.62, strandDamp)));
+        #else
         float midMix = clamp(bloom * 1.32 + halo * 0.70 + 0.42 - 0.18 * troughDeep - 0.24 * backDeep, 0.0, 1.0);
         vec3 col = mix(uBaseColor, uMidColor, midMix);
         float hotWeight = clamp(
           ((core * 1.40 + glint * 0.72) * (1.0 - 0.30 * troughDeep) + (core * 0.42 + bloom * 0.20) * peakCool + core * wakeTint) * depthHotScale,
           0.0,
-          #ifdef NEURAL_VIOLET_POLISH
-          0.58
-          #else
           0.95
-          #endif
         );
         col = mix(col, uHotColor, hotWeight);
         float light = (core * 0.85 + bloom * 0.65 + halo * 1.10 + glint * 0.75) * vTwinkle * wakeLift;
-        #ifdef NEURAL_VIOLET_POLISH
-        gl_FragColor = vec4(col, clamp(vAlpha * light, 0.0, 0.62));
-        #else
         gl_FragColor = vec4(col, clamp(vAlpha * light, 0.0, 0.96));
         #endif
       } else if (vTier > 0.5) {
         // Tier 2: Mid Constellation Vertex (silver-lavender front focus, deeper indigo back)
+        #ifdef NEURAL_VIOLET_POLISH
+        float core = exp(-38.0 * r2) * 1.02;
+        float bloom = exp(-12.0 * r2) * 0.30 * cutoff;
+        vec3 col = mix(nodeDeepIndigo, nodeMidViolet, clamp(0.54 + core * 0.44 - 0.20 * troughDeep - 0.36 * backDeep, 0.0, 1.0));
+        col = mix(col, nodeFrontTint, 0.26 * frontSpec);
+        col = mix(col, nodeFrontTint, clamp((core * (0.22 + 0.24 * peakCool - 0.10 * troughDeep) + core * wakeTint) * depthHotScale, 0.0, 0.50));
+        float light = (core * 0.92 + bloom * 1.08) * vTwinkle * wakeLift;
+        gl_FragColor = vec4(col, clamp(vAlpha * light, 0.0, 0.76 + 0.06 * flash));
+        #else
         float core = exp(-32.0 * r2) * 0.96;
         float bloom = exp(-11.0 * r2) * 0.35 * cutoff;
         vec3 col = mix(uBaseColor, uMidColor, clamp(0.55 + core * 0.45 - 0.22 * troughDeep - 0.28 * backDeep, 0.0, 1.0));
         col = mix(col, uHotColor, clamp((core * (0.20 + 0.24 * peakCool - 0.10 * troughDeep) + core * wakeTint) * depthHotScale, 0.0, 0.48));
         float light = (core * 0.88 + bloom * 1.15) * vTwinkle * wakeLift;
         gl_FragColor = vec4(col, clamp(vAlpha * light, 0.0, 0.92));
+        #endif
       } else {
         // Tier 3: Volumetric Micro-Dust (rich theme-colored sparkles, deeper indigo in back)
+        #ifdef NEURAL_VIOLET_POLISH
+        float core = exp(-14.0 * r2) * 0.96 * cutoff;
+        vec3 col = mix(nodeDeepIndigo, nodeMidViolet, clamp(0.46 + core * 0.50 - 0.18 * troughDeep - 0.34 * backDeep, 0.0, 1.0));
+        if (vTier > -0.5) col = mix(col, nodeFrontTint, 0.22 * frontSpec);
+        col = mix(col, nodeFrontTint, clamp(core * (0.16 * peakCool + wakeTint) * depthHotScale, 0.0, 0.28));
+        float light = core * mix(0.65, 1.20, (vTwinkle - 0.55) / 0.70) * wakeLift;
+        gl_FragColor = vec4(col, clamp(vAlpha * light, 0.0, 0.66 + 0.06 * flash));
+        #else
         float core = exp(-12.0 * r2) * 0.95 * cutoff;
         vec3 col = mix(uBaseColor, uMidColor, clamp(0.48 + core * 0.52 - 0.18 * troughDeep - 0.26 * backDeep, 0.0, 1.0));
         col = mix(col, uHotColor, clamp(core * (0.16 * peakCool + wakeTint) * depthHotScale, 0.0, 0.26));
         float light = core * mix(0.65, 1.20, (vTwinkle - 0.55) / 0.70) * wakeLift;
         gl_FragColor = vec4(col, clamp(vAlpha * light, 0.0, 0.74));
+        #endif
       }
       #ifdef NEURAL_VIOLET_POLISH
       gl_FragColor.a *= wallMask;
@@ -1025,16 +1104,21 @@ const NeuralHazeShader = {
       PocketMaskEval p = evalStaticPocketMask(position, aPocketFrame.x);
       float hazeGlow = mix(uHazeGlowPair.x, uHazeGlowPair.y, wingSide);
       float nodeScale = mix(uNodeScalePair.x, uNodeScalePair.y, wingSide);
+      #ifdef NEURAL_VIOLET_POLISH
+      float outerFadeHaze = 1.0 - pocketEase((aRelativeCoord.x - 0.925) / 0.070);
+      float outerArchMask = 1.0 - 0.14 * smoothstep(0.82, 0.98, abs(aRelativeCoord.y));
+      #else
       float outerFadeHaze = 1.0 - pocketEase((aRelativeCoord.x - 0.88) / 0.11);
+      float outerArchMask = 1.0 - 0.22 * smoothstep(0.78, 0.98, abs(aRelativeCoord.y));
+      #endif
       float persp = clamp(8.0 / max(-p.view.z, 1e-4), 0.75, 1.25);
       float funnelHalfHeightPx = aPocketFrame.z * p.pxPerLocalY;
       float targetHazeCss = clamp(funnelHalfHeightPx * 1.06, 18.0, 74.0) * aHazeStyle.x * nodeScale * persp;
       float hazeCss = clamp(targetHazeCss, 0.0, 76.0);
-      float outerArchMask = 1.0 - 0.22 * smoothstep(0.78, 0.98, abs(aRelativeCoord.y));
       float tipMask = smoothstep(0.025, 0.11, p.radius);
       vAlpha = aHazeStyle.y * hazeGlow * flowPocketVisibility() * outerFadeHaze * outerArchMask * tipMask;
       #ifdef NEURAL_VIOLET_POLISH
-      vAlpha *= mix(0.84, 0.73, smoothstep(0.52, 0.92, aRelativeCoord.x));
+      vAlpha *= mix(0.96, 0.86, smoothstep(0.52, 0.94, aRelativeCoord.x));
       #endif
 
       // Ultra-slow buoyant mist drift (~2-3 CSS px over 10-14s cycles), strictly bounded by live [lo, hi] wall mask
@@ -1078,10 +1162,11 @@ const NeuralHazeShader = {
       vAxisScreenDir = p.axisScreenDir;
       #ifdef NEURAL_VIOLET_POLISH
       vWallPadLocal = 0.0;
+      vFeatherLocal = clamp(0.055 * p.radius, 0.010, 0.048);
       #else
       vWallPadLocal = -min(0.018, 0.032 * p.radius);
-      #endif
       vFeatherLocal = clamp(0.075 * p.radius, 0.014, 0.068);
+      #endif
 
       float safeDpr = clamp(uPixelRatio, 1.0, 2.5);
       if (hazeCss <= 0.05 || vAlpha <= 0.0005 || driftedDistInsidePx + 0.5 * hazeCss <= -6.0) {
@@ -1482,9 +1567,10 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
         hazeMat,
       }
     }
+    const hazeScaleBoost = isViolet ? 1.32 : 1.0
     hazeMat.uniforms.uHazeGlowPair.value.set(
-      Math.min(1.06, leftGlow * 0.76 * neuralHazeScale),
-      Math.min(1.06, rightGlow * 0.76 * neuralHazeScale)
+      Math.min(1.06, leftGlow * 0.76 * neuralHazeScale * hazeScaleBoost),
+      Math.min(1.06, rightGlow * 0.76 * neuralHazeScale * hazeScaleBoost)
     )
     if (neuralHazeColor) {
       hazeMat.uniforms.uHazeColor.value.set(neuralHazeColor)
