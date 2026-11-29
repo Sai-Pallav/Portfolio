@@ -15,12 +15,14 @@ import {
   heroY3,
   heroZ,
   H_VAL,
-  N_HERO,
+  HERO_SCALE,
   computeConstraintWeight,
-  getHeroMotion,
+  computeRibbonSpacingOffset,
+  env,
+  getHeroWaveProfile,
+  wingSweep,
 } from './generateWireGeometry.js'
-import { segmentsIntersect2D } from './neuralGraphModel.js'
-import { FLOW_OMEGA } from './animationContract.js'
+import { SIGNAL_CYCLE_SECONDS } from './animationContract.js'
 
 /**
  * Deterministic PRNG for neural pocket geometry.
@@ -28,12 +30,9 @@ import { FLOW_OMEGA } from './animationContract.js'
 function createPrng(seed = 12345) {
   let s = seed % 2147483647
   if (s <= 0) s += 2147483646
-  const state = new Int32Array(1)
-  state[0] = s
   return function () {
-    const next = (state[0] * 16807) % 2147483647
-    state[0] = next
-    return (next - 1) / 2147483646
+    s = (s * 16807) % 2147483647
+    return (s - 1) / 2147483646
   }
 }
 
@@ -222,58 +221,166 @@ function safeMax(a, b) {
   return 0.5 * (a + b + Math.sqrt(diff * diff + 1e-8) - 1e-4)
 }
 
-export function getNeuralTravelOffset(time, waveNumber) {
-  const period = waveNumber / FLOW_OMEGA
-  if (!Number.isFinite(time) || !Number.isFinite(period) || period <= 1e-6) return 0
-  const offset = (time % period) / period
-  return offset < 0 ? offset + 1 : offset
-}
+const STATIC_WAVE_PHASES = [0, Math.PI, 0.5 * Math.PI, 1.5 * Math.PI]
+const STATIC_FLARE_SIGNS = [0.85, -0.85, -0.45, 0.45]
 
-/** Each rail has two texture rows: the rendered rest position and both Y/Z harmonics. */
-export function createNeuralWaveTexture(leftWaves, rightWaves) {
-  const data = new Float32Array(N_HERO * 16 * 4)
-  const ends = []
+/**
+ * Bake stationary 4-strand wave harmonics and static funnel radius for GPU live-pocket masking.
+ * Preserves fixed 3D vertex positions (zero vertical accordion compression or horizontal slide).
+ */
+function addStaticPocketMaskAttributes(geometry, H, config, nodeIds = null, waveCache = null, isLineSegments = false, rawMeta = null, peerNodeIds = null, peerCyl = null) {
+  const positions = geometry.getAttribute('position').array
+  const relCoords = geometry.getAttribute('aRelativeCoord').array
+  const count = relCoords.length / 4
+  const bias = new Float32Array(count * 4)
+  const cos = new Float32Array(count * 4)
+  const sin = new Float32Array(count * 4)
+  // [yRest, zRest_or_yRestB, R_u, wingSide] (wingSide filled during merge)
+  const frame = new Float32Array(count * 4)
+  const scratchProfile = new Float64Array(13)
 
-  for (const { primaryCoreGeo, secondaryGeo } of [leftWaves, rightWaves]) {
-    const wing = ends.length
-    const wingEnds = new THREE.Vector4()
-    // The primary geometry contains strands 0, 1, and 3; the violet core is separate.
-    const coreSlots = [0, 1, 0, 2]
-    for (let strand = 0; strand < 4; strand++) {
-      const core = strand === 2 ? secondaryGeo : primaryCoreGeo
-      const start = coreSlots[strand] * N_HERO
-      const position = core.getAttribute('position').array
-      const cos = core.getAttribute('aFlowCos').array
-      const sin = core.getAttribute('aFlowSin').array
-      const u = core.getAttribute('aU').array
-      const restRow = (wing * 8 + strand * 2) * N_HERO * 4
-      const harmonicRow = restRow + N_HERO * 4
-      wingEnds.setComponent(strand, u[start + N_HERO - 1])
-      for (let sample = 0; sample < N_HERO; sample++) {
-        const i = (start + sample) * 3
-        const j = sample * 4
-        data[restRow + j] = position[i]
-        data[restRow + j + 1] = position[i + 1]
-        data[restRow + j + 2] = position[i + 2]
-        data[harmonicRow + j] = cos[i + 1]
-        data[harmonicRow + j + 1] = cos[i + 2]
-        data[harmonicRow + j + 2] = sin[i + 1]
-        data[harmonicRow + j + 3] = sin[i + 2]
-      }
+  const flatData = waveCache?.data
+  const flatFlags = waveCache?.computed
+
+  const rAmps = [
+    config.ribbon1Amp ?? 1.0,
+    config.ribbon2Amp ?? 1.0,
+    config.ribbon3Amp ?? 1.0,
+    config.ribbon4Amp ?? 1.0,
+  ]
+  const rFreqs = [
+    config.ribbon1Freq ?? 1.0,
+    config.ribbon2Freq ?? 1.0,
+    config.ribbon3Freq ?? 1.0,
+    config.ribbon4Freq ?? 1.0,
+  ]
+  const rYs = [
+    config.ribbon1YOffset ?? 0.0,
+    config.ribbon2YOffset ?? 0.0,
+    config.ribbon3YOffset === undefined ? -0.02 : config.ribbon3YOffset,
+    config.ribbon4YOffset ?? 0.0,
+  ]
+  const outerFlex = config.outerFlexibility ?? 1.0
+  const sweepVal = config.wingSweep ?? 0.28
+  const inYOff = config.innerYOffset ?? 0
+  const outYOff = config.outerYOffset ?? 0
+  const outFlare = config.outerFlare ?? 0.6
+  const amp = config.amplitude ?? 1.0
+  const freq = config.frequency ?? 1.0
+  const hasSpacing = !(
+    (config.distRibbon01 ?? 0) === 0 &&
+    (config.distRibbon12 ?? 0) === 0 &&
+    (config.distRibbon23 ?? 0) === 0 &&
+    (config.ribbonSpacingOuter ?? 1) === 1 &&
+    (config.ribbonSpacingInner ?? 1) === 1
+  )
+
+  function fillFourWaves(u, target, baseOff) {
+    const outerT = THREE.MathUtils.smootherstep(u, 0.48, 1.0)
+    const e = env(u, H) * (1.0 + 0.15 * outerFlex * outerT)
+    const baseBiasY = wingSweep(u, H, sweepVal)
+      + (1.0 - THREE.MathUtils.smootherstep(u, 0.0, 0.35)) * inYOff
+      + THREE.MathUtils.smootherstep(u, 0.25, 1.0) * outYOff
+    const rYSmooth = THREE.MathUtils.smootherstep(u, 0.0, 0.22)
+    const flareBase = outerT * outerT * 0.28 * H * outFlare
+    const basePhase = 2.5 * Math.PI * freq * u
+    const baseAmpY = e * amp * HERO_SCALE
+
+    let fMinY = Infinity
+    let fMaxY = -Infinity
+    for (let j = 0; j < 4; j++) {
+      const biasY = baseBiasY
+        + rYs[j] * rYSmooth
+        + flareBase * STATIC_FLARE_SIGNS[j]
+        + (hasSpacing ? computeRibbonSpacingOffset(j, u, H, config) : 0.0)
+      const ampY = baseAmpY * rAmps[j]
+      const absAmpY = Math.abs(ampY)
+      const phase = basePhase * rFreqs[j] + STATIC_WAVE_PHASES[j]
+      target[baseOff + j] = biasY
+      target[baseOff + 4 + j] = ampY * Math.sin(phase)
+      target[baseOff + 8 + j] = -ampY * Math.cos(phase)
+      if (biasY - absAmpY < fMinY) fMinY = biasY - absAmpY
+      if (biasY + absAmpY > fMaxY) fMaxY = biasY + absAmpY
     }
-    ends.push(wingEnds)
+    target[baseOff + 12] = Math.max(0.5 * (fMaxY - fMinY), 1e-5)
   }
 
-  const texture = new THREE.DataTexture(data, N_HERO, 16, THREE.RGBAFormat, THREE.FloatType)
-  texture.needsUpdate = true
-  return { texture, ends }
-}
+  for (let i = 0; i < count; i++) {
+    const u = relCoords[4 * i]
+    const nId = nodeIds ? nodeIds[i] : -1
+    let p = scratchProfile
+    let off = 0
 
-/** Preserve longitudinal order while distributing the seeds over the full wrap. */
-function distributeTravelSeeds(nodes, seeds) {
-  nodes.sort((a, b) => a.u - b.u)
-  for (let rank = 0; rank < nodes.length; rank++) {
-    seeds[nodes[rank].idx] = (rank + 0.5) / nodes.length
+    if (flatData && nId >= 0) {
+      off = nId * 13
+      p = flatData
+      if (!flatFlags[nId]) {
+        fillFourWaves(u, flatData, off)
+        flatFlags[nId] = 1
+      }
+    } else {
+      fillFourWaves(u, p, 0)
+    }
+
+    const i4 = 4 * i
+    bias[i4] = p[off]; bias[i4 + 1] = p[off + 1]; bias[i4 + 2] = p[off + 2]; bias[i4 + 3] = p[off + 3]
+    cos[i4] = p[off + 4]; cos[i4 + 1] = p[off + 5]; cos[i4 + 2] = p[off + 6]; cos[i4 + 3] = p[off + 7]
+    sin[i4] = p[off + 8]; sin[i4 + 1] = p[off + 9]; sin[i4 + 2] = p[off + 10]; sin[i4 + 3] = p[off + 11]
+
+    frame[i4] = positions[3 * i + 1]
+    frame[i4 + 1] = positions[3 * i + 2]
+    frame[i4 + 2] = rawMeta ? rawMeta[i * 3 + 2] : p[off + 12]
+    frame[i4 + 3] = 0.0
+  }
+
+  geometry.setAttribute('aWaveBias', new THREE.BufferAttribute(bias, 4))
+  geometry.setAttribute('aWaveCos', new THREE.BufferAttribute(cos, 4))
+  geometry.setAttribute('aWaveSin', new THREE.BufferAttribute(sin, 4))
+  geometry.setAttribute('aPocketFrame', new THREE.BufferAttribute(frame, 4))
+
+  if (isLineSegments) {
+    const partnerBias = new Float32Array(count * 4)
+    const partnerCos = new Float32Array(count * 4)
+    const partnerSin = new Float32Array(count * 4)
+    for (let k = 0; k + 1 < count; k += 2) {
+      const a4 = k * 4
+      const b4 = (k + 1) * 4
+      for (let c = 0; c < 4; c++) {
+        partnerBias[a4 + c] = bias[b4 + c]
+        partnerCos[a4 + c] = cos[b4 + c]
+        partnerSin[a4 + c] = sin[b4 + c]
+        partnerBias[b4 + c] = bias[a4 + c]
+        partnerCos[b4 + c] = cos[a4 + c]
+        partnerSin[b4 + c] = sin[a4 + c]
+      }
+      frame[a4 + 1] = positions[(k + 1) * 3 + 1]
+      frame[b4 + 1] = positions[k * 3 + 1]
+    }
+    geometry.setAttribute('aPartnerBias', new THREE.BufferAttribute(partnerBias, 4))
+    geometry.setAttribute('aPartnerCos', new THREE.BufferAttribute(partnerCos, 4))
+    geometry.setAttribute('aPartnerSin', new THREE.BufferAttribute(partnerSin, 4))
+  } else if (peerNodeIds && peerCyl && flatData) {
+    // Signal sprites carry their hop end node's wave strands; every other vertex stays zero.
+    const partnerBias = new Float32Array(count * 4)
+    const partnerCos = new Float32Array(count * 4)
+    const partnerSin = new Float32Array(count * 4)
+    for (let i = 0; i < count; i++) {
+      const peer = peerNodeIds[i]
+      if (peer < 0) continue
+      const off = peer * 13
+      if (!flatFlags[peer]) {
+        fillFourWaves(peerCyl[i * 4 + 3], flatData, off)
+        flatFlags[peer] = 1
+      }
+      for (let c = 0; c < 4; c++) {
+        partnerBias[i * 4 + c] = flatData[off + c]
+        partnerCos[i * 4 + c] = flatData[off + 4 + c]
+        partnerSin[i * 4 + c] = flatData[off + 8 + c]
+      }
+    }
+    geometry.setAttribute('aPartnerBias', new THREE.BufferAttribute(partnerBias, 4))
+    geometry.setAttribute('aPartnerCos', new THREE.BufferAttribute(partnerCos, 4))
+    geometry.setAttribute('aPartnerSin', new THREE.BufferAttribute(partnerSin, 4))
   }
 }
 
@@ -345,11 +452,14 @@ export class RibbonBoundsLUT {
     this.phases = phases
     this.H = H
     this.config = config
+    const fastFunnelOnly = phases === 0
     // Float64 preserves the original double-precision interpolation decisions.
-    this.data = new Float64Array((samples + 1) * 17)
-    this.phaseMinY = new Float64Array((samples + 1) * phases)
-    this.phaseMaxY = new Float64Array((samples + 1) * phases)
+    this.data = fastFunnelOnly ? null : new Float64Array((samples + 1) * 17)
+    this.funnelData = new Float64Array((samples + 1) * 8)
+    this.phaseMinY = fastFunnelOnly ? null : new Float64Array((samples + 1) * phases)
+    this.phaseMaxY = fastFunnelOnly ? null : new Float64Array((samples + 1) * phases)
     this.maxEnvHeight = 0.0
+    this.maxFunnelHeight = 0.0
 
     const phaseCos = new Float64Array(phases)
     const phaseSin = new Float64Array(phases)
@@ -359,45 +469,77 @@ export class RibbonBoundsLUT {
       phaseSin[p] = Math.sin(theta)
     }
 
-    const c = new Float64Array(3)
-    const s = new Float64Array(3)
+    const prof = new Float64Array(5)
     const bias = new Float64Array(4)
     const cosY = new Float64Array(4)
     const sinY = new Float64Array(4)
 
-    const sample = {}
+    const sample = fastFunnelOnly ? null : {}
     for (let i = 0; i <= samples; i++) {
       const u = i / samples
-      getAlmondPocketBounds(u, H, config, sample)
-      const offset = i * 17
-      this.data[offset + 0] = sample.y0
-      this.data[offset + 1] = sample.y1
-      this.data[offset + 2] = sample.z0
-      this.data[offset + 3] = sample.z1
-      this.data[offset + 4] = sample.y2
-      this.data[offset + 5] = sample.z2
-      this.data[offset + 6] = sample.y3
-      this.data[offset + 7] = sample.z3
-      this.data[offset + 8] = sample.yUpper
-      this.data[offset + 9] = sample.yLower
-      this.data[offset + 10] = sample.envMinY
-      this.data[offset + 11] = sample.envMaxY
-      this.data[offset + 12] = sample.envHeight
-      this.data[offset + 13] = sample.envCenterY
-      this.data[offset + 14] = sample.envCenterZ
-      this.data[offset + 15] = sample.safeMargin
-      this.data[offset + 16] = sample.minGapHeight
+      if (!fastFunnelOnly) {
+        getAlmondPocketBounds(u, H, config, sample)
+        const offset = i * 17
+        this.data[offset + 0] = sample.y0
+        this.data[offset + 1] = sample.y1
+        this.data[offset + 2] = sample.z0
+        this.data[offset + 3] = sample.z1
+        this.data[offset + 4] = sample.y2
+        this.data[offset + 5] = sample.z2
+        this.data[offset + 6] = sample.y3
+        this.data[offset + 7] = sample.z3
+        this.data[offset + 8] = sample.yUpper
+        this.data[offset + 9] = sample.yLower
+        this.data[offset + 10] = sample.envMinY
+        this.data[offset + 11] = sample.envMaxY
+        this.data[offset + 12] = sample.envHeight
+        this.data[offset + 13] = sample.envCenterY
+        this.data[offset + 14] = sample.envCenterZ
+        this.data[offset + 15] = sample.safeMargin
+        this.data[offset + 16] = sample.minGapHeight
 
-      if (u >= 0.08 && u <= 0.99 && sample.envHeight > this.maxEnvHeight) {
-        this.maxEnvHeight = sample.envHeight
+        if (u >= 0.08 && u <= 0.99 && sample.envHeight > this.maxEnvHeight) {
+          this.maxEnvHeight = sample.envHeight
+        }
       }
 
+      let fMinY = Infinity
+      let fMaxY = -Infinity
+      let fMinZ = Infinity
+      let fMaxZ = -Infinity
       for (let j = 0; j < 4; j++) {
-        const y0 = j === 0 ? sample.y0 : j === 1 ? sample.y1 : j === 2 ? sample.y2 : sample.y3
-        getHeroMotion(j, u, H, config, c, s, 0)
-        bias[j] = y0 - c[1]
-        cosY[j] = c[1]
-        sinY[j] = s[1]
+        getHeroWaveProfile(j, u, H, config, prof)
+        const bY = prof[0]
+        const bZ = prof[1]
+        const aY = prof[2]
+        const aZ = prof[3]
+        const absAY = Math.abs(aY)
+        const absAZ = Math.abs(aZ)
+        const ph = prof[4]
+        bias[j] = bY
+        cosY[j] = aY * Math.sin(ph)
+        sinY[j] = -aY * Math.cos(ph)
+        if (bY - absAY < fMinY) fMinY = bY - absAY
+        if (bY + absAY > fMaxY) fMaxY = bY + absAY
+        if (bZ - absAZ < fMinZ) fMinZ = bZ - absAZ
+        if (bZ + absAZ > fMaxZ) fMaxZ = bZ + absAZ
+      }
+
+      const fHeight = Math.max(0.0, fMaxY - fMinY)
+      const fCenterY = 0.5 * (fMinY + fMaxY)
+      const fCenterZ = 0.5 * (fMinZ + fMaxZ)
+      const fRz = Math.max(0.015, 0.5 * (fMaxZ - fMinZ) + 0.025)
+      const fOffset = i * 8
+      this.funnelData[fOffset + 0] = fMinY
+      this.funnelData[fOffset + 1] = fMaxY
+      this.funnelData[fOffset + 2] = fHeight
+      this.funnelData[fOffset + 3] = fCenterY
+      this.funnelData[fOffset + 4] = fMinZ
+      this.funnelData[fOffset + 5] = fMaxZ
+      this.funnelData[fOffset + 6] = fCenterZ
+      this.funnelData[fOffset + 7] = fRz
+      if (u >= 0.08 && u <= 0.99 && fHeight > this.maxFunnelHeight) {
+        this.maxFunnelHeight = fHeight
       }
 
       const pBase = i * phases
@@ -411,6 +553,17 @@ export class RibbonBoundsLUT {
         this.phaseMinY[pBase + p] = -safeMax(safeMax(-yA, -yB), safeMax(-yC, -yD))
         this.phaseMaxY[pBase + p] = safeMax(safeMax(yA, yB), safeMax(yC, yD))
       }
+    }
+    this._reusableFunnel = {
+      u: 0,
+      funnelMinY: 0,
+      funnelMaxY: 0,
+      funnelHeight: 0,
+      funnelCenterY: 0,
+      funnelMinZ: 0,
+      funnelMaxZ: 0,
+      funnelCenterZ: 0,
+      funnelRz: 0.015,
     }
     this._reusableBounds = {
       u: -0,
@@ -427,6 +580,44 @@ export class RibbonBoundsLUT {
     this._ribbons = Array.from({ length: 4 }, (_, id) => ({ id, y: 0, z: 0 }))
     this._pocketPool = Array.from({ length: 3 }, () => ({}))
     this._pockets = []
+    this._phaseOrder = new Int32Array(phases)
+    if (phases === 16) {
+      this._phaseOrder.set([0, 8, 4, 12, 2, 6, 10, 14, 1, 3, 5, 7, 9, 11, 13, 15])
+    } else {
+      for (let p = 0; p < phases; p++) this._phaseOrder[p] = p
+    }
+  }
+
+  getFunnelBounds(u, out = this._reusableFunnel) {
+    const su = Math.max(0, Math.min(1, u)) * this.samples
+    const i = Math.floor(su)
+    const f = su - i
+    const fd = this.funnelData
+    if (i >= this.samples) {
+      const off = this.samples * 8
+      out.u = u
+      out.funnelMinY = fd[off + 0]
+      out.funnelMaxY = fd[off + 1]
+      out.funnelHeight = fd[off + 2]
+      out.funnelCenterY = fd[off + 3]
+      out.funnelMinZ = fd[off + 4]
+      out.funnelMaxZ = fd[off + 5]
+      out.funnelCenterZ = fd[off + 6]
+      out.funnelRz = fd[off + 7]
+      return out
+    }
+    const off = i * 8
+    const next = off + 8
+    out.u = u
+    out.funnelMinY = fd[off + 0] + f * (fd[next + 0] - fd[off + 0])
+    out.funnelMaxY = fd[off + 1] + f * (fd[next + 1] - fd[off + 1])
+    out.funnelHeight = fd[off + 2] + f * (fd[next + 2] - fd[off + 2])
+    out.funnelCenterY = fd[off + 3] + f * (fd[next + 3] - fd[off + 3])
+    out.funnelMinZ = fd[off + 4] + f * (fd[next + 4] - fd[off + 4])
+    out.funnelMaxZ = fd[off + 5] + f * (fd[next + 5] - fd[off + 5])
+    out.funnelCenterZ = fd[off + 6] + f * (fd[next + 6] - fd[off + 6])
+    out.funnelRz = fd[off + 7] + f * (fd[next + 7] - fd[off + 7])
+    return out
   }
 
   getPhaseBounds(u, phaseIdx, out = this._reusablePhase) {
@@ -559,7 +750,7 @@ export class RibbonBoundsLUT {
 // Integer-keyed buckets preserve the legacy hash collisions and insertion order.
 // Capacities grow geometrically during construction; queries never allocate.
 class IntegerBuckets {
-  constructor(capacity = 8192, entries = 8192) {
+  constructor(capacity = 2048, entries = 2048) {
     this.keys = new Int32Array(capacity)
     this.heads = new Int32Array(capacity)
     this.tails = new Int32Array(capacity)
@@ -577,6 +768,12 @@ class IntegerBuckets {
   }
 
   first(key) { return this.heads[this.slot(key)] - 1 }
+
+  clear() {
+    this.heads.fill(0)
+    this.used = 0
+    this.length = 0
+  }
 
   insert(key, id) {
     if ((this.used + 1) * 2 >= this.keys.length) {
@@ -607,12 +804,17 @@ class IntegerBuckets {
 }
 
 export class SpatialGrid3D {
-  constructor(cellSize = 0.10) {
+  constructor(cellSize = 0.10, useIso = false) {
     this.cellSize = cellSize
     this.invCellSize = 1 / cellSize
+    this.useIso = useIso
     this.cells = new IntegerBuckets()
     this.queryIds = new Int32Array(256)
     this.queryDistances = new Float64Array(256)
+  }
+
+  clear() {
+    this.cells.clear()
   }
 
   _key(ix, iy, iz) {
@@ -627,6 +829,48 @@ export class SpatialGrid3D {
     this.cells.insert(k, id)
   }
 
+  hasNeighborWithin(x, y, z, minDist, nodes, searchRadius = minDist, minHubDist = minDist) {
+    const minX = Math.floor((x - searchRadius) * this.invCellSize)
+    const maxX = Math.floor((x + searchRadius) * this.invCellSize)
+    const minY = Math.floor((y - searchRadius) * this.invCellSize)
+    const maxY = Math.floor((y + searchRadius) * this.invCellSize)
+    const minZ = Math.floor((z - searchRadius) * this.invCellSize)
+    const maxZ = Math.floor((z + searchRadius) * this.invCellSize)
+    const useIso = this.useIso
+    const cells = this.cells
+    const keys = cells.keys
+    const heads = cells.heads
+    const ids = cells.ids
+    const next = cells.next
+    const mask = keys.length - 1
+    const minDist2 = minDist * minDist
+    const minHubDist2 = minHubDist * minHubDist
+
+    for (let ix = minX; ix <= maxX; ix++) {
+      const hx = ix * 73856093
+      for (let iy = minY; iy <= maxY; iy++) {
+        const hxy = hx ^ (iy * 19349663)
+        for (let iz = minZ; iz <= maxZ; iz++) {
+          const k = (hxy ^ (iz * 83492791)) | 0
+          let slot = (Math.imul(k ^ (k >>> 16), 0x45d9f3b) >>> 0) & mask
+          while (heads[slot] && keys[slot] !== k) slot = (slot + 1) & mask
+          for (let entry = heads[slot] - 1; entry !== -1; entry = next[entry]) {
+            const other = nodes[ids[entry]]
+            const ox = useIso ? other.isoX : other.pos.x
+            const oy = useIso ? other.isoY : other.pos.y
+            const oz = useIso ? other.isoZ : other.pos.z
+            const dx = ox - x
+            const dy = oy - y
+            const dz = oz - z
+            const req2 = other.tier === 2 ? minHubDist2 : minDist2
+            if (dx * dx + dy * dy + dz * dz < req2) return true
+          }
+        }
+      }
+    }
+    return false
+  }
+
   isTooClose(x, y, z, reqRadius, nodes, projected = false, searchRadius = reqRadius) {
     const minX = Math.floor((x - searchRadius) * this.invCellSize)
     const maxX = Math.floor((x + searchRadius) * this.invCellSize)
@@ -634,21 +878,20 @@ export class SpatialGrid3D {
     const maxY = Math.floor((y + searchRadius) * this.invCellSize)
     const minZ = projected ? 0 : Math.floor((z - searchRadius) * this.invCellSize)
     const maxZ = projected ? 0 : Math.floor((z + searchRadius) * this.invCellSize)
+    const useIso = this.useIso
+    const cells = this.cells
 
     for (let ix = minX; ix <= maxX; ix++) {
       for (let iy = minY; iy <= maxY; iy++) {
         for (let iz = minZ; iz <= maxZ; iz++) {
-          const cells = this.cells
-          {
-            for (let entry = cells.first(this._key(ix, iy, iz)); entry !== -1; entry = cells.next[entry]) {
-              const other = nodes[cells.ids[entry]]
-              const dx = other.pos.x - x
-              const dy = (projected ? (other.projectedY ?? other.pos.y) : other.pos.y) - y
-              const dz = projected ? 0 : other.pos.z - z
-              const radius = Math.max(reqRadius, (projected ? other.projectedRadius : other.radius) || 0)
-              const r2 = radius * radius
-              if (dx * dx + dy * dy + dz * dz < r2) return true
-            }
+          for (let entry = cells.first(this._key(ix, iy, iz)); entry !== -1; entry = cells.next[entry]) {
+            const other = nodes[cells.ids[entry]]
+            const dx = (useIso ? other.isoX : other.pos.x) - x
+            const dy = (projected ? (other.projectedY ?? (useIso ? other.isoY : other.pos.y)) : (useIso ? other.isoY : other.pos.y)) - y
+            const dz = projected ? 0 : ((useIso ? other.isoZ : other.pos.z) - z)
+            const radius = Math.max(reqRadius, (projected ? other.projectedRadius : other.radius) || 0)
+            const r2 = radius * radius
+            if (dx * dx + dy * dy + dz * dz < r2) return true
           }
         }
       }
@@ -691,28 +934,40 @@ export class SpatialGrid3D {
     const maxY = Math.floor((y + radius) * this.invCellSize)
     const minZ = Math.floor((z - radius) * this.invCellSize)
     const maxZ = Math.floor((z + radius) * this.invCellSize)
+    const useIso = this.useIso
+    const cells = this.cells
+    const keys = cells.keys
+    const heads = cells.heads
+    const ids = cells.ids
+    const next = cells.next
+    const mask = keys.length - 1
+    let qIds = this.queryIds
+    let qDists = this.queryDistances
 
     for (let ix = minX; ix <= maxX; ix++) {
+      const hx = ix * 73856093
       for (let iy = minY; iy <= maxY; iy++) {
+        const hxy = hx ^ (iy * 19349663)
         for (let iz = minZ; iz <= maxZ; iz++) {
-          const cells = this.cells
-          {
-            for (let entry = cells.first(this._key(ix, iy, iz)); entry !== -1; entry = cells.next[entry]) {
-              const id = cells.ids[entry]
-              const other = nodes[id]
-              const dx = other.pos.x - x
-              const dy = other.pos.y - y
-              const dz = other.pos.z - z
-              const d2 = dx * dx + dy * dy + dz * dz
-              if (d2 <= r2) {
-                if (count === this.queryIds.length) {
-                  const ids = new Int32Array(count * 2), distances = new Float64Array(count * 2)
-                  ids.set(this.queryIds); distances.set(this.queryDistances)
-                  this.queryIds = ids; this.queryDistances = distances
-                }
-                this.queryIds[count] = id
-                this.queryDistances[count++] = Math.sqrt(d2)
+          const k = (hxy ^ (iz * 83492791)) | 0
+          let slot = (Math.imul(k ^ (k >>> 16), 0x45d9f3b) >>> 0) & mask
+          while (heads[slot] && keys[slot] !== k) slot = (slot + 1) & mask
+          for (let entry = heads[slot] - 1; entry !== -1; entry = next[entry]) {
+            const id = ids[entry]
+            const other = nodes[id]
+            const dx = (useIso ? other.isoX : other.pos.x) - x
+            const dy = (useIso ? other.isoY : other.pos.y) - y
+            const dz = (useIso ? other.isoZ : other.pos.z) - z
+            const d2 = dx * dx + dy * dy + dz * dz
+            if (d2 <= r2) {
+              if (count === qIds.length) {
+                const nextIds = new Int32Array(count * 2), nextDistances = new Float64Array(count * 2)
+                nextIds.set(qIds); nextDistances.set(qDists)
+                this.queryIds = qIds = nextIds
+                this.queryDistances = qDists = nextDistances
               }
+              qIds[count] = id
+              qDists[count++] = Math.sqrt(d2)
             }
           }
         }
@@ -749,16 +1004,28 @@ class IsotropicGrid2D {
     const maxX = Math.floor((isoX + searchRadius) * this.invCellSize)
     const minY = Math.floor((isoY - searchRadius) * this.invCellSize)
     const maxY = Math.floor((isoY + searchRadius) * this.invCellSize)
+    const cells = this.cells
+    const keys = cells.keys
+    const heads = cells.heads
+    const ids = cells.ids
+    const next = cells.next
+    const mask = keys.length - 1
+    const minDist2 = minDist * minDist
+    const minHubDist2 = minHubDist * minHubDist
 
     for (let ix = minX; ix <= maxX; ix++) {
+      const hx = ix * 73856093
       for (let iy = minY; iy <= maxY; iy++) {
-        for (let entry = this.cells.first(this._key(ix, iy)); entry !== -1; entry = this.cells.next[entry]) {
-          const other = nodes[this.cells.ids[entry]]
+        const k = (hx ^ (iy * 19349663)) | 0
+        let slot = (Math.imul(k ^ (k >>> 16), 0x45d9f3b) >>> 0) & mask
+        while (heads[slot] && keys[slot] !== k) slot = (slot + 1) & mask
+        for (let entry = heads[slot] - 1; entry !== -1; entry = next[entry]) {
+          const other = nodes[ids[entry]]
           const dx = (other.isoX ?? other.pos.x) - isoX
           const dy = other.isoY - isoY
           const d2 = dx * dx + dy * dy
-          const req = other.tier === 2 ? minHubDist : minDist
-          if (d2 < req * req) return true
+          const req2 = other.tier === 2 ? minHubDist2 : minDist2
+          if (d2 < req2) return true
         }
       }
     }
@@ -835,28 +1102,65 @@ class EdgeGrid2D {
     }
   }
 
-  hasCrossing(pA, pB, candI, candJ, edges, rawNodes, sameTierOnly = false, targetTier = null) {
-    const minX = Math.floor(Math.min(pA.x, pB.x) * this.invCellSize)
-    const maxX = Math.floor(Math.max(pA.x, pB.x) * this.invCellSize)
-    const minY = Math.floor(Math.min(pA.y, pB.y) * this.invCellSize)
-    const maxY = Math.floor(Math.max(pA.y, pB.y) * this.invCellSize)
+  hasCrossing(pA, pB, candI, candJ, edges, rawNodes, sameTierOnly = false, targetTier = null, zBandThreshold = Infinity) {
+    const candMinX = pA.x < pB.x ? pA.x : pB.x
+    const candMaxX = pA.x > pB.x ? pA.x : pB.x
+    const candMinY = pA.y < pB.y ? pA.y : pB.y
+    const candMaxY = pA.y > pB.y ? pA.y : pB.y
+    const minX = Math.floor(candMinX * this.invCellSize)
+    const maxX = Math.floor(candMaxX * this.invCellSize)
+    const minY = Math.floor(candMinY * this.invCellSize)
+    const maxY = Math.floor(candMaxY * this.invCellSize)
+    const candMidZ = 0.5 * (rawNodes[candI].isoZ + rawNodes[candJ].isoZ)
 
     this.stamp++
     const stamp = this.stamp
+    const visited = this.visited
+    const cells = this.cells
+    const keys = cells.keys
+    const heads = cells.heads
+    const ids = cells.ids
+    const next = cells.next
+    const mask = keys.length - 1
+    const edgeI = edges.i
+    const edgeJ = edges.j
+
     for (let ix = minX; ix <= maxX; ix++) {
+      const hx = ix * 73856093
       for (let iy = minY; iy <= maxY; iy++) {
-        const cells = this.cells
-        for (let entry = cells.first(this._key(ix, iy)); entry !== -1; entry = cells.next[entry]) {
-          const eIdx = cells.ids[entry]
-          if (this.visited[eIdx] === stamp) continue
-          this.visited[eIdx] = stamp
-          const i = edges.i[eIdx], j = edges.j[eIdx]
+        const k = (hx ^ (iy * 19349663)) | 0
+        let slot = (Math.imul(k ^ (k >>> 16), 0x45d9f3b) >>> 0) & mask
+        while (heads[slot] && keys[slot] !== k) slot = (slot + 1) & mask
+        for (let entry = heads[slot] - 1; entry !== -1; entry = next[entry]) {
+          const eIdx = ids[entry]
+          if (visited[eIdx] === stamp) continue
+          visited[eIdx] = stamp
+          const i = edgeI[eIdx], j = edgeJ[eIdx]
           if (i === candI || j === candI || i === candJ || j === candJ) continue
           const eA = rawNodes[i]
           const eB = rawNodes[j]
           if (sameTierOnly && (eA.depthTier !== targetTier || eB.depthTier !== targetTier)) continue
-          if (segmentsIntersect2D(pA, pB, eA.isoPos, eB.isoPos)) {
-            return true
+          const ax = eA.isoX, bx = eB.isoX
+          if ((ax < bx ? bx : ax) < candMinX || (ax < bx ? ax : bx) > candMaxX) continue
+          const ay = eA.isoY, by = eB.isoY
+          if ((ay < by ? by : ay) < candMinY || (ay < by ? ay : by) > candMaxY) continue
+          if (zBandThreshold < Infinity) {
+            const existMidZ = 0.5 * (eA.isoZ + eB.isoZ)
+            if (Math.abs(candMidZ - existMidZ) > zBandThreshold) continue
+          }
+          const p1x = pA.x, p1y = pA.y, p2x = pB.x, p2y = pB.y
+          if (
+            (Math.abs(p1x - ax) < 1e-4 && Math.abs(p1y - ay) < 1e-4) ||
+            (Math.abs(p1x - bx) < 1e-4 && Math.abs(p1y - by) < 1e-4) ||
+            (Math.abs(p2x - ax) < 1e-4 && Math.abs(p2y - ay) < 1e-4) ||
+            (Math.abs(p2x - bx) < 1e-4 && Math.abs(p2y - by) < 1e-4)
+          ) {
+            continue
+          }
+          const o1 = ((by - p1y) * (ax - p1x) > (ay - p1y) * (bx - p1x)) !== ((by - p2y) * (ax - p2x) > (ay - p2y) * (bx - p2x))
+          if (o1) {
+            const o2 = ((ay - p1y) * (p2x - p1x) > (p2y - p1y) * (ax - p1x)) !== ((by - p1y) * (p2x - p1x) > (p2y - p1y) * (bx - p1x))
+            if (o2) return true
           }
         }
       }
@@ -866,29 +1170,23 @@ class EdgeGrid2D {
 }
 
 /**
- * Validates that a candidate line segment (A -> B) stays strictly inside the live
- * 4-strand outer envelope across all 8 animation cycle phases at midpoints 0.25, 0.50, 0.75.
+ * Validates that a 3D cylindrical chord (A -> B) stays strictly inside the circular
+ * tapered funnel volume sqrt(y0^2 + z0^2) <= R(u) at midpoints 0.25, 0.50, 0.75.
  */
-function segmentInside8PhaseEnvelope(uA, vA, uB, vB, lut, marginFraction = 0.045) {
-  const b = lut._reusablePhase
-  const phases = lut.phases || 8
-  for (let p = 0; p < phases; p++) {
-    lut.getPhaseBounds(uA, p, b)
-    const yA = b.center + b.radius * vA
-    lut.getPhaseBounds(uB, p, b)
-    const yB = b.center + b.radius * vB
-
-    for (let s = 1; s <= 3; s++) {
-      const t = s * 0.25
-      const ut = uA + t * (uB - uA)
-      const yt = yA + t * (yB - yA)
-      lut.getPhaseBounds(ut, p, b)
-      const h = Math.max(0.0, b.hi - b.lo)
-      const margin = Math.max(0.005, marginFraction * h)
-      if (yt > b.hi - margin || yt < b.lo + margin) {
-        return false
-      }
-    }
+function segmentInsideFunnel(a, b, lut, marginFraction = 0.004, violetPolish = false) {
+  const du = b.u - a.u
+  const dy0 = b.y0 - a.y0
+  const dz0 = b.z0 - a.z0
+  for (let s = 1; s <= 3; s++) {
+    const frac = s * 0.25
+    const bLoc = lut.getFunnelBounds(a.u + frac * du)
+    const rad = 0.5 * bLoc.funnelHeight
+    const baseMargin = violetPolish ? Math.min(0.0008, 0.15 * rad) : 0.0008
+    const margin = Math.max(baseMargin, marginFraction * bLoc.funnelHeight)
+    const maxR = Math.max(0.0, rad - margin)
+    const yt = a.y0 + frac * dy0
+    const zt = a.z0 + frac * dz0
+    if (yt * yt + zt * zt > maxR * maxR) return false
   }
   return true
 }
@@ -899,18 +1197,17 @@ function computeVMax(envHeight, isoYScale, maxFrac, minIsoMargin) {
   return Math.max(0.0, Math.min(maxFrac, 1.0 - Math.max(1.0 - maxFrac, minIsoMargin / halfIso)))
 }
 
-function sampleStratifiedNodes(sign, isoXScale, isoYScale, lut, prng, envScale) {
+function sampleStratifiedNodes(sign, isoXScale, isoYScale, lut, samplePrng, envScale, violetPolish = false) {
   const rawNodes = []
-  const gridCell = Math.max(0.08, 0.20 * envScale)
-  const grid = new IsotropicGrid2D(gridCell)
-  const phaseBuf = { lo: 0, hi: 0, center: 0, radius: 1e-5 }
+  const gridCell = Math.max(0.22, 0.36 * envScale)
+  const grid = new SpatialGrid3D(gridCell, true)
 
   function runTierPass({
     uStart,
     uEnd,
     cellIso,
     minIsoHeight,
-    maxVFrac,
+    maxRFrac,
     minIsoMargin,
     minDistExisting,
     minDistHub,
@@ -918,104 +1215,133 @@ function sampleStratifiedNodes(sign, isoXScale, isoYScale, lut, prng, envScale) 
     tier,
     isWeb,
     maxAttempts,
-    wDepthMin,
-    wDepthMax,
+    shellBias = true,
     organicCluster = false,
-  }) {
-    const du = cellIso / (10.0 * isoXScale)
+  }, prng = samplePrng, outer) {
+    const xSpanMod = organicCluster ? Math.pow(Math.max(1.0, isoXScale / 1.15), 0.25) : 1.0
+    const refIsoH = 1.15 * envScale
+    const du = outer ? uEnd - uStart : cellIso / (10.0 * isoXScale)
     for (let u0 = uStart; u0 < uEnd; u0 += du) {
       const u1 = Math.min(uEnd, u0 + du)
       const stripDu = u1 - u0
       if (stripDu < 0.002) continue
       const uMid = 0.5 * (u0 + u1)
-      const bMid = lut.getBounds(uMid)
-      if (bMid.envHeight * isoYScale < minIsoHeight) continue
-
-      const vMax = computeVMax(bMid.envHeight, isoYScale, maxVFrac, minIsoMargin)
-      if (vMax <= 0.05) continue
-      const activeIsoH = isoYScale * bMid.envHeight * vMax
+      const bMid = lut.getFunnelBounds(uMid)
+      const midIsoH = bMid.funnelHeight * isoYScale
+      const rMaxMid = computeVMax(bMid.funnelHeight, isoYScale, maxRFrac, minIsoMargin)
+      if (!outer && (midIsoH < minIsoHeight || rMaxMid <= 0.05)) continue
+      const activeIsoH = isoYScale * bMid.funnelHeight * rMaxMid
       let densityMod = 1.0
       let localHubMin = minDistHub
+      let effCellIso = cellIso
       if (organicCluster) {
         const cellScale = Math.sqrt(envScale)
-        densityMod = 0.72 + 0.58 * (0.5 + 0.5 * Math.sin(uMid * 18.7 + sign * 1.1))
-        localHubMin = (0.24 + 0.20 * (0.5 + 0.5 * Math.cos(uMid * 14.3 - sign * 0.7))) * cellScale
+        const hRatio = Math.max(0.60, midIsoH / Math.max(0.25, refIsoH))
+        effCellIso = cellIso * Math.pow(hRatio, 0.42) * xSpanMod
+        densityMod = 0.72 + 0.54 * (0.5 + 0.5 * Math.sin(uMid * 18.7 + sign * 1.1))
+        localHubMin = (0.39 + 0.16 * (0.5 + 0.5 * Math.cos(uMid * 14.3 - sign * 0.7))) * cellScale * Math.pow(hRatio, 0.30) * xSpanMod
       }
-      const lambda = ((10.0 * isoXScale * stripDu * activeIsoH) / (cellIso * cellIso)) * densityMod
+      // 3D surface shell + interior density factor balances front & back hemispheres without soup
+      const volumeScale = tier === 2 ? 1.18 : (isWeb ? 1.15 : 1.08)
+      const lambda = ((10.0 * isoXScale * stripDu * activeIsoH) / (effCellIso * effCellIso)) * densityMod * volumeScale
       const baseCount = Math.floor(lambda)
-      const count = baseCount + (prng() < (lambda - baseCount) ? 1 : 0)
+      const count = outer?.count ?? (baseCount + (prng() < (lambda - baseCount) ? 1 : 0))
       if (count <= 0) continue
 
+      const thetaShift = prng() * Math.PI * 2.0
       for (let k = 0; k < count; k++) {
-        const vLo = -vMax + (2.0 * vMax) * (k / count)
-        const vHi = -vMax + (2.0 * vMax) * ((k + 1) / count)
+        const thetaSlice = (Math.PI * 2.0) / count
 
         for (let attempt = 0; attempt < maxAttempts; attempt++) {
-          const u = u0 + (0.06 + 0.88 * prng()) * stripDu
-          const vRaw = vLo + (0.06 + 0.88 * prng()) * (vHi - vLo)
-          const bLoc = lut.getBounds(u)
-          if (bLoc.envHeight * isoYScale < minIsoHeight * 0.82) continue
+          const u = outer ? outer.sample((k + prng()) / count) : u0 + (0.06 + 0.88 * prng()) * stripDu
+          const bLoc = lut.getFunnelBounds(u)
+          if (bLoc.funnelHeight * isoYScale < minIsoHeight * 0.82) continue
 
-          const vMaxLoc = computeVMax(bLoc.envHeight, isoYScale, maxVFrac, minIsoMargin)
-          if (vMaxLoc <= 0.05) continue
-          const v = vMax > 1e-4 ? vRaw * (vMaxLoc / vMax) : vRaw
-          if (Math.abs(v) > vMaxLoc) continue
+          const rMaxLoc = computeVMax(bLoc.funnelHeight, isoYScale, maxRFrac, minIsoMargin)
+          if (rMaxLoc <= 0.05) continue
 
+          const R_u = Math.max(1e-5, 0.5 * bLoc.funnelHeight)
+          const theta = thetaShift + (k + 0.12 + 0.76 * prng()) * thetaSlice + attempt * 0.37
+
+          // Bias lightly toward a hollow 3D cylinder shell + sparse interior core (echoing the central globe)
+          let rho
+          if (shellBias) {
+            if (prng() < 0.76) {
+              const shellMin = Math.min(rMaxLoc * 0.88, Math.max(0.48, 0.56 * rMaxLoc))
+              rho = shellMin + (rMaxLoc - shellMin) * Math.pow(prng(), 0.72)
+            } else {
+              const coreMax = Math.min(rMaxLoc * 0.65, 0.52 * rMaxLoc)
+              rho = (0.12 * rMaxLoc) + (coreMax - 0.12 * rMaxLoc) * Math.sqrt(prng())
+            }
+          } else {
+            rho = (0.08 * rMaxLoc) + (rMaxLoc - 0.08 * rMaxLoc) * Math.pow(prng(), 0.62)
+          }
+          rho = Math.min(rMaxLoc, Math.max(0.0, rho))
+
+          const rLocal = rho * R_u
+          const y0 = rLocal * Math.sin(theta)
+          const z0 = rLocal * Math.cos(theta)
           const x = sign * 10.0 * u
-          const y = bLoc.envCenterY + v * 0.5 * bLoc.envHeight
+          const y = bLoc.funnelCenterY + y0
+          const z = bLoc.funnelCenterZ + z0
           const isoX = x * isoXScale
           const isoY = y * isoYScale
+          const isoZ = z0 * isoYScale
 
           const effSearch = Math.max(searchRadius, localHubMin)
-          if (grid.hasNeighborWithin(isoX, isoY, minDistExisting, rawNodes, effSearch, localHubMin)) continue
+          if (grid.hasNeighborWithin(isoX, isoY, isoZ, minDistExisting, rawNodes, effSearch, localHubMin)) continue
 
-          const w_depth = wDepthMin + prng() * (wDepthMax - wDepthMin)
-          const envMinZ = Math.min(bLoc.z0, bLoc.z1, bLoc.z2, bLoc.z3)
-          const envMaxZ = Math.max(bLoc.z0, bLoc.z1, bLoc.z2, bLoc.z3)
-          const envRz = Math.max(0.015, 0.5 * (envMaxZ - envMinZ) + 0.025)
-          const z = bLoc.envCenterZ + w_depth * envRz
-
-          lut.getPhaseBounds(u, 0, phaseBuf)
-          const v_frame = Math.max(-0.88, Math.min(0.88, (y - phaseBuf.center) / phaseBuf.radius))
-          const r_norm = Math.min(1.0, Math.hypot(v_frame, w_depth))
+          const v_funnel = THREE.MathUtils.clamp(y0 / R_u, -1.0, 1.0)
+          const w_depth = THREE.MathUtils.clamp(z0 / R_u, -1.0, 1.0)
+          const r_norm = Math.min(1.0, Math.hypot(v_funnel, w_depth))
           const depthTier = w_depth > 0.25 ? 'fg' : (w_depth < -0.25 ? 'bg' : 'mid')
           const layer = w_depth > 0.25 ? 1.0 : (w_depth < -0.25 ? -1.0 : 0.0)
           const id = rawNodes.length
-          const pos = new THREE.Vector3(x, y, z)
+          const pos = { x, y, z }
+          const twinklePhase = prng() * Math.PI * 2.0
 
           let size, alpha, lineAlpha, hubAccent, maxDeg
           if (tier === 2) {
-            size = 13.5 + 5.0 * prng()
-            alpha = 0.94 + 0.06 * prng()
-            lineAlpha = 0.34 + 0.08 * prng()
+            const locHScale = THREE.MathUtils.clamp(
+              Math.sqrt((bLoc.funnelHeight * isoYScale) / Math.max(0.25, 0.72 * envScale)),
+              0.68,
+              1.04
+            )
+            size = (11.2 + 4.4 * Math.pow(prng(), 1.35)) * locHScale
+            alpha = 0.95 + 0.05 * prng()
+            lineAlpha = 0.36 + 0.08 * prng()
             hubAccent = 1.0
             maxDeg = 6
           } else if (tier === 1) {
-            size = 5.0 + 2.2 * prng()
-            alpha = 0.64 + 0.20 * prng()
-            lineAlpha = 0.21 + 0.08 * prng()
-            hubAccent = 0.42
+            size = 4.5 + 2.4 * prng()
+            alpha = 0.64 + 0.24 * prng()
+            lineAlpha = 0.20 + 0.07 * prng()
+            hubAccent = 0.24
             maxDeg = 4
           } else {
-            size = isWeb ? (2.5 + 0.9 * prng()) : (2.2 + 1.0 * prng())
-            alpha = isWeb ? (0.28 + 0.14 * prng()) : (0.24 + 0.16 * prng())
-            lineAlpha = 0.13 + 0.06 * prng()
+            size = isWeb ? (2.5 + 1.1 * prng()) : (2.3 + 1.4 * prng())
+            alpha = isWeb ? (0.38 + 0.18 * prng()) : (0.44 + 0.24 * prng())
+            lineAlpha = 0.14 + 0.06 * prng()
             hubAccent = 0.0
             maxDeg = isWeb ? 3 : 0
           }
 
           rawNodes.push({
-            id: `node_${id}`,
             idx: id,
             pos,
+            y0,
+            z0,
+            R_u,
             isoX,
             isoY,
+            isoZ,
             isoPos: { x: isoX, y: isoY },
             u,
-            hu: Math.max(0.020, bLoc.envHeight),
-            v_frame,
+            hu: Math.max(0.020, bLoc.funnelHeight),
+            v_funnel,
             w_depth,
             r_norm,
+            rMaxLoc,
             isWeb,
             connectedCount: 0,
             layer,
@@ -1026,9 +1352,16 @@ function sampleStratifiedNodes(sign, isoXScale, isoYScale, lut, prng, envScale) 
             lineAlpha,
             hubAccent,
             size,
-            relativeCoord: [u, v_frame, w_depth, r_norm],
+            twinklePhase,
+            relativeCoord: [u, v_funnel, w_depth, r_norm],
+            driftParams: [
+              prng() * 2 * Math.PI,
+              prng() * 2 * Math.PI,
+              0.80 + 0.40 * prng(),
+              0.75 + 0.50 * prng(),
+            ],
           })
-          grid.insert(isoX, isoY, id)
+          grid.insert(isoX, isoY, isoZ, id)
           break
         }
       }
@@ -1037,181 +1370,519 @@ function sampleStratifiedNodes(sign, isoXScale, isoYScale, lut, prng, envScale) 
 
   const cellScale = Math.sqrt(envScale)
 
-  // Pass 1: Tier-1 Hero Starburst Hubs (~6-7%, 2-4 per major open pocket + inner chamber anchor)
+  // Pass 1: Tier-1 Hero Starburst Hubs (full 360 cylinder shell so front & back stars roll organically)
   runTierPass({
-    uStart: 0.135,
-    uEnd: 0.975,
-    cellIso: 0.48 * cellScale,
-    minIsoHeight: 0.130 * envScale,
-    maxVFrac: 0.75,
-    minIsoMargin: 0.056 * envScale,
-    minDistExisting: 0.25 * cellScale,
-    minDistHub: 0.27 * cellScale,
-    searchRadius: 0.45 * cellScale,
+    uStart: 0.170,
+    uEnd: 0.955,
+    cellIso: 0.62 * cellScale,
+    minIsoHeight: 0.140 * envScale,
+    maxRFrac: 0.88,
+    minIsoMargin: 0.028 * envScale,
+    minDistExisting: 0.34 * cellScale,
+    minDistHub: 0.46 * cellScale,
+    searchRadius: 0.62 * cellScale,
     tier: 2,
     isWeb: true,
     maxAttempts: 8,
-    wDepthMin: -0.22,
-    wDepthMax: 0.85,
+    shellBias: true,
     organicCluster: true,
   })
 
-  // Pass 2: Tier-2 Mid Constellation Vertices (~25%, full pocket height + inner throat anchors)
+  // Pass 2: Tier-2 Mid Constellation Vertices (tuck flush up to ~97.5% outer cylinder wall)
   runTierPass({
     uStart: 0.090,
     uEnd: 0.985,
-    cellIso: 0.25 * cellScale,
+    cellIso: 0.245 * cellScale,
     minIsoHeight: 0.055 * envScale,
-    maxVFrac: 0.87,
-    minIsoMargin: 0.038 * envScale,
-    minDistExisting: 0.165 * cellScale,
+    maxRFrac: 0.975,
+    minIsoMargin: 0.008 * envScale,
+    minDistExisting: 0.155 * cellScale,
     minDistHub: 0.185 * cellScale,
-    searchRadius: 0.22 * cellScale,
+    searchRadius: 0.21 * cellScale,
     tier: 1,
     isWeb: true,
     maxAttempts: 6,
-    wDepthMin: -0.78,
-    wDepthMax: 0.82,
+    shellBias: true,
   })
 
-  // Pass 3A: Tier-3 Delicate Web Connectors (complete full-height triangulation without cage clutter)
-  runTierPass({
+  // Pass 3A: Tier-3 Delicate Web Connectors (tuck flush up to 99% outer cylinder border)
+  const connectorPass = {
     uStart: 0.088,
     uEnd: 0.986,
-    cellIso: 0.275 * cellScale,
-    minIsoHeight: 0.040 * envScale,
-    maxVFrac: 0.88,
-    minIsoMargin: 0.032 * envScale,
-    minDistExisting: 0.140 * cellScale,
+    cellIso: 0.265 * cellScale,
+    minIsoHeight: 0.036 * envScale,
+    maxRFrac: 0.99,
+    minIsoMargin: 0.004 * envScale,
+    minDistExisting: 0.135 * cellScale,
     minDistHub: 0.150 * cellScale,
-    searchRadius: 0.17 * cellScale,
+    searchRadius: 0.165 * cellScale,
     tier: 0,
     isWeb: true,
     maxAttempts: 5,
-    wDepthMin: -0.82,
-    wDepthMax: 0.55,
-  })
+    shellBias: true,
+  }
+  runTierPass(connectorPass)
 
-  // Pass 3B: Tier-3 Volumetric Micro-Dust (dimmer background sparkles for 3D depth)
+  // Pass 3B: Tier-3 Volumetric Micro-Dust (scattered across hollow cylinder shell & sparse core)
   runTierPass({
     uStart: 0.085,
     uEnd: 0.988,
-    cellIso: 0.170 * cellScale,
-    minIsoHeight: 0.042 * envScale,
-    maxVFrac: 0.88,
-    minIsoMargin: 0.030 * envScale,
-    minDistExisting: 0.088 * cellScale,
-    minDistHub: 0.105 * cellScale,
-    searchRadius: 0.125 * cellScale,
+    cellIso: 0.148 * cellScale,
+    minIsoHeight: 0.034 * envScale,
+    maxRFrac: 0.99,
+    minIsoMargin: 0.004 * envScale,
+    minDistExisting: 0.080 * cellScale,
+    minDistHub: 0.100 * cellScale,
+    searchRadius: 0.112 * cellScale,
     tier: 0,
     isWeb: false,
     maxAttempts: 4,
-    wDepthMin: -0.88,
-    wDepthMax: 0.25,
+    shellBias: false,
   })
 
-  // Build dedicated spatial grid over web nodes only for fast edge queries
-  const webGrid = new IsotropicGrid2D(gridCell)
+  // Add outer-arch connectors with a separate stream to preserve the existing samples and haze.
+  const outerStart = 0.55, outerEnd = 0.98
+  const cdf = new Float64Array(33)
+  const step = (outerEnd - outerStart) / (cdf.length - 1)
+  for (let i = 1; i < cdf.length; i++) {
+    const radius = 0.5 * lut.getFunnelBounds(outerStart + (i - 0.5) * step).funnelHeight
+    cdf[i] = cdf[i - 1] + Math.pow(Math.max(radius, 0.02), 0.75)
+  }
+  runTierPass({ ...connectorPass, uStart: outerStart, uEnd: outerEnd, maxAttempts: 24 }, createPrng(sign < 0 ? 104729 : 130363), {
+    count: Math.round(0.14 * rawNodes.filter(n => n.isWeb).length),
+    sample(draw) {
+      const target = draw * cdf[cdf.length - 1]
+      const i = cdf.findIndex(sum => sum > target)
+      return outerStart + (i - 1 + (target - cdf[i - 1]) / (cdf[i] - cdf[i - 1])) * step
+    },
+  })
+
+  // Targeted outer-crest fill (violetPolish only) for sparse |v| in [0.76, 0.92] pockets
+  // using an isolated PRNG so non-violet and haze streams never shift.
+  // The mid-pocket pass runs second with its own stream so the outer-arch fill stays identical.
+  const crestPasses = violetPolish
+    ? [[0.55, 0.94, 7, sign < 0 ? 199933 : 224737], [0.22, 0.55, 6, sign < 0 ? 186113 : 211859]]
+    : []
+  for (const [crestUStart, crestUEnd, crestBands, crestSeed] of crestPasses) {
+    const crestPrng = createPrng(crestSeed)
+    const bandDu = (crestUEnd - crestUStart) / crestBands
+    for (let bIdx = 0; bIdx < crestBands; bIdx++) {
+      const uLo = crestUStart + bIdx * bandDu
+      const uHi = uLo + bandDu
+      const uMid = 0.5 * (uLo + uHi)
+      const bMid = lut.getFunnelBounds(uMid)
+      const hRatio = Math.min(1.4, (bMid.funnelHeight * isoYScale) / Math.max(0.4, 1.8 * envScale))
+      const targetPerCrest = Math.max(2, Math.round(2.4 + 1.2 * hRatio))
+
+      for (const crestSign of [1, -1]) {
+        let existing = 0
+        for (let i = 0; i < rawNodes.length; i++) {
+          const n = rawNodes[i]
+          if (n.isWeb && n.u >= uLo && n.u < uHi && n.v_funnel * crestSign >= 0.76 && Math.abs(n.v_funnel) <= 0.95) {
+            existing++
+          }
+        }
+        const needed = Math.min(2, Math.max(0, targetPerCrest - existing))
+        for (let add = 0; add < needed; add++) {
+          for (let attempt = 0; attempt < 16; attempt++) {
+            const u = uLo + (0.08 + 0.84 * crestPrng()) * bandDu
+            const bLoc = lut.getFunnelBounds(u)
+            if (bLoc.funnelHeight * isoYScale < connectorPass.minIsoHeight * 0.82) continue
+            const rMaxLoc = computeVMax(bLoc.funnelHeight, isoYScale, 0.94, 0.005 * envScale)
+            if (rMaxLoc <= 0.78) continue
+            const R_u = Math.max(1e-5, 0.5 * bLoc.funnelHeight)
+            const vHi = Math.min(0.92, rMaxLoc * 0.97)
+            if (vHi <= 0.765) continue
+            const vAbs = 0.76 + (vHi - 0.76) * crestPrng()
+            const rhoMin = Math.min(rMaxLoc, Math.max(vAbs + 0.015, 0.80))
+            const rho = Math.min(rMaxLoc, rhoMin + (rMaxLoc - rhoMin) * Math.pow(crestPrng(), 0.8))
+            const wAbs = Math.sqrt(Math.max(0.0, rho * rho - vAbs * vAbs))
+            const wSign = crestPrng() < 0.62 ? 1.0 : -1.0
+            const y0 = crestSign * vAbs * R_u
+            const z0 = wSign * wAbs * R_u
+            const x = sign * 10.0 * u
+            const y = bLoc.funnelCenterY + y0
+            const z = bLoc.funnelCenterZ + z0
+            const isoX = x * isoXScale
+            const isoY = y * isoYScale
+            const isoZ = z0 * isoYScale
+            if (grid.hasNeighborWithin(isoX, isoY, isoZ, connectorPass.minDistExisting, rawNodes, connectorPass.searchRadius, connectorPass.minDistHub)) {
+              continue
+            }
+            const v_funnel = THREE.MathUtils.clamp(y0 / R_u, -1.0, 1.0)
+            const w_depth = THREE.MathUtils.clamp(z0 / R_u, -1.0, 1.0)
+            const r_norm = Math.min(1.0, Math.hypot(v_funnel, w_depth))
+            const layer = w_depth > 0.25 ? 1.0 : (w_depth < -0.25 ? -1.0 : 0.0)
+            const id = rawNodes.length
+            rawNodes.push({
+              idx: id,
+              pos: { x, y, z },
+              y0,
+              z0,
+              R_u,
+              isoX,
+              isoY,
+              isoZ,
+              isoPos: { x: isoX, y: isoY },
+              u,
+              hu: Math.max(0.020, bLoc.funnelHeight),
+              v_funnel,
+              w_depth,
+              r_norm,
+              rMaxLoc,
+              isWeb: true,
+              connectedCount: 0,
+              layer,
+              depthTier: layer > 0 ? 'fg' : (layer < 0 ? 'bg' : 'mid'),
+              tier: 0,
+              maxDeg: 3,
+              alpha: 0.38 + 0.18 * crestPrng(),
+              lineAlpha: 0.14 + 0.06 * crestPrng(),
+              hubAccent: 0.0,
+              size: 2.5 + 1.1 * crestPrng(),
+              twinklePhase: crestPrng() * Math.PI * 2.0,
+              relativeCoord: [u, v_funnel, w_depth, r_norm],
+              driftParams: [
+                crestPrng() * 2 * Math.PI,
+                crestPrng() * 2 * Math.PI,
+                0.80 + 0.40 * crestPrng(),
+                0.75 + 0.50 * crestPrng(),
+              ],
+            })
+            grid.insert(isoX, isoY, isoZ, id)
+            break
+          }
+        }
+      }
+    }
+  }
+
+  // Violet gap fill: extra web connectors land only in hollows the spacing checks leave open,
+  // so the wide crossing pockets densify without moving any existing node.
+  if (violetPolish) {
+    runTierPass({ ...connectorPass, uStart: 0.20, uEnd: 0.92, cellIso: 0.30 * cellScale, maxAttempts: 10 }, createPrng(sign < 0 ? 152843 : 167149))
+  }
+
+  // Reshape accepted samples before edge queries to preserve the node count and haze PRNG stream.
+  const webGridCell = Math.max(0.28, 0.42 * envScale)
+  let webGrid = new SpatialGrid3D(webGridCell, true)
+  const hubCandidates = []
   for (let i = 0; i < rawNodes.length; i++) {
-    if (rawNodes[i].isWeb) {
-      webGrid.insert(rawNodes[i].isoX, rawNodes[i].isoY, i)
+    const n = rawNodes[i]
+    const split = Math.min(n.isWeb ? 0.49 : 0.46, 0.65 * n.rMaxLoc)
+    let rho
+    if (n.tier === 2) {
+      const hubMin = Math.min(0.65, 0.88 * n.rMaxLoc)
+      rho = hubMin + (n.rMaxLoc - hubMin) * n.r_norm / n.rMaxLoc
+      hubCandidates.push(n)
+    } else if (n.r_norm < split) {
+      rho = Math.min(0.52, n.rMaxLoc, Math.max(0.15, n.r_norm))
+    } else {
+      const shellMin = Math.min(0.62, n.rMaxLoc)
+      const shellT = (n.r_norm - split) / (n.rMaxLoc - split)
+      rho = shellMin + (n.rMaxLoc - shellMin) * Math.pow(shellT, 0.85)
+    }
+
+    const radialScale = rho / n.r_norm
+    const dy = n.y0 * (radialScale - 1)
+    const dz = n.z0 * (radialScale - 1)
+    moveCylNode(n, dy, dz, rho)
+    if (n.isWeb) webGrid.insert(n.isoX, n.isoY, n.isoZ, i)
+  }
+
+  function moveCylNode(n, dy, dz, rho) {
+    n.y0 += dy
+    n.z0 += dz
+    n.pos.y += dy
+    n.pos.z += dz
+    n.isoPos.y = n.isoY = n.pos.y * isoYScale
+    n.isoZ = n.z0 * isoYScale
+    n.v_funnel = n.y0 / n.R_u
+    n.w_depth = n.z0 / n.R_u
+    n.r_norm = rho
+    n.relativeCoord[1] = n.v_funnel
+    n.relativeCoord[2] = n.w_depth
+    n.relativeCoord[3] = rho
+    n.layer = n.w_depth > 0.25 ? 1.0 : (n.w_depth < -0.25 ? -1.0 : 0.0)
+    n.depthTier = n.layer > 0 ? 'fg' : (n.layer < 0 ? 'bg' : 'mid')
+  }
+
+  hubCandidates.sort((a, b) => Math.abs(a.r_norm - 0.76) - Math.abs(b.r_norm - 0.76))
+  const hubs = []
+  const hubSpacing = (n) => cellScale * (0.46 + 0.09 * Math.min(1, n.R_u * isoYScale / envScale))
+  for (const n of hubCandidates) {
+    const spacing = hubSpacing(n)
+    const tooClose = hubs.some(hub => {
+      const distance = Math.hypot(n.isoX - hub.isoX, n.isoY - hub.isoY, n.isoZ - hub.isoZ)
+      return distance < Math.max(spacing, hubSpacing(hub))
+    })
+    if (!tooClose) {
+      hubs.push(n)
+      continue
+    }
+    // Use Tier-2 styling and retain the candidate's existing edge eligibility.
+    n.tier = 1
+    n.size = 4.5 + 2.4 * n.twinklePhase / (2 * Math.PI)
+    n.alpha = 0.64 + 0.24 * ((n.alpha - 0.95) / 0.05)
+    n.lineAlpha = 0.20 + 0.07 * ((n.lineAlpha - 0.36) / 0.08)
+    n.hubAccent = 0.24
+  }
+
+  // Seed fine anchors after shell shaping, starting farther out in tighter funnels.
+  const tipStart = lut.getFunnelBounds(0.04).funnelHeight >= 0.002 ? 0.038 : 0.047
+  // Violet uses fewer anchors over a shorter span, spread toward the walls instead of the centerline.
+  const tipCount = violetPolish ? 8 : 12
+  const tipEnd = violetPolish ? 0.128 : 0.158
+  const tipRBase = violetPolish ? 0.30 : 0.22
+  const tipRSpan = violetPolish ? 0.48 : 0.28
+  for (let i = 0; i < tipCount; i++) {
+    const u = tipStart + (tipEnd - tipStart) * i / (tipCount - 1) + 0.0018 * Math.sin(1.7 * i + sign)
+    const bounds = lut.getFunnelBounds(u)
+    const radius = 0.5 * bounds.funnelHeight
+    if (radius <= 0) continue
+    const R_u = Math.max(radius, 0.002)
+    const theta = i * 2.399963 + sign * 0.73
+    const r = radius * (tipRBase + tipRSpan * (0.5 + 0.5 * Math.cos(i * 1.9 + sign)))
+    const y0 = r * Math.sin(theta), z0 = r * Math.cos(theta)
+    const x = sign * 10 * u, y = bounds.funnelCenterY + y0, z = bounds.funnelCenterZ + z0
+    const isoX = x * isoXScale, isoY = y * isoYScale, isoZ = z0 * isoYScale
+    const v_funnel = y0 / R_u, w_depth = z0 / R_u, r_norm = r / R_u
+    const layer = w_depth > 0.25 ? 1 : (w_depth < -0.25 ? -1 : 0)
+    const idx = rawNodes.length
+    rawNodes.push({
+      idx, pos: { x, y, z }, y0, z0, R_u, isoX, isoY, isoZ, isoPos: { x: isoX, y: isoY },
+      u, hu: Math.max(0.02, bounds.funnelHeight), v_funnel, w_depth, r_norm, layer,
+      depthTier: layer > 0 ? 'fg' : (layer < 0 ? 'bg' : 'mid'),
+      isWeb: true, connectedCount: 0, tier: 0, maxDeg: 3,
+      size: 2.1, alpha: 0.26, lineAlpha: 0.12, hubAccent: 0, twinklePhase: theta,
+      relativeCoord: [u, v_funnel, w_depth, r_norm], driftParams: [theta, i * 1.1, 1.0, 0.8],
+    })
+    webGrid.insert(isoX, isoY, isoZ, idx)
+  }
+
+  // Relax the web across the cross-section while keeping the tip, hubs, and all u positions fixed.
+  if (violetPolish) {
+    const movable = rawNodes.filter(n => n.isWeb && n.tier !== 2 && n.rMaxLoc && n.u >= 0.16)
+    const offsets = new Float64Array(rawNodes.length * 2)
+    const spacingScale = 0.30 * isoYScale
+    for (let pass = 0; pass < 2; pass++) {
+      for (const n of movable) {
+        const radius = spacingScale * n.R_u
+        const count = webGrid.queryRadius(n.isoX, n.isoY, n.isoZ, radius, rawNodes)
+        let dy = 0, dz = 0
+        for (let q = 0; q < count; q++) {
+          const other = rawNodes[webGrid.queryIds[q]]
+          if (other === n) continue
+          const d = webGrid.queryDistances[q]
+          const spacing = Math.min(radius, spacingScale * other.R_u)
+          const push = 0.29 * Math.max(0, spacing - d) / Math.max(d, 1e-5)
+          dy += (n.isoY - other.isoY) * push / isoYScale
+          dz += (n.isoZ - other.isoZ) * push / isoYScale
+        }
+        offsets[2 * n.idx] = dy
+        offsets[2 * n.idx + 1] = dz
+      }
+      for (const n of movable) {
+        const y0 = n.y0 + offsets[2 * n.idx]
+        const z0 = n.z0 + offsets[2 * n.idx + 1]
+        const r = Math.hypot(y0, z0)
+        if (r <= 1e-8) continue
+        const radiusRatio = r / n.R_u
+        const rho = Math.min(n.rMaxLoc, radiusRatio + 0.27 * Math.max(0, 0.35 - radiusRatio))
+        const scale = rho * n.R_u / r
+        moveCylNode(n, y0 * scale - n.y0, z0 * scale - n.z0, rho)
+      }
+      webGrid.clear()
+      for (const n of rawNodes) {
+        if (n.isWeb) webGrid.insert(n.isoX, n.isoY, n.isoZ, n.idx)
+      }
+    }
+  }
+
+  // Violet void fill: what reads as the web is the front-facing Tier-2/Tier-1 star layer; Tier-3
+  // junctions and the back hemisphere render too dim to fill space. Find hollows in that visible layer
+  // and add standard Tier-2 stars in the arc that stays front-facing through the +/-0.38 rad roll.
+  // Existing nodes never move.
+  if (violetPolish) {
+    const voidPrng = createPrng(sign < 0 ? 238591 : 251443)
+    const voidR = 0.18 * cellScale
+    const frontArc = 0.90
+    const voidGrid = new IsotropicGrid2D(voidR)
+    for (const n of rawNodes) {
+      if (n.isWeb && n.tier >= 1 && n.w_depth > 0.2) voidGrid.insert(n.isoX, n.isoY, n.idx)
+    }
+    for (let dart = 0; dart < 3000; dart++) {
+      const u = 0.10 + 0.80 * voidPrng()
+      const theta = (2.0 * voidPrng() - 1.0) * frontArc
+      const rhoDraw = voidPrng()
+      const bLoc = lut.getFunnelBounds(u)
+      const rMaxLoc = computeVMax(bLoc.funnelHeight, isoYScale, 0.94, 0.006 * envScale)
+      if (rMaxLoc <= 0.2) continue
+      const R_u = Math.max(1e-5, 0.5 * bLoc.funnelHeight)
+      const rho = rMaxLoc * (0.30 + 0.70 * Math.sqrt(rhoDraw))
+      const y0 = rho * R_u * Math.sin(theta)
+      const z0 = rho * R_u * Math.cos(theta)
+      const x = sign * 10.0 * u
+      const y = bLoc.funnelCenterY + y0
+      const z = bLoc.funnelCenterZ + z0
+      const isoX = x * isoXScale
+      const isoY = y * isoYScale
+      const isoZ = z0 * isoYScale
+      if (voidGrid.hasNeighborWithin(isoX, isoY, voidR, rawNodes)) continue
+      const v_funnel = y0 / R_u
+      const w_depth = z0 / R_u
+      const layer = w_depth > 0.25 ? 1.0 : (w_depth < -0.25 ? -1.0 : 0.0)
+      const idx = rawNodes.length
+      rawNodes.push({
+        idx, pos: { x, y, z }, y0, z0, R_u, isoX, isoY, isoZ, isoPos: { x: isoX, y: isoY },
+        u, hu: Math.max(0.020, bLoc.funnelHeight), v_funnel, w_depth, r_norm: rho, rMaxLoc, layer,
+        depthTier: layer > 0 ? 'fg' : (layer < 0 ? 'bg' : 'mid'),
+        isWeb: true, connectedCount: 0, tier: 1, maxDeg: 4,
+        alpha: 0.64 + 0.24 * voidPrng(),
+        lineAlpha: 0.20 + 0.07 * voidPrng(),
+        hubAccent: 0.24,
+        size: 4.5 + 2.4 * voidPrng(),
+        twinklePhase: voidPrng() * Math.PI * 2.0,
+        relativeCoord: [u, v_funnel, w_depth, rho],
+        driftParams: [voidPrng() * 2 * Math.PI, voidPrng() * 2 * Math.PI, 0.80 + 0.40 * voidPrng(), 0.75 + 0.50 * voidPrng()],
+      })
+      voidGrid.insert(isoX, isoY, idx)
+      webGrid.insert(isoX, isoY, isoZ, idx)
     }
   }
 
   return { rawNodes, webGrid }
 }
 
-function connectNeuralNodes(rawNodes, webGrid, lut, isoXScale, isoYScale, envScale) {
+const MAX_WEB_DEGREE = 5
+const MAX_FACET_DEGREE = 6
+const FACET_EDGE_BUDGET = 0.24
+
+function connectNeuralNodes(rawNodes, webGrid, lut, isoXScale, isoYScale, envScale, sign, violetPolish = false) {
   const nCount = rawNodes.length
-  const maxDegreeCap = 6
-  const edgeCapacity = Math.max(64, Math.ceil(nCount * maxDegreeCap / 2))
-  const edges = {
+  const edgeCapacity = Math.max(64, Math.ceil(nCount * MAX_FACET_DEGREE / 2))
+  let edges = {
     length: 0,
     i: new Int32Array(edgeCapacity),
     j: new Int32Array(edgeCapacity),
     fallback: new Uint8Array(edgeCapacity),
   }
-  const adjacency = new Int32Array(nCount * maxDegreeCap)
+  let adjacency = new Int32Array(nCount * MAX_FACET_DEGREE)
   const edgeGrid = new EdgeGrid2D(Math.max(0.08, 0.24 * envScale), edgeCapacity)
+  const sameSurfaceZBand = (violetPolish ? 0.68 : 0.44) * envScale
+  const hairpinCos = 0.94
 
   function hasEdge(i, j) {
     for (let k = 0; k < rawNodes[i].connectedCount; k++) {
-      if (adjacency[i * maxDegreeCap + k] === j) return true
+      if (adjacency[i * MAX_FACET_DEGREE + k] === j) return true
     }
     return false
   }
 
-  function hasTightAngle(i, j, cosLimit = 0.90) {
+  // True 3D angular separation check prevents skinny acute triangles on the cylinder surface
+  function hasTightAngle3D(i, j) {
     const a = rawNodes[i]
     const b = rawNodes[j]
     const dx = b.isoX - a.isoX
     const dy = b.isoY - a.isoY
-    const l2 = dx * dx + dy * dy
+    const dz = b.isoZ - a.isoZ
+    const l2 = dx * dx + dy * dy + dz * dz
     if (l2 < 1e-8) return true
     for (let slot = 0; slot < a.connectedCount; slot++) {
-      const n = rawNodes[adjacency[i * maxDegreeCap + slot]]
+      const n = rawNodes[adjacency[i * MAX_FACET_DEGREE + slot]]
       const nx = n.isoX - a.isoX
       const ny = n.isoY - a.isoY
-      const dot = dx * nx + dy * ny
-      if (dot > 0 && dot * dot > cosLimit * cosLimit * l2 * (nx * nx + ny * ny)) {
+      const nz = n.isoZ - a.isoZ
+      const dot = dx * nx + dy * ny + dz * nz
+      if (dot > 0 && dot * dot > hairpinCos * hairpinCos * l2 * (nx * nx + ny * ny + nz * nz)) {
         return true
       }
     }
     return false
   }
 
-  function tryAddEdge(i, j, allowCrossing = false, cosLimit = 0.90, isFallback = false, capOverride = maxDegreeCap) {
-    if (i === j || hasEdge(i, j)) return false
+  // Prevent awkward straight chords slicing directly across the cylinder diameter
+  const diameterMinR = violetPolish ? 0.42 : 0.54
+  function isDiameterChord(a, b) {
+    const avgEndR = 0.5 * (a.r_norm + b.r_norm)
+    if (avgEndR <= diameterMinR) return false
+    const avgRu = Math.max(1e-5, 0.5 * (a.R_u + b.R_u))
+    const midY0 = 0.5 * (a.y0 + b.y0)
+    const midZ0 = 0.5 * (a.z0 + b.z0)
+    const midRNorm = Math.hypot(midY0, midZ0) / avgRu
+    return midRNorm < 0.42 * avgEndR
+  }
+
+  function tryAddEdge(i, j, allowCrossing = false, isFallback = false, capOverride = MAX_WEB_DEGREE, envMemo = null, memoIdx = -1) {
+    if (i === j) return false
+    if (envMemo && envMemo[memoIdx] === 1) return false
     const a = rawNodes[i]
     const b = rawNodes[j]
     if (!a.isWeb || !b.isWeb) return false
-    const capA = Math.min(capOverride, a.maxDeg)
-    const capB = Math.min(capOverride, b.maxDeg)
+    const isFacet = capOverride === MAX_FACET_DEGREE
+    const capA = isFacet ? MAX_FACET_DEGREE : Math.min(capOverride, a.maxDeg)
+    const capB = isFacet ? MAX_FACET_DEGREE : Math.min(capOverride, b.maxDeg)
     if (a.connectedCount >= capA || b.connectedCount >= capB) return false
-    if (cosLimit < 1.0 && (hasTightAngle(i, j, cosLimit) || hasTightAngle(j, i, cosLimit))) return false
-    if (!segmentInside8PhaseEnvelope(a.u, a.v_frame, b.u, b.v_frame, lut, 0.045)) return false
-    if (!allowCrossing && edgeGrid.hasCrossing(a.isoPos, b.isoPos, i, j, edges, rawNodes, false)) return false
+    if (hasEdge(i, j)) return false
+    if (isDiameterChord(a, b)) {
+      if (envMemo) envMemo[memoIdx] = 1
+      return false
+    }
+    if ((isFacet || (a.connectedCount >= 2 && b.connectedCount >= 2)) && (hasTightAngle3D(i, j) || hasTightAngle3D(j, i))) {
+      if (envMemo) envMemo[memoIdx] = 1
+      return false
+    }
+    const crossingZBand = isFacet ? (violetPolish ? 0.36 : 0.18) * envScale : sameSurfaceZBand
+    if (!allowCrossing && edgeGrid.hasCrossing(a.isoPos, b.isoPos, i, j, edges, rawNodes, false, null, crossingZBand)) {
+      if (envMemo) envMemo[memoIdx] = 1
+      return false
+    }
+    if (!segmentInsideFunnel(a, b, lut, 0.004, violetPolish)) {
+      if (envMemo) envMemo[memoIdx] = 1
+      return false
+    }
 
     const edgeIdx = edges.length
     edges.i[edgeIdx] = i
     edges.j[edgeIdx] = j
     edges.fallback[edgeIdx] = isFallback ? 1 : 0
     edges.length++
-    adjacency[i * maxDegreeCap + rawNodes[i].connectedCount++] = j
-    adjacency[j * maxDegreeCap + rawNodes[j].connectedCount++] = i
+    adjacency[i * MAX_FACET_DEGREE + a.connectedCount++] = j
+    adjacency[j * MAX_FACET_DEGREE + b.connectedCount++] = i
     edgeGrid.insert(edgeIdx, a.isoPos, b.isoPos)
     return true
   }
 
-  // Gather short-range isotropic neighbor pairs across web nodes and sort shortest-first
+  // Gather short-range true 3D Euclidean neighbor pairs across web nodes and sort shortest-first
   const pairCapacity = Math.max(256, nCount * 10)
   let pairA = new Int32Array(pairCapacity)
   let pairB = new Int32Array(pairCapacity)
   let pairScore = new Float32Array(pairCapacity)
   let pairCount = 0
-  const maxDu = 0.095 / Math.max(0.75, isoXScale)
+  const maxDu = 0.105 / Math.max(0.75, isoXScale)
+  const maxEdgeCap = violetPolish ? 0.65 : 0.68
+  const maxEdgeSlope = violetPolish ? 0.50 : 0.52
+  const maxEdgeDistance = (a, b) => {
+    const avgHIso = 0.5 * (a.hu + b.hu) * isoYScale
+    return Math.min(maxEdgeCap * envScale, Math.max(0.20 * envScale, maxEdgeSlope * avgHIso))
+  }
 
   for (let i = 0; i < nCount; i++) {
     const nA = rawNodes[i]
     if (!nA.isWeb) continue
     const hIsoA = nA.hu * isoYScale
-    const searchR = Math.min(0.85 * envScale, Math.max(0.24 * envScale, 0.62 * hIsoA))
-    const qCount = webGrid.queryRadius(nA.isoX, nA.isoY, searchR, rawNodes)
+    const searchR = Math.min(maxEdgeCap * envScale, Math.max(0.26 * envScale, 0.65 * hIsoA))
+    const qCount = webGrid.queryRadius(nA.isoX, nA.isoY, nA.isoZ, searchR, rawNodes)
 
     for (let q = 0; q < qCount; q++) {
       const j = webGrid.queryIds[q]
       if (j <= i) continue
-      const distIso = webGrid.queryDistances[q]
-      if (distIso < 0.03 * envScale) continue
+      const dist3D = webGrid.queryDistances[q]
+      if (dist3D < 0.03 * envScale) continue
       const nB = rawNodes[j]
       if (!nB.isWeb || Math.abs(nA.u - nB.u) > maxDu) continue
 
-      const avgHIso = 0.5 * (nA.hu + nB.hu) * isoYScale
-      const maxEdgeDist = Math.min(0.68 * envScale, Math.max(0.18 * envScale, 0.50 * avgHIso))
-      if (distIso > maxEdgeDist) continue
-
-      const depthPenalty = 1.0 + 0.08 * Math.abs(nA.w_depth - nB.w_depth)
-      const score = distIso * depthPenalty
+      if (dist3D > maxEdgeDistance(nA, nB)) continue
 
       if (pairCount === pairA.length) {
         const nextLen = pairA.length * 2
@@ -1223,75 +1894,644 @@ function connectNeuralNodes(rawNodes, webGrid, lut, isoXScale, isoYScale, envSca
       }
       pairA[pairCount] = i
       pairB[pairCount] = j
-      pairScore[pairCount] = score
+      pairScore[pairCount] = dist3D
       pairCount++
     }
   }
 
   const order = new Int32Array(pairCount)
   for (let p = 0; p < pairCount; p++) order[p] = p
-  order.sort((a, b) => pairScore[a] - pairScore[b])
+  if (pairCount > 1) {
+    const sortStack = [0, pairCount - 1]
+    while (sortStack.length > 0) {
+      let hi = sortStack.pop()
+      let lo = sortStack.pop()
+      while (lo < hi) {
+        if (hi - lo < 16) {
+          for (let i = lo + 1; i <= hi; i++) {
+            const keyIdx = order[i]
+            const keyScore = pairScore[keyIdx]
+            let j = i - 1
+            while (j >= lo) {
+              const oj = order[j]
+              const sj = pairScore[oj]
+              if (sj < keyScore || (sj === keyScore && oj < keyIdx)) break
+              order[j + 1] = oj
+              j--
+            }
+            order[j + 1] = keyIdx
+          }
+          break
+        }
+        const mid = (lo + hi) >> 1
+        const pivotIdx = order[mid]
+        const pivotScore = pairScore[pivotIdx]
+        let i = lo, j = hi
+        while (i <= j) {
+          while (pairScore[order[i]] < pivotScore || (pairScore[order[i]] === pivotScore && order[i] < pivotIdx)) i++
+          while (pairScore[order[j]] > pivotScore || (pairScore[order[j]] === pivotScore && order[j] > pivotIdx)) j--
+          if (i <= j) {
+            const tmp = order[i]; order[i] = order[j]; order[j] = tmp
+            i++; j--
+          }
+        }
+        if (j - lo < hi - i) {
+          if (i < hi) { sortStack.push(i, hi) }
+          hi = j
+        } else {
+          if (lo < j) { sortStack.push(lo, j) }
+          lo = i
+        }
+      }
+    }
+  }
+  const pairEnvRejected = new Uint8Array(pairCount)
 
-  // Pass A: Shortest-first planar backbone up to degree 4
+  // Pass A: Shortest-first 3D cylindrical surface backbone up to degree 4
   for (let p = 0; p < pairCount; p++) {
     const idx = order[p]
-    tryAddEdge(pairA[idx], pairB[idx], false, 0.90, false, 4)
+    if (tryAddEdge(pairA[idx], pairB[idx], false, false, 4, pairEnvRejected, idx)) {
+      pairEnvRejected[idx] = 1
+    }
   }
 
-  // Pass B: Repair under-connected web vertices (< 2 edges) before triangulation closure
+  // Pass B: Repair under-connected 3D vertices (< 2 edges) before triangulation closure
+  let candIds = new Int32Array(128)
+  let candDists = new Float64Array(128)
   function repairUnderConnected() {
-    const repairDu = 0.11 / Math.max(0.75, isoXScale)
     for (let pass = 0; pass < 3; pass++) {
+      // Widen the search only after both local repair passes fail.
+      const allowCross = pass === 2
+      const repairDu = (allowCross ? 0.24 : 0.12) / Math.max(0.75, isoXScale)
       for (let i = 0; i < nCount; i++) {
         const nA = rawNodes[i]
         if (!nA.isWeb || nA.connectedCount >= 2) continue
         const hIso = nA.hu * isoYScale
-        const searchR = Math.min(1.0 * envScale, Math.max(0.30 * envScale, 0.78 * hIso))
-        const qCount = webGrid.queryRadius(nA.isoX, nA.isoY, searchR, rawNodes)
+        const searchR = violetPolish
+          ? (allowCross ? (nA.connectedCount < 1 ? 0.95 : 0.77) * envScale : Math.min(0.75 * envScale, Math.max(0.32 * envScale, 0.82 * hIso)))
+          : (allowCross ? 2.0 * envScale : Math.min(1.05 * envScale, Math.max(0.32 * envScale, 0.82 * hIso)))
+        const qCount = webGrid.queryRadius(nA.isoX, nA.isoY, nA.isoZ, searchR, rawNodes)
 
-        const cands = []
+        let candCount = 0
         for (let q = 0; q < qCount; q++) {
           const j = webGrid.queryIds[q]
           if (j === i || hasEdge(i, j)) continue
           const nB = rawNodes[j]
-          if (!nB.isWeb || nB.connectedCount >= nB.maxDeg || Math.abs(nA.u - nB.u) > repairDu) continue
-          cands.push({ j, d: webGrid.queryDistances[q] })
+          if (!nB.isWeb || nB.connectedCount >= Math.min(nB.maxDeg, MAX_WEB_DEGREE) || Math.abs(nA.u - nB.u) > repairDu) continue
+          const d = webGrid.queryDistances[q]
+          if (violetPolish && d > (allowCross ? (nA.connectedCount < 1 ? 1.45 : 1.18) : 1.15) * maxEdgeDistance(nA, nB)) continue
+          if (candCount === candIds.length) {
+            const nextIds = new Int32Array(candIds.length * 2)
+            const nextDists = new Float64Array(candDists.length * 2)
+            nextIds.set(candIds)
+            nextDists.set(candDists)
+            candIds = nextIds
+            candDists = nextDists
+          }
+          let pos = candCount - 1
+          while (pos >= 0 && candDists[pos] > d) {
+            candIds[pos + 1] = candIds[pos]
+            candDists[pos + 1] = candDists[pos]
+            pos--
+          }
+          candIds[pos + 1] = j
+          candDists[pos + 1] = d
+          candCount++
         }
-        cands.sort((a, b) => a.d - b.d)
 
-        for (let c = 0; c < cands.length && nA.connectedCount < 2; c++) {
-          const allowCross = pass >= 2
-          const cosLim = pass === 0 ? 0.93 : 0.98
-          tryAddEdge(i, cands[c].j, allowCross, cosLim, pass > 0, maxDegreeCap)
+        for (let c = 0; c < candCount && nA.connectedCount < 2; c++) {
+          tryAddEdge(i, candIds[c], allowCross, pass > 0)
         }
       }
     }
   }
   repairUnderConnected()
 
-  // Pass C: Triangulated spiderweb closure up to per-tier maxDegree (6 for Tier-1, 4 for Tier-2, 3 for Tier-3)
+  // Pass C: Triangulated 3D cylindrical mesh closure up to per-tier maxDegree
   for (let p = 0; p < pairCount; p++) {
     const idx = order[p]
-    tryAddEdge(pairA[idx], pairB[idx], false, 0.92, false, maxDegreeCap)
+    if (pairEnvRejected[idx]) continue
+    const a = pairA[idx]
+    const b = pairB[idx]
+    const nA = rawNodes[a]
+    const nB = rawNodes[b]
+    if (nA.connectedCount >= Math.min(MAX_WEB_DEGREE, nA.maxDeg) || nB.connectedCount >= Math.min(MAX_WEB_DEGREE, nB.maxDeg)) {
+      continue
+    }
+    tryAddEdge(a, b, false, false, MAX_WEB_DEGREE, pairEnvRejected, idx)
   }
 
   // Pass D: Final repair ensuring every web node has >= 2 edges
   repairUnderConnected()
 
+  // Include feeder links in the adjacency and crossing checks before adding facets.
+  const baseLength = edges.length
+  edges = addInnerTipFeederTrunk(rawNodes, edges, sign, isoXScale, isoYScale, lut, violetPolish)
+  const finalAdjacency = new Int32Array(rawNodes.length * MAX_FACET_DEGREE)
+  finalAdjacency.set(adjacency)
+  adjacency = finalAdjacency
+  const degreeTail = rawNodes.map(n => n.connectedCount)
+  for (let e = edges.length - 1; e >= baseLength; e--) {
+    const a = edges.i[e], b = edges.j[e]
+    adjacency[a * MAX_FACET_DEGREE + --degreeTail[a]] = b
+    adjacency[b * MAX_FACET_DEGREE + --degreeTail[b]] = a
+    edgeGrid.insert(e, rawNodes[a].isoPos, rawNodes[b].isoPos)
+  }
+
+  const edgeLimit = edges.length + Math.floor(FACET_EDGE_BUDGET * edges.length)
+  const distance = (a, b) => Math.hypot(a.isoX - b.isoX, a.isoY - b.isoY, a.isoZ - b.isoZ)
+  const candidates = new Map()
+  const facetRatio = violetPolish ? 1.20 : 1.25
+  for (const center of rawNodes) {
+    const offset = center.idx * MAX_FACET_DEGREE
+    for (let p = 0; p < center.connectedCount; p++) {
+      for (let q = p + 1; q < center.connectedCount; q++) {
+        const a = Math.min(adjacency[offset + p], adjacency[offset + q])
+        const b = Math.max(adjacency[offset + p], adjacency[offset + q])
+        const from = rawNodes[a], to = rawNodes[b]
+        if (from.connectedCount >= MAX_FACET_DEGREE || to.connectedCount >= MAX_FACET_DEGREE) continue
+        const key = a * rawNodes.length + b
+        if (candidates.has(key) || hasEdge(a, b)) continue
+        if (Math.abs(from.r_norm - to.r_norm) > 0.50 || from.y0 * to.y0 + from.z0 * to.z0 < 0) continue
+        const d = distance(from, to)
+        if (d <= maxEdgeDistance(from, to) && d <= facetRatio * Math.max(distance(center, from), distance(center, to))) {
+          candidates.set(key, { a, b, d })
+        }
+      }
+    }
+  }
+  for (const { a, b } of [...candidates.values()].sort((a, b) => a.d - b.d)) {
+    if (edges.length >= edgeLimit) break
+    tryAddEdge(a, b, false, false, MAX_FACET_DEGREE)
+  }
+
   return edges
+}
+
+const lutCache = new Map()
+
+function getCachedRibbonBoundsLUT(H, config) {
+  const key = [
+    H,
+    config.amplitude ?? 1.0,
+    config.frequency ?? 1.0,
+    config.zAmplitude ?? 1.0,
+    config.wingSweep ?? 0.28,
+    config.outerFlexibility ?? 1.0,
+    config.outerFlare ?? 0.6,
+    config.innerYOffset ?? 0,
+    config.outerYOffset ?? 0,
+    config.outerZOffset ?? 0,
+    config.ribbon1Amp ?? 1.0,
+    config.ribbon2Amp ?? 1.0,
+    config.ribbon3Amp ?? 1.0,
+    config.ribbon4Amp ?? 1.0,
+    config.ribbon1YOffset ?? 0.0,
+    config.ribbon2YOffset ?? 0.0,
+    config.ribbon3YOffset === undefined ? -0.02 : config.ribbon3YOffset,
+    config.ribbon4YOffset ?? 0.0,
+    config.ribbon1Freq ?? 1.0,
+    config.ribbon2Freq ?? 1.0,
+    config.ribbon3Freq ?? 1.0,
+    config.ribbon4Freq ?? 1.0,
+    config.distRibbon01 ?? 0.0,
+    config.distRibbon12 ?? 0.0,
+    config.distRibbon23 ?? 0.0,
+    config.ribbonSpacingOuter ?? 1.0,
+    config.ribbonSpacingInner ?? 1.0,
+  ].join(':')
+  let lut = lutCache.get(key)
+  if (!lut) {
+    if (lutCache.size >= 4) {
+      lutCache.delete(lutCache.keys().next().value)
+    }
+    lut = new RibbonBoundsLUT(H, config, 256, 0)
+    lutCache.set(key, lut)
+  }
+  return lut
+}
+
+/**
+ * Adds a lightweight converged inner-tip trunk stem (u <= 0.06 -> earliest constellation nodes)
+ * strictly inside the swept funnel so every synaptic route originates uniformly from the inner tip
+ * without altering the resting interior web (masked below u ≈ 0.07 by flowPocketVisibility).
+ */
+function addInnerTipFeederTrunk(rawNodes, edges, sign, isoXScale, isoYScale, lut, violetPolish = false) {
+  const tipSpecs = [
+    // 6 Converged inner-tip root origins (strictly u <= 0.06, 6 * 4 = 24 route capacity)
+    { u: 0.038, v: 0.40 },
+    { u: 0.040, v: 0.0 },
+    { u: 0.042, v: -0.40 },
+    { u: 0.054, v: 0.58 },
+    { u: 0.056, v: 0.0 },
+    { u: 0.058, v: -0.58 },
+    // 7 Transitional inner-funnel relay knots bridging across upper, mid, and lower lanes (7 * 4 = 28 capacity)
+    { u: 0.073, v: 0.70 },
+    { u: 0.075, v: 0.40 },
+    { u: 0.077, v: 0.16 },
+    { u: 0.076, v: 0.0 },
+    { u: 0.078, v: -0.16 },
+    { u: 0.075, v: -0.40 },
+    { u: 0.073, v: -0.70 },
+  ]
+
+  const baseNodeCount = rawNodes.length
+  const feederIndices = []
+  for (let s = 0; s < tipSpecs.length; s++) {
+    const spec = tipSpecs[s]
+    const bLoc = lut.getFunnelBounds(spec.u)
+    const R_u = Math.max(1e-5, 0.5 * bLoc.funnelHeight)
+    const vClamped = THREE.MathUtils.clamp(spec.v, -0.78, 0.78)
+    const y0 = vClamped * R_u
+    const z0 = 0.0
+    const x = sign * 10.0 * spec.u
+    const y = bLoc.funnelCenterY + y0
+    const z = bLoc.funnelCenterZ + z0
+    const isoX = x * isoXScale
+    const isoY = y * isoYScale
+    const isoZ = z0 * isoYScale
+    const id = rawNodes.length
+    rawNodes.push({
+      idx: id,
+      pos: { x, y, z },
+      y0,
+      z0,
+      R_u,
+      isoX,
+      isoY,
+      isoZ,
+      isoPos: { x: isoX, y: isoY },
+      u: spec.u,
+      hu: Math.max(0.002, bLoc.funnelHeight),
+      v_funnel: vClamped,
+      w_depth: 0.0,
+      r_norm: Math.abs(vClamped),
+      isWeb: true,
+      connectedCount: 0,
+      layer: 0.0,
+      depthTier: 'mid',
+      tier: 0,
+      maxDeg: 8,
+      alpha: 0.28,
+      lineAlpha: 0.13,
+      hubAccent: 0.0,
+      size: 2.1,
+      twinklePhase: s * 0.7,
+      relativeCoord: [spec.u, vClamped, 0.0, Math.abs(vClamped)],
+      isInnerTrunk: true,
+      driftParams: [s * 0.8, s * 1.1, 1.0, 0.8],
+    })
+    feederIndices.push(id)
+  }
+
+  const extraEdges = []
+  const edgeKeys = new Set()
+  for (let k = 0; k < edges.length; k++) {
+    const a = edges.i[k]
+    const b = edges.j[k]
+    edgeKeys.add(a < b ? `${a}:${b}` : `${b}:${a}`)
+  }
+
+  function pushTrunkEdge(i, j) {
+    if (i === j) return false
+    const key = i < j ? `${i}:${j}` : `${j}:${i}`
+    if (edgeKeys.has(key)) return false
+    const a = rawNodes[i]
+    const b = rawNodes[j]
+    if (a.connectedCount >= MAX_WEB_DEGREE || b.connectedCount >= MAX_WEB_DEGREE) return false
+    if (!segmentInsideFunnel(a, b, lut, 0.001, violetPolish)) return false
+    edgeKeys.add(key)
+    extraEdges.push({ i, j })
+    a.connectedCount++
+    b.connectedCount++
+    return true
+  }
+
+  // Stage 1: Connect u ~ 0.04 origins -> u ~ 0.056 origins and directly to u ~ 0.075 relay knots
+  // so 0..2 never bottleneck on 3..5's 4-route node cap.
+  pushTrunkEdge(feederIndices[0], feederIndices[3])
+  pushTrunkEdge(feederIndices[0], feederIndices[4])
+  pushTrunkEdge(feederIndices[0], feederIndices[6])
+  pushTrunkEdge(feederIndices[0], feederIndices[7])
+  pushTrunkEdge(feederIndices[1], feederIndices[4])
+  pushTrunkEdge(feederIndices[1], feederIndices[8])
+  pushTrunkEdge(feederIndices[1], feederIndices[9])
+  pushTrunkEdge(feederIndices[1], feederIndices[10])
+  pushTrunkEdge(feederIndices[2], feederIndices[4])
+  pushTrunkEdge(feederIndices[2], feederIndices[5])
+  pushTrunkEdge(feederIndices[2], feederIndices[11])
+  pushTrunkEdge(feederIndices[2], feederIndices[12])
+
+  // Stage 2: Connect u ~ 0.056 origins -> u ~ 0.075 relay knots
+  pushTrunkEdge(feederIndices[3], feederIndices[6])
+  pushTrunkEdge(feederIndices[3], feederIndices[7])
+  pushTrunkEdge(feederIndices[3], feederIndices[8])
+  pushTrunkEdge(feederIndices[4], feederIndices[7])
+  pushTrunkEdge(feederIndices[4], feederIndices[8])
+  pushTrunkEdge(feederIndices[4], feederIndices[9])
+  pushTrunkEdge(feederIndices[4], feederIndices[10])
+  pushTrunkEdge(feederIndices[4], feederIndices[11])
+  pushTrunkEdge(feederIndices[5], feederIndices[10])
+  pushTrunkEdge(feederIndices[5], feederIndices[11])
+  pushTrunkEdge(feederIndices[5], feederIndices[12])
+
+  // Repair sparse feeder knots before the relay fan-out fills their neighbors.
+  for (const i of feederIndices) {
+    const a = rawNodes[i]
+    if (a.connectedCount >= 2) continue
+    const distance = (j) => Math.hypot(a.isoX - rawNodes[j].isoX, a.isoY - rawNodes[j].isoY, a.isoZ - rawNodes[j].isoZ)
+    const candidates = feederIndices.slice().sort((j, k) => distance(j) - distance(k))
+    for (const j of candidates) {
+      if (a.connectedCount >= 2) break
+      pushTrunkEdge(i, j)
+    }
+  }
+
+  // Stage 3: Ensure every web node in the narrow inner neck (u in [0.08, 0.40]) has >= 2 distinct forward
+  // links so routes never dead-end or choke through 3-4 bottleneck nodes before fanning into the wide pocket.
+  const neckNodes = []
+  const neckOutDeg = new Int32Array(baseNodeCount)
+  const neckInDeg = new Int32Array(baseNodeCount)
+  for (let k = 0; k < edges.length; k++) {
+    const a = edges.i[k]
+    const b = edges.j[k]
+    if (a < baseNodeCount && b < baseNodeCount) {
+      if (rawNodes[b].u > rawNodes[a].u + 0.001) {
+        neckOutDeg[a]++
+        neckInDeg[b]++
+      } else if (rawNodes[a].u > rawNodes[b].u + 0.001) {
+        neckOutDeg[b]++
+        neckInDeg[a]++
+      }
+    }
+  }
+  for (let i = 0; i < baseNodeCount; i++) {
+    const n = rawNodes[i]
+    if (n.isWeb && n.connectedCount > 0 && n.u >= 0.082 && n.u <= 0.40) {
+      neckNodes.push(n)
+    }
+  }
+  neckNodes.sort((a, b) => a.u - b.u)
+  const neckEdgeLimit = violetPolish ? 0.66 : 0.78
+  for (let i = 0; i < neckNodes.length; i++) {
+    const src = neckNodes[i]
+    if (neckOutDeg[src.idx] >= 2) continue
+    const cands = []
+    for (let j = i + 1; j < neckNodes.length; j++) {
+      const dst = neckNodes[j]
+      const du = dst.u - src.u
+      if (du <= 0.006 || du > 0.11) continue
+      const d = Math.hypot(dst.isoX - src.isoX, dst.isoY - src.isoY, dst.isoZ - src.isoZ)
+      if (d > neckEdgeLimit) continue
+      cands.push({ idx: dst.idx, score: d + 0.28 * Math.abs(dst.v_funnel - src.v_funnel) + 0.30 * neckInDeg[dst.idx] })
+    }
+    cands.sort((a, b) => a.score - b.score)
+    for (let c = 0; c < cands.length && neckOutDeg[src.idx] < 2; c++) {
+      const dstIdx = cands[c].idx
+      if (pushTrunkEdge(src.idx, dstIdx)) {
+        neckOutDeg[src.idx]++
+        neckInDeg[dstIdx]++
+      }
+    }
+  }
+
+  // Stage 4: Distribute u ~ 0.075 relay knots across distinct early constellation web nodes (u in [0.082, 0.28])
+  const earlyMaxU = violetPolish ? 0.22 : 0.28
+  const earlyTargets = []
+  for (let i = 0; i < baseNodeCount; i++) {
+    const n = rawNodes[i]
+    if (n.isWeb && n.connectedCount > 0 && neckOutDeg[i] > 0 && n.u >= 0.082 && n.u <= earlyMaxU) {
+      earlyTargets.push(n)
+    }
+  }
+  const targetFanIn = new Int32Array(baseNodeCount)
+  const relayEdgeLimit = violetPolish ? Math.min(0.88 * isoXScale, 0.98) : Infinity
+
+  for (let f = 6; f < feederIndices.length; f++) {
+    const src = rawNodes[feederIndices[f]]
+    const candidates = []
+    for (let t = 0; t < earlyTargets.length; t++) {
+      const dst = earlyTargets[t]
+      if (dst.u <= src.u + 0.008) continue
+      const d = Math.hypot(dst.isoX - src.isoX, dst.isoY - src.isoY, dst.isoZ - src.isoZ)
+      if (d > relayEdgeLimit) continue
+      const dv = Math.abs(dst.v_funnel - src.v_funnel)
+      candidates.push({ idx: dst.idx, d, dv })
+    }
+    let linked = 0
+    for (let pass = 0; pass < 2 && linked < 5; pass++) {
+      candidates.sort((a, b) => {
+        const sA = a.d + 0.45 * a.dv + targetFanIn[a.idx] * 1.15
+        const sB = b.d + 0.45 * b.dv + targetFanIn[b.idx] * 1.15
+        return sA - sB
+      })
+      for (let c = 0; c < candidates.length && linked < 5; c++) {
+        const dstIdx = candidates[c].idx
+        if (pass === 0 && targetFanIn[dstIdx] > 0) continue
+        if (pushTrunkEdge(src.idx, dstIdx)) {
+          targetFanIn[dstIdx]++
+          linked++
+        }
+      }
+    }
+  }
+
+  if (extraEdges.length === 0) return edges
+
+  const totalEdges = edges.length + extraEdges.length
+  const capacity = totalEdges + Math.floor(FACET_EDGE_BUDGET * totalEdges)
+  const nextI = new Int32Array(capacity)
+  const nextJ = new Int32Array(capacity)
+  const nextFallback = new Uint8Array(capacity)
+  nextI.set(edges.i.subarray(0, edges.length))
+  nextJ.set(edges.j.subarray(0, edges.length))
+  nextFallback.set(edges.fallback.subarray(0, edges.length))
+  for (let k = 0; k < extraEdges.length; k++) {
+    nextI[edges.length + k] = extraEdges[k].i
+    nextJ[edges.length + k] = extraEdges[k].j
+    nextFallback[edges.length + k] = 0
+  }
+  return {
+    length: totalEdges,
+    i: nextI,
+    j: nextJ,
+    fallback: nextFallback,
+  }
+}
+
+const SIGNAL_ROUTES_PER_WING = 60
+const WANDER_SCALE_MIN = 0.35
+
+/**
+ * Per-node wander scale for the animated web. A node in a sparse area anchors that area, so it stays
+ * close to home; nodes with plenty of neighbours roam freely. Measured on the projected (screen-plane)
+ * layout as the distance to the 3rd-nearest visible web node, relative to this wing's own spread.
+ */
+function computeWanderScales(rawNodes) {
+  const scales = new Float32Array(rawNodes.length).fill(1)
+  const web = rawNodes.filter(n => n.isWeb && n.connectedCount > 0)
+  if (web.length < 8) return scales
+  const grid = new IsotropicGrid2D(0.25)
+  for (const n of web) grid.insert(n.isoX, n.isoY, n.idx)
+  const third = new Float32Array(rawNodes.length)
+  for (const n of rawNodes) {
+    let d3 = Infinity
+    for (const radius of [0.25, 0.5, 1.0, 2.0]) {
+      const count = grid.queryRadius(n.isoX, n.isoY, radius, rawNodes)
+      const dists = []
+      for (let q = 0; q < count; q++) {
+        if (grid.queryIds[q] !== n.idx) dists.push(grid.queryDistances[q])
+      }
+      if (dists.length >= 3) {
+        dists.sort((a, b) => a - b)
+        d3 = dists[2]
+        break
+      }
+    }
+    third[n.idx] = d3
+  }
+  const spread = web.map(n => third[n.idx]).filter(Number.isFinite).sort((a, b) => a - b)
+  const lo = spread[Math.floor(spread.length * 0.5)]
+  const hi = spread[Math.floor(spread.length * 0.95)]
+  for (const n of rawNodes) {
+    const d3 = third[n.idx]
+    const t = Number.isFinite(d3) ? THREE.MathUtils.smoothstep(d3, lo, Math.max(hi, lo + 1e-4)) : 1
+    scales[n.idx] = 1 - (1 - WANDER_SCALE_MIN) * t
+  }
+
+  // Phase groups 120 degrees apart, chosen so each node's on-screen neighbourhood holds all three. Their
+  // wander vectors then cancel locally: one node leaves a patch while its neighbours move in, so the moving
+  // web keeps its density instead of opening holes, yet neighbours still head in different directions.
+  const group = new Int8Array(rawNodes.length).fill(-1)
+  const order = rawNodes.map(n => n.idx).sort((a, b) => rawNodes[a].isoX - rawNodes[b].isoX || rawNodes[a].isoY - rawNodes[b].isoY)
+  const neighbourR = Math.max(0.08, spread[Math.floor(spread.length * 0.5)] * 1.15)
+  for (const idx of order) {
+    const n = rawNodes[idx]
+    const count = grid.queryRadius(n.isoX, n.isoY, neighbourR, rawNodes)
+    let re = 0
+    let im = 0
+    for (let q = 0; q < count; q++) {
+      const g = group[grid.queryIds[q]]
+      if (g < 0 || grid.queryIds[q] === idx) continue
+      re += Math.cos(g * 2.0943951)
+      im += Math.sin(g * 2.0943951)
+    }
+    let best = 0
+    let bestMag = Infinity
+    for (let g = 0; g < 3; g++) {
+      const mag = Math.hypot(re + Math.cos(g * 2.0943951), im + Math.sin(g * 2.0943951))
+      if (mag < bestMag - 1e-6) {
+        bestMag = mag
+        best = g
+      }
+    }
+    group[idx] = best
+  }
+  for (const n of rawNodes) scales[n.idx] += 2 * group[n.idx]
+  return scales
+}
+const SIGNAL_SPEED_ISO = 0.75
+const SIGNAL_MIN_HOPS = 4
+
+/**
+ * Plans the travelling-signal routes as random walks over the visible web, on an isolated PRNG stream so
+ * the node, edge and haze layout is untouched. Each edge carries at most one hop, so its comet trail is
+ * unambiguous, and each route starts at an independent random time in the signal cycle.
+ */
+function buildSignalRoutes(rawNodes, edges, validEdgeIndices, validEdgeCount, sign, cycleSeconds) {
+  const prng = createPrng(sign < 0 ? 357913 : 386093)
+  const neighbors = new Map()
+  for (let k = 0; k < validEdgeCount; k++) {
+    const e = validEdgeIndices[k]
+    const a = edges.i[e]
+    const b = edges.j[e]
+    if (!neighbors.has(a)) neighbors.set(a, [])
+    if (!neighbors.has(b)) neighbors.set(b, [])
+    neighbors.get(a).push({ k, other: b })
+    neighbors.get(b).push({ k, other: a })
+  }
+
+  // Favour Tier-1/2 stars as origins so routes begin where the web is most legible.
+  const starts = []
+  for (const idx of neighbors.keys()) {
+    const n = rawNodes[idx]
+    if (n.u < 0.15 || n.u > 0.88) continue
+    starts.push(idx)
+    if (n.tier >= 1) starts.push(idx, idx)
+  }
+
+  const edgeHop = new Int32Array(validEdgeCount).fill(-1)
+  const hops = []
+  const arrivals = new Map()
+  const addArrival = (idx, t) => {
+    const list = arrivals.get(idx) || []
+    if (list.length < 2) list.push(t)
+    arrivals.set(idx, list)
+  }
+  const stepWeight = (idx) => (rawNodes[idx].w_depth > 0 ? 2 : 1)
+
+  let routes = 0
+  for (let attempt = 0; attempt < SIGNAL_ROUTES_PER_WING * 6 && routes < SIGNAL_ROUTES_PER_WING && starts.length; attempt++) {
+    let cur = starts[Math.floor(prng() * starts.length)]
+    const targetHops = 8 + Math.floor(prng() * 5)
+    const visited = new Set([cur])
+    const path = []
+    let total = 0
+    while (path.length < targetHops) {
+      const options = (neighbors.get(cur) || []).filter((o) => {
+        const next = rawNodes[o.other]
+        return edgeHop[o.k] < 0 && !visited.has(o.other) && next.u >= 0.10 && next.u <= 0.90
+      })
+      if (options.length === 0) break
+      let weightSum = 0
+      for (const o of options) weightSum += stepWeight(o.other)
+      let draw = prng() * weightSum
+      let pick = options[options.length - 1]
+      for (const o of options) {
+        draw -= stepWeight(o.other)
+        if (draw <= 0) {
+          pick = o
+          break
+        }
+      }
+      const a = rawNodes[cur]
+      const b = rawNodes[pick.other]
+      const dur = Math.max(0.12, Math.hypot(a.isoX - b.isoX, a.isoY - b.isoY, a.isoZ - b.isoZ) / SIGNAL_SPEED_ISO)
+      if (total + dur > 0.8 * cycleSeconds) break
+      path.push({ k: pick.k, from: cur, to: pick.other, dur })
+      total += dur
+      visited.add(pick.other)
+      cur = pick.other
+    }
+    if (path.length < SIGNAL_MIN_HOPS) continue
+
+    // Jittered, evenly spread launch slots keep a steady number of signals in flight; times wrap the cycle.
+    let t = ((routes + 0.85 * prng()) / SIGNAL_ROUTES_PER_WING) * cycleSeconds
+    for (let h = 0; h < path.length; h++) {
+      const hop = path[h]
+      const t0 = t % cycleSeconds
+      edgeHop[hop.k] = hops.length
+      hops.push({ ...hop, t0, first: h === 0, last: h === path.length - 1 })
+      if (h === 0) addArrival(hop.from, t0)
+      addArrival(hop.to, (t + hop.dur) % cycleSeconds)
+      t += hop.dur
+    }
+    routes++
+  }
+  return { hops, edgeHop, arrivals, routes }
 }
 
 /**
  * Generates the refined volumetric neural field BufferGeometries (linesGeo, pointsGeo, hazeGeo).
  * Area-proportional stratified sampling across full wave arches with organic hub clustering,
- * triangulated spiderweb, and velvety localized interior pocket nebula.
+ * triangulated indexed spiderweb, and velvety localized interior pocket nebula.
  *
  * @param {'left' | 'right'} side
  * @param {number} [H=H_VAL]
  * @param {object} [config={}]
  * @returns {{ linesGeo: THREE.BufferGeometry, pointsGeo: THREE.BufferGeometry, hazeGeo: THREE.BufferGeometry }}
  */
-export function generateRefinedNeuralField(side, H = H_VAL, config = {}, projectionAspect = 1.8 * (config.breadthMultiplier ?? 1), xScale = 1.0) {
+export function generateRefinedNeuralField(side, H = H_VAL, config = {}, projectionAspect = 1.8 * (config.breadthMultiplier ?? 1), xScale = 1.0, violetPolish = false) {
   const isLeft = side === 'left'
   const sign = isLeft ? -1 : 1
   const seed = isLeft ? 314159 : 271828
@@ -1300,99 +2540,249 @@ export function generateRefinedNeuralField(side, H = H_VAL, config = {}, project
   const safeAspect = Math.max(0.5, Math.min(8.0, projectionAspect || 1.8))
   const isoYScale = safeAspect * safeXScale
 
-  // 0. Precompute 8-phase LUT of ribbon bounds along u once per build
-  const lut = new RibbonBoundsLUT(H, config, 256, 8)
+  // 0. Precompute swept full-funnel LUT of ribbon bounds along u (shared across left/right when wave config matches)
+  const lut = getCachedRibbonBoundsLUT(H, config)
   const baselineMaxIsoH = 2.8
-  const maxEnvIsoH = lut.maxEnvHeight * isoYScale
+  const maxEnvIsoH = lut.maxFunnelHeight * isoYScale
   const envScale = THREE.MathUtils.clamp(maxEnvIsoH / baselineMaxIsoH, 0.38, 1.30)
 
-  // 1. Stratified organic constellation sampling + triangulated spiderweb
-  const { rawNodes, webGrid } = sampleStratifiedNodes(sign, safeXScale, isoYScale, lut, prng, envScale)
-  const edges = connectNeuralNodes(rawNodes, webGrid, lut, safeXScale, isoYScale, envScale)
+  // 1. Stratified organic constellation sampling + non-indexed synaptic spiderweb
+  const { rawNodes, webGrid } = sampleStratifiedNodes(sign, safeXScale, isoYScale, lut, prng, envScale, violetPolish)
+  const edges = connectNeuralNodes(rawNodes, webGrid, lut, safeXScale, isoYScale, envScale, sign, violetPolish)
 
   // Keep connected web nodes + background micro-dust sparkles
   const visibleNodes = rawNodes.filter(n => !n.isWeb || n.connectedCount > 0)
 
-  // Build the original graph first, then assign a shared travel coordinate to each vertex.
-  const connectedWebNodes = visibleNodes.filter(n => n.isWeb)
-  const travelSeeds = new Float32Array(rawNodes.length)
-  distributeTravelSeeds(connectedWebNodes, travelSeeds)
-  distributeTravelSeeds(visibleNodes.filter(n => !n.isWeb), travelSeeds)
-
-  // A line vertex carries its partner's seed so both ends agree on seam visibility.
-  const lineVertCount = edges.length * 2
-  const linePositions = new Float32Array(lineVertCount * 3)
-  const lineStyles = new Float32Array(lineVertCount * 2)
-  const lineRelativeCoords = new Float32Array(lineVertCount * 4)
-  const partnerSeeds = new Float32Array(lineVertCount)
-
-  for (let edge = 0; edge < edges.length; edge++) {
-    const nodeA = rawNodes[edges.i[edge]]
-    const nodeB = rawNodes[edges.j[edge]]
-    for (let end = 0; end < 2; end++) {
-      const n = end === 0 ? nodeA : nodeB
-      const partner = end === 0 ? nodeB : nodeA
-      const i = edge * 2 + end
-      const u = travelSeeds[n.idx]
-      const depthScale = 0.62 + 0.38 * (0.5 + 0.5 * n.w_depth)
-      linePositions[i * 3] = sign * 10.0 * u
-      linePositions[i * 3 + 1] = n.pos.y
-      linePositions[i * 3 + 2] = n.pos.z
-      lineStyles[i * 2] = n.lineAlpha * depthScale
-      lineStyles[i * 2 + 1] = n.hubAccent
-      lineRelativeCoords.set(n.relativeCoord, i * 4)
-      lineRelativeCoords[i * 4] = u
-      partnerSeeds[i] = travelSeeds[partner.idx]
+  // 2. Build Non-Indexed Lines BufferGeometry (Per-edge length/depth/dendrite hierarchy with locked drift params)
+  const validEdgeIndices = new Int32Array(edges.length)
+  let validEdgeCount = 0
+  for (let eIdx = 0; eIdx < edges.length; eIdx++) {
+    const iA = edges.i[eIdx]
+    const iB = edges.j[eIdx]
+    const nA = rawNodes[iA]
+    const nB = rawNodes[iB]
+    if (nA && nB && nA.isWeb && nB.isWeb && nA.connectedCount > 0 && nB.connectedCount > 0 && iA !== iB) {
+      validEdgeIndices[validEdgeCount++] = eIdx
     }
+  }
+  const signals = buildSignalRoutes(rawNodes, edges, validEdgeIndices, validEdgeCount, sign, SIGNAL_CYCLE_SECONDS)
+  const wanderScale = computeWanderScales(rawNodes)
+
+  const lineVertCount = validEdgeCount * 2
+  const linePositions = new Float32Array(lineVertCount * 3)
+  const linePeerPositions = new Float32Array(lineVertCount * 3)
+  const lineStyles = new Float32Array(lineVertCount * 4)
+  const lineRelativeCoords = new Float32Array(lineVertCount * 4)
+  // Signal hop per line vertex: [start, duration, travel coord of this end, active]
+  const lineDriftParams = new Float32Array(lineVertCount * 4)
+  const lineCylMeta = new Float32Array(lineVertCount * 3)
+  const lineNodeIds = new Int32Array(lineVertCount)
+
+  for (let k = 0; k < validEdgeCount; k++) {
+    const eIdx = validEdgeIndices[k]
+    const nA = rawNodes[edges.i[eIdx]]
+    const nB = rawNodes[edges.j[eIdx]]
+    const isFallback = edges.fallback[eIdx] === 1
+
+    const edgeIsoLen = Math.hypot(nA.isoX - nB.isoX, nA.isoY - nB.isoY, nA.isoZ - nB.isoZ)
+    const lenFactor = THREE.MathUtils.clamp(1.18 - edgeIsoLen / (0.68 * envScale), 0.44, 1.15)
+    // Dynamic 3D depth fading now runs per-fragment in NeuralLineShader via live vDepth01
+    const depthWeight = 0.85
+
+    const isHubA = nA.tier === 2
+    const isHubB = nB.tier === 2
+    const isMidA = nA.tier === 1
+    const isMidB = nB.tier === 1
+
+    let hubAccentA = 0.0
+    let hubAccentB = 0.0
+    let dendriteGainA = 0.72
+    let dendriteGainB = 0.72
+
+    if (isHubA || isHubB) {
+      hubAccentA = isHubA ? (isHubB ? 0.58 : 0.78) : 0.14
+      hubAccentB = isHubB ? (isHubA ? 0.58 : 0.78) : 0.14
+      dendriteGainA = isHubA ? 1.36 : 0.98
+      dendriteGainB = isHubB ? 1.36 : 0.98
+    } else if (isMidA || isMidB) {
+      hubAccentA = isMidA ? 0.12 : 0.0
+      hubAccentB = isMidB ? 0.12 : 0.0
+      dendriteGainA = 0.86
+      dendriteGainB = 0.86
+    }
+
+    const fallbackScale = isFallback ? 0.82 : 1.0
+    const alphaA = nA.lineAlpha * lenFactor * depthWeight * dendriteGainA * fallbackScale
+    const alphaB = nB.lineAlpha * lenFactor * depthWeight * dendriteGainB * fallbackScale
+
+    const vA = k * 2
+    const vB = vA + 1
+
+    lineNodeIds[vA] = nA.idx
+    lineNodeIds[vB] = nB.idx
+
+    linePositions[vA * 3] = nA.pos.x
+    linePositions[vA * 3 + 1] = nA.pos.y
+    linePositions[vA * 3 + 2] = nA.pos.z
+    linePeerPositions[vA * 3] = nB.pos.x
+    linePeerPositions[vA * 3 + 1] = nB.pos.y
+    linePeerPositions[vA * 3 + 2] = nB.pos.z
+    // Pack [alpha, hubAccent, peerY0, peerZ0] so lines stay strictly <= 15 vertex attributes
+    lineStyles[vA * 4] = alphaA
+    lineStyles[vA * 4 + 1] = hubAccentA
+    lineStyles[vA * 4 + 2] = wanderScale[nB.idx]
+    lineStyles[vA * 4 + 3] = nB.z0
+    lineRelativeCoords[vA * 4] = nA.relativeCoord[0]
+    lineRelativeCoords[vA * 4 + 1] = nA.relativeCoord[1]
+    lineRelativeCoords[vA * 4 + 2] = nA.relativeCoord[2]
+    lineRelativeCoords[vA * 4 + 3] = wanderScale[nA.idx]
+    const hopIdx = signals.edgeHop[k]
+    if (hopIdx >= 0) {
+      const hop = signals.hops[hopIdx]
+      const travelsAB = hop.from === nA.idx
+      lineDriftParams[vA * 4] = hop.t0
+      lineDriftParams[vA * 4 + 1] = hop.dur
+      lineDriftParams[vA * 4 + 2] = travelsAB ? 0 : 1
+      lineDriftParams[vA * 4 + 3] = 1
+      lineDriftParams[vB * 4] = hop.t0
+      lineDriftParams[vB * 4 + 1] = hop.dur
+      lineDriftParams[vB * 4 + 2] = travelsAB ? 1 : 0
+      lineDriftParams[vB * 4 + 3] = 1
+    }
+    lineCylMeta[vA * 3] = nA.y0
+    lineCylMeta[vA * 3 + 1] = nA.z0
+    lineCylMeta[vA * 3 + 2] = nA.R_u
+
+    linePositions[vB * 3] = nB.pos.x
+    linePositions[vB * 3 + 1] = nB.pos.y
+    linePositions[vB * 3 + 2] = nB.pos.z
+    linePeerPositions[vB * 3] = nA.pos.x
+    linePeerPositions[vB * 3 + 1] = nA.pos.y
+    linePeerPositions[vB * 3 + 2] = nA.pos.z
+    lineStyles[vB * 4] = alphaB
+    lineStyles[vB * 4 + 1] = hubAccentB
+    lineStyles[vB * 4 + 2] = wanderScale[nA.idx]
+    lineStyles[vB * 4 + 3] = nA.z0
+    lineRelativeCoords[vB * 4] = nB.relativeCoord[0]
+    lineRelativeCoords[vB * 4 + 1] = nB.relativeCoord[1]
+    lineRelativeCoords[vB * 4 + 2] = nB.relativeCoord[2]
+    lineRelativeCoords[vB * 4 + 3] = wanderScale[nB.idx]
+    lineCylMeta[vB * 3] = nB.y0
+    lineCylMeta[vB * 3 + 1] = nB.z0
+    lineCylMeta[vB * 3 + 2] = nB.R_u
   }
 
   const linesGeo = new THREE.BufferGeometry()
   linesGeo.setAttribute('position', new THREE.BufferAttribute(linePositions, 3))
-  linesGeo.setAttribute('aLineStyle', new THREE.BufferAttribute(lineStyles, 2))
+  linesGeo.setAttribute('aPeerPos', new THREE.BufferAttribute(linePeerPositions, 3))
+  linesGeo.setAttribute('aLineStyle', new THREE.BufferAttribute(lineStyles, 4))
   linesGeo.setAttribute('aRelativeCoord', new THREE.BufferAttribute(lineRelativeCoords, 4))
-  linesGeo.setAttribute('aPartnerU', new THREE.BufferAttribute(partnerSeeds, 1))
+  linesGeo.setAttribute('aDriftParams', new THREE.BufferAttribute(lineDriftParams, 4))
+  linesGeo.userData.signalPathCount = 0
+  linesGeo.userData.routes = []
+  if (lineVertCount > 0) {
+    linesGeo.computeBoundingBox()
+    linesGeo.computeBoundingSphere()
+  }
 
-  // 3. Build Points BufferGeometry (3-Tier Glowing Star Constellation)
-  const pointCount = visibleNodes.length
+  // 3. Build Points BufferGeometry: the star constellation followed by one travelling-signal sprite per hop.
+  const nodePointCount = visibleNodes.length
+  const pointCount = nodePointCount + signals.hops.length
   const pointPositions = new Float32Array(pointCount * 3)
-  const pointStyles = new Float32Array(pointCount * 3)
+  const pointStyles = new Float32Array(pointCount * 4)
   const pointRelativeCoords = new Float32Array(pointCount * 4)
+  // Nodes: [arrival 1, arrival 2, -1, -1]; signals: [hop start, duration, first hop, last hop]
+  const pointDriftParams = new Float32Array(pointCount * 4)
+  const pointCylMeta = new Float32Array(pointCount * 3)
+  const pointNodeIds = new Int32Array(pointCount)
+  // Signal sprites only: hop end rest position and [rest local y, z0, radius, u]
+  const pointPeerPositions = new Float32Array(pointCount * 3)
+  const pointPeerCyl = new Float32Array(pointCount * 4)
+  const pointPeerNodeIds = new Int32Array(pointCount).fill(-1)
 
-  for (let nIdx = 0; nIdx < pointCount; nIdx++) {
+  for (let nIdx = 0; nIdx < nodePointCount; nIdx++) {
     const n = visibleNodes[nIdx]
-    pointPositions[nIdx * 3] = sign * 10.0 * travelSeeds[n.idx]
+    pointNodeIds[nIdx] = n.idx
+    pointPositions[nIdx * 3] = n.pos.x
     pointPositions[nIdx * 3 + 1] = n.pos.y
     pointPositions[nIdx * 3 + 2] = n.pos.z
-    pointStyles[nIdx * 3] = n.size
-    pointStyles[nIdx * 3 + 1] = n.alpha
-    pointStyles[nIdx * 3 + 2] = n.tier
-    pointRelativeCoords[nIdx * 4] = travelSeeds[n.idx]
+    pointStyles[nIdx * 4] = n.size
+    pointStyles[nIdx * 4 + 1] = n.alpha
+    // Distinguish unconnected mist points from the fine web junctions in the point shader.
+    pointStyles[nIdx * 4 + 2] = violetPolish && !n.isWeb ? -1 : n.tier
+    pointStyles[nIdx * 4 + 3] = wanderScale[n.idx]
+    pointRelativeCoords[nIdx * 4] = n.relativeCoord[0]
     pointRelativeCoords[nIdx * 4 + 1] = n.relativeCoord[1]
     pointRelativeCoords[nIdx * 4 + 2] = n.relativeCoord[2]
-    pointRelativeCoords[nIdx * 4 + 3] = n.relativeCoord[3]
+    pointRelativeCoords[nIdx * 4 + 3] = wanderScale[n.idx]
+    const arrivals = signals.arrivals.get(n.idx)
+    pointDriftParams[nIdx * 4] = arrivals?.[0] ?? -1
+    pointDriftParams[nIdx * 4 + 1] = arrivals?.[1] ?? -1
+    pointDriftParams[nIdx * 4 + 2] = -1
+    pointDriftParams[nIdx * 4 + 3] = -1
+    pointCylMeta[nIdx * 3] = n.y0
+    pointCylMeta[nIdx * 3 + 1] = n.z0
+    pointCylMeta[nIdx * 3 + 2] = n.R_u
+  }
+
+  for (let h = 0; h < signals.hops.length; h++) {
+    const hop = signals.hops[h]
+    const a = rawNodes[hop.from]
+    const b = rawNodes[hop.to]
+    const pIdx = nodePointCount + h
+    pointNodeIds[pIdx] = a.idx
+    pointPositions[pIdx * 3] = a.pos.x
+    pointPositions[pIdx * 3 + 1] = a.pos.y
+    pointPositions[pIdx * 3 + 2] = a.pos.z
+    pointStyles[pIdx * 4 + 2] = -2
+    pointRelativeCoords[pIdx * 4] = a.relativeCoord[0]
+    pointRelativeCoords[pIdx * 4 + 1] = a.relativeCoord[1]
+    pointRelativeCoords[pIdx * 4 + 2] = a.relativeCoord[2]
+    pointRelativeCoords[pIdx * 4 + 3] = wanderScale[a.idx]
+    pointStyles[pIdx * 4 + 3] = wanderScale[b.idx]
+    pointDriftParams[pIdx * 4] = hop.t0
+    pointDriftParams[pIdx * 4 + 1] = hop.dur
+    pointDriftParams[pIdx * 4 + 2] = hop.first ? 1 : 0
+    pointDriftParams[pIdx * 4 + 3] = hop.last ? 1 : 0
+    pointCylMeta[pIdx * 3] = a.y0
+    pointCylMeta[pIdx * 3 + 1] = a.z0
+    pointCylMeta[pIdx * 3 + 2] = a.R_u
+    pointPeerNodeIds[pIdx] = b.idx
+    pointPeerPositions[pIdx * 3] = b.pos.x
+    pointPeerPositions[pIdx * 3 + 1] = b.pos.y
+    pointPeerPositions[pIdx * 3 + 2] = b.pos.z
+    pointPeerCyl[pIdx * 4] = b.pos.y
+    pointPeerCyl[pIdx * 4 + 1] = b.z0
+    pointPeerCyl[pIdx * 4 + 2] = b.R_u
+    pointPeerCyl[pIdx * 4 + 3] = b.u
   }
 
   const pointsGeo = new THREE.BufferGeometry()
   pointsGeo.setAttribute('position', new THREE.BufferAttribute(pointPositions, 3))
-  pointsGeo.setAttribute('aPointStyle', new THREE.BufferAttribute(pointStyles, 3))
+  pointsGeo.setAttribute('aPointStyle', new THREE.BufferAttribute(pointStyles, 4))
   pointsGeo.setAttribute('aRelativeCoord', new THREE.BufferAttribute(pointRelativeCoords, 4))
+  pointsGeo.setAttribute('aDriftParams', new THREE.BufferAttribute(pointDriftParams, 4))
+  pointsGeo.setAttribute('aPeerPos', new THREE.BufferAttribute(pointPeerPositions, 3))
+  pointsGeo.setAttribute('aPeerCyl', new THREE.BufferAttribute(pointPeerCyl, 4))
+  pointsGeo.userData.signalRouteCount = signals.routes
   if (pointCount > 0) {
     pointsGeo.computeBoundingBox()
     pointsGeo.computeBoundingSphere()
   }
 
-  // 4. Velvety Interior Pocket Nebula (localized luminous glow inside open chamber bellies)
+  // 4. Smooth Non-Blotchy Interior Atmospheric Mist (distributed evenly across full swept funnel, zero stacked neon blobs)
   const cellScale = Math.sqrt(envScale)
   const hazeSpanScale = Math.max(1.0, Math.sqrt(safeXScale / 1.55))
-  const hazeCellIso = 0.130 * cellScale * hazeSpanScale
+  const hazeCellIso = 0.160 * cellScale * hazeSpanScale
   const hazeDu = hazeCellIso / (10.0 * safeXScale)
-  const hazeGrid = new IsotropicGrid2D(Math.max(0.08, 0.15 * cellScale * hazeSpanScale))
+  const minHazeDist = 0.088 * cellScale * hazeSpanScale
+  const minHazeSearchR = minHazeDist * 1.18
+  const hazeGrid = new IsotropicGrid2D(Math.max(0.08, 0.16 * cellScale * hazeSpanScale))
   const hazeNodes = []
-  let hazeCap = 960
+  let hazeCap = 512
   let hazePositions = new Float32Array(hazeCap * 3)
   let hazeStyles = new Float32Array(hazeCap * 2)
   let hazeRelativeCoords = new Float32Array(hazeCap * 4)
-  const hazePhaseBuf = { lo: 0, hi: 0, center: 0, radius: 1e-5 }
   let hazeCount = 0
 
   for (let u0 = 0.105; u0 < 0.982; u0 += hazeDu) {
@@ -1400,12 +2790,12 @@ export function generateRefinedNeuralField(side, H = H_VAL, config = {}, project
     const stripDu = u1 - u0
     if (stripDu < 0.002) continue
     const uMid = 0.5 * (u0 + u1)
-    const bMid = lut.getBounds(uMid)
-    if (bMid.envHeight * isoYScale < 0.062 * envScale) continue
+    const bMid = lut.getFunnelBounds(uMid)
+    if (bMid.funnelHeight * isoYScale < 0.062 * envScale) continue
 
-    const vMaxHaze = computeVMax(bMid.envHeight, isoYScale, 0.78, 0.048 * envScale)
+    const vMaxHaze = computeVMax(bMid.funnelHeight, isoYScale, 0.985, 0.006 * envScale)
     if (vMaxHaze <= 0.05) continue
-    const activeIsoH = isoYScale * bMid.envHeight * vMaxHaze
+    const activeIsoH = isoYScale * bMid.funnelHeight * vMaxHaze
     const lambda = (10.0 * safeXScale * stripDu * activeIsoH) / (hazeCellIso * hazeCellIso)
     const baseCount = Math.floor(lambda)
     const count = baseCount + (prng() < (lambda - baseCount) ? 1 : 0)
@@ -1418,36 +2808,32 @@ export function generateRefinedNeuralField(side, H = H_VAL, config = {}, project
       for (let attempt = 0; attempt < 4; attempt++) {
         const u = u0 + (0.08 + 0.84 * prng()) * stripDu
         const vRaw = vLo + (0.08 + 0.84 * prng()) * (vHi - vLo)
-        const bLoc = lut.getBounds(u)
-        if (bLoc.envHeight * isoYScale < 0.055 * envScale) continue
+        const bLoc = lut.getFunnelBounds(u)
+        if (bLoc.funnelHeight * isoYScale < 0.055 * envScale) continue
 
-        const vMaxLoc = computeVMax(bLoc.envHeight, isoYScale, 0.78, 0.048 * envScale)
+        const vMaxLoc = computeVMax(bLoc.funnelHeight, isoYScale, 0.985, 0.006 * envScale)
         if (vMaxLoc <= 0.05) continue
         const v_rel = vMaxHaze > 1e-4 ? vRaw * (vMaxLoc / vMaxHaze) : vRaw
         if (Math.abs(v_rel) > vMaxLoc) continue
 
         const x = sign * 10.0 * u
-        const y = bLoc.envCenterY + v_rel * 0.5 * bLoc.envHeight
+        const y = bLoc.funnelCenterY + v_rel * 0.5 * bLoc.funnelHeight
         const isoX = x * safeXScale
         const isoY = y * isoYScale
-        const minHazeDist = 0.068 * cellScale * hazeSpanScale
-        if (hazeGrid.hasNeighborWithin(isoX, isoY, minHazeDist, hazeNodes, minHazeDist * 1.15)) continue
+        if (hazeGrid.hasNeighborWithin(isoX, isoY, minHazeDist, hazeNodes, minHazeSearchR)) continue
 
         const w_depth = -0.18 - prng() * 0.54
-        const envMinZ = Math.min(bLoc.z0, bLoc.z1, bLoc.z2, bLoc.z3)
-        const envMaxZ = Math.max(bLoc.z0, bLoc.z1, bLoc.z2, bLoc.z3)
-        const envRz = Math.max(0.015, 0.5 * (envMaxZ - envMinZ) + 0.025)
-        const z = bLoc.envCenterZ + w_depth * envRz
+        const z = bLoc.funnelCenterZ + w_depth * bLoc.funnelRz
 
-        lut.getPhaseBounds(u, 0, hazePhaseBuf)
-        const v_frame = Math.max(-0.78, Math.min(0.78, (y - hazePhaseBuf.center) / hazePhaseBuf.radius))
-        const r_norm = Math.min(1.0, Math.hypot(v_frame, w_depth))
+        const v_funnel = Math.max(-0.985, Math.min(0.985, v_rel))
+        const r_norm = Math.min(1.0, Math.hypot(v_funnel, w_depth))
 
-        const vRatio = v_frame / Math.max(0.25, vMaxLoc)
-        const vTaper = 1.0 - 0.14 * vRatio * vRatio
-        const baseAlpha = 0.038 + prng() * 0.020
-        const alpha = baseAlpha * vTaper
-        const sizeJitter = 0.90 + prng() * 0.26
+        const innerTipFade = THREE.MathUtils.smoothstep(u, 0.105, 0.22)
+        const vRatio = v_funnel / Math.max(0.25, vMaxLoc)
+        const vTaper = 1.0 - 0.16 * vRatio * vRatio
+        const baseAlpha = 0.044 + prng() * 0.020
+        const alpha = baseAlpha * innerTipFade * vTaper
+        const sizeJitter = 0.94 + prng() * 0.24
 
         if (hazeCount >= hazeCap) {
           const nextCap = hazeCap * 2
@@ -1464,7 +2850,7 @@ export function generateRefinedNeuralField(side, H = H_VAL, config = {}, project
         }
 
         hazeGrid.insert(isoX, isoY, hazeNodes.length)
-        hazeNodes.push({ pos: { x, y, z }, isoX, isoY })
+        hazeNodes.push({ isoX, isoY })
 
         hazePositions[hazeCount * 3] = x
         hazePositions[hazeCount * 3 + 1] = y
@@ -1472,20 +2858,13 @@ export function generateRefinedNeuralField(side, H = H_VAL, config = {}, project
         hazeStyles[hazeCount * 2] = sizeJitter
         hazeStyles[hazeCount * 2 + 1] = alpha
         hazeRelativeCoords[hazeCount * 4] = u
-        hazeRelativeCoords[hazeCount * 4 + 1] = v_frame
+        hazeRelativeCoords[hazeCount * 4 + 1] = v_funnel
         hazeRelativeCoords[hazeCount * 4 + 2] = w_depth
         hazeRelativeCoords[hazeCount * 4 + 3] = r_norm
         hazeCount++
         break
       }
     }
-  }
-
-  // Haze was sampled in ascending longitudinal strips.
-  for (let i = 0; i < hazeCount; i++) {
-    const u = (i + 0.5) / hazeCount
-    hazePositions[i * 3] = sign * 10.0 * u
-    hazeRelativeCoords[i * 4] = u
   }
 
   const hazeGeo = new THREE.BufferGeometry()
@@ -1496,6 +2875,14 @@ export function generateRefinedNeuralField(side, H = H_VAL, config = {}, project
     hazeGeo.computeBoundingBox()
     hazeGeo.computeBoundingSphere()
   }
+
+  const waveCache = {
+    data: new Float64Array(rawNodes.length * 13),
+    computed: new Uint8Array(rawNodes.length),
+  }
+  addStaticPocketMaskAttributes(pointsGeo, H, config, pointNodeIds, waveCache, false, pointCylMeta, pointPeerNodeIds, pointPeerCyl)
+  addStaticPocketMaskAttributes(linesGeo, H, config, lineNodeIds, waveCache, true, lineCylMeta)
+  addStaticPocketMaskAttributes(hazeGeo, H, config, null, null, false, null)
 
   return {
     linesGeo,

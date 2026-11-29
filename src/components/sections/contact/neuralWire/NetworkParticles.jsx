@@ -58,7 +58,7 @@ export const NetworkParticles = memo(function NetworkParticles({
   const timeUniform = useContext(FlowTimeContext)
   const flowTrigUniform = useContext(FlowTrigContext)
   const glowTexture = useMemo(() => getGlowTexture(32), [])
-  const glow = themeConfig.glowIntensity || 1.0
+  const glow = themeConfig.glowIntensity ?? 1.0
 
   const primaryColor = useMemo(
     () => new THREE.Color(themeConfig.primaryWire || '#1068ff'),

@@ -61,7 +61,7 @@ export const BeadedStreams = memo(function BeadedStreams({
 }) {
   const timeUniform = useContext(FlowTimeContext)
   const flowTrigUniform = useContext(FlowTrigContext)
-  const glow = themeConfig.glowIntensity || 1.0
+  const glow = themeConfig.glowIntensity ?? 1.0
   const glowTexture = useMemo(() => getGlowTexture(64), [])
 
   const beadColor = useMemo(() => {

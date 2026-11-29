@@ -1,11 +1,30 @@
-import { memo, useMemo, useEffect, useLayoutEffect, useContext, useCallback } from 'react'
+import { memo, useMemo, useEffect, useLayoutEffect, useContext, useSyncExternalStore } from 'react'
 import * as THREE from 'three'
 import { useThree, createPortal } from '@react-three/fiber'
-import { H_VAL, N_HERO } from './generateWireGeometry'
-import { createNeuralWaveTexture, generateRefinedNeuralField, getNeuralTravelOffset } from './neuralPocketBounds'
+import { H_VAL } from './generateWireGeometry'
+import { generateRefinedNeuralField } from './neuralPocketBounds'
 import { useWireframeConfig } from './WireframeConfigContext'
-import { FlowTimeContext, FlowTrigContext } from './animationContract'
+import { NeuralTimeContext, FlowTrigContext, SIGNAL_CYCLE_SECONDS } from './animationContract'
 import { getWireThemeConfig } from './wireThemeConfig'
+
+// Largest distance a node wanders from its rest position, in CSS pixels.
+const NEURAL_WANDER_PX = 13.0
+const VIOLET_WIRE_CONFIG = getWireThemeConfig('midnight-violet')
+
+function subscribeReducedMotion(callback) {
+  if (typeof window === 'undefined') return () => { }
+  const media = window.matchMedia('(prefers-reduced-motion: reduce)')
+  media.addEventListener('change', callback)
+  return () => media.removeEventListener('change', callback)
+}
+
+function getReducedMotion() {
+  return typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+function getServerReducedMotion() {
+  return false
+}
 
 // Helper to compute responsive ribbon layout matching SideWireNetwork
 function calculateRibbonLayout(viewportWidth, ribbonConfig) {
@@ -67,24 +86,85 @@ function getRibbonMatrix(ribbon, layout) {
   return mat
 }
 
-// Wings retain ribbon-local coordinates and select their transform in the shader.
-function mergeWingGeometries(left, right) {
-  const leftCount = left.getAttribute('position').count
-  const rightCount = right.getAttribute('position').count
-  if (leftCount + rightCount === 0) return null
+// Merge left and right wing BufferGeometries into a single draw call with full affine transforms
+function mergeTransformedGeometries(geoA, matA, geoB, matB) {
+  const vA = geoA?.attributes?.position ? geoA.attributes.position.count : 0
+  const vB = geoB?.attributes?.position ? geoB.attributes.position.count : 0
+  const total = vA + vB
+  if (total === 0) return null
 
+  const refGeo = vA > 0 ? geoA : geoB
   const merged = new THREE.BufferGeometry()
-  for (const [name, leftAttr] of Object.entries(left.attributes)) {
-    const rightAttr = right.getAttribute(name)
-    const values = new Float32Array(leftAttr.array.length + rightAttr.array.length)
-    values.set(leftAttr.array)
-    values.set(rightAttr.array, leftAttr.array.length)
-    merged.setAttribute(name, new THREE.BufferAttribute(values, leftAttr.itemSize))
+
+  const mA = matA.elements
+  const a0 = mA[0], a1 = mA[1], a2 = mA[2]
+  const a4 = mA[4], a5 = mA[5], a6 = mA[6]
+  const a8 = mA[8], a9 = mA[9], a10 = mA[10]
+  const a12 = mA[12], a13 = mA[13], a14 = mA[14]
+
+  const mB = matB.elements
+  const b0 = mB[0], b1 = mB[1], b2 = mB[2]
+  const b4 = mB[4], b5 = mB[5], b6 = mB[6]
+  const b8 = mB[8], b9 = mB[9], b10 = mB[10]
+  const b12 = mB[12], b13 = mB[13], b14 = mB[14]
+
+  for (const attrName in refGeo.attributes) {
+    const attrA = vA > 0 ? geoA.attributes[attrName] : null
+    const attrB = vB > 0 ? geoB.attributes[attrName] : null
+    if (vA > 0 && !attrA) continue
+    if (vB > 0 && !attrB) continue
+
+    const sampleAttr = attrA || attrB
+    const itemSize = sampleAttr.itemSize
+    const arr = new sampleAttr.array.constructor(total * itemSize)
+
+    if (attrName === 'position' || attrName === 'aPeerPos' || attrName === 'aFlowAxis' || attrName === 'aFlowNormal') {
+      const isDirection = attrName === 'aFlowAxis' || attrName === 'aFlowNormal'
+      if (attrA) {
+        const srcA = attrA.array
+        for (let i = 0, j = 0; i < vA; i++, j += 3) {
+          const x = srcA[j], y = srcA[j + 1], z = srcA[j + 2]
+          arr[j] = a0 * x + a4 * y + a8 * z + (isDirection ? 0 : a12)
+          arr[j + 1] = a1 * x + a5 * y + a9 * z + (isDirection ? 0 : a13)
+          arr[j + 2] = a2 * x + a6 * y + a10 * z + (isDirection ? 0 : a14)
+        }
+      }
+      if (attrB) {
+        const srcB = attrB.array
+        const offset = vA * 3
+        for (let i = 0, j = 0; i < vB; i++, j += 3) {
+          const x = srcB[j], y = srcB[j + 1], z = srcB[j + 2]
+          arr[offset + j] = b0 * x + b4 * y + b8 * z + (isDirection ? 0 : b12)
+          arr[offset + j + 1] = b1 * x + b5 * y + b9 * z + (isDirection ? 0 : b13)
+          arr[offset + j + 2] = b2 * x + b6 * y + b10 * z + (isDirection ? 0 : b14)
+        }
+      }
+    } else {
+      if (attrA) arr.set(attrA.array, 0)
+      if (attrB) arr.set(attrB.array, vA * itemSize)
+      if (attrName === 'aPocketFrame' && itemSize === 4) {
+        for (let i = 0; i < vA; i++) arr[i * 4 + 3] = 0.0
+        for (let i = 0; i < vB; i++) arr[(vA + i) * 4 + 3] = 1.0
+      }
+    }
+
+    merged.setAttribute(attrName, new THREE.BufferAttribute(arr, itemSize))
   }
 
-  const wingSide = new Float32Array(leftCount + rightCount)
-  wingSide.fill(1, leftCount)
-  merged.setAttribute('aWingSide', new THREE.BufferAttribute(wingSide, 1))
+  if (geoA?.index || geoB?.index) {
+    const idxA = geoA?.index ? geoA.index.array : []
+    const idxB = geoB?.index ? geoB.index.array : []
+    const IndexArray = total > 65535 ? Uint32Array : Uint16Array
+    const indices = new IndexArray(idxA.length + idxB.length)
+    if (idxA.length > 0) indices.set(idxA, 0)
+    for (let i = 0; i < idxB.length; i++) {
+      indices[idxA.length + i] = idxB[i] + vA
+    }
+    merged.setIndex(new THREE.BufferAttribute(indices, 1))
+  }
+
+  merged.computeBoundingBox()
+  merged.computeBoundingSphere()
   return merged
 }
 
@@ -104,6 +184,13 @@ const _cWhite = new THREE.Color('#ffffff')
 const _hslScratch = { h: 0, s: 0, l: 0 }
 
 function computeThemeRamp(themeConfig, outBase, outMid, outHot) {
+  if (themeConfig.neuralBaseColor && themeConfig.neuralMidColor && themeConfig.neuralHotColor) {
+    outBase.set(themeConfig.neuralBaseColor)
+    outMid.set(themeConfig.neuralMidColor)
+    outHot.set(themeConfig.neuralHotColor)
+    return
+  }
+
   _cPrimary.set(themeConfig.primaryWire || '#2563eb')
   _cSecondary.set(themeConfig.secondaryWire || themeConfig.primaryWire || '#6366f1')
   _cNode.set(themeConfig.connectionNode || themeConfig.primaryWire || '#3b82f6')
@@ -123,327 +210,809 @@ function computeThemeRamp(themeConfig, outBase, outMid, outHot) {
     (_cPrimary.b * w1 + _cSecondary.b * w2) / wSum
   )
   outBase.getHSL(_hslScratch)
-  // Keep neutral low-saturation themes (e.g. graphite) slightly subdued so haze stays velvety
-  const maxL = _hslScratch.s < 0.20 ? 0.24 : 0.34
-  const minL = _hslScratch.s < 0.20 ? 0.18 : 0.24
-  const clampedL = Math.max(minL, Math.min(maxL, _hslScratch.l))
-  outBase.setHSL(_hslScratch.h, _hslScratch.s, clampedL)
+  const isNeutral = _hslScratch.s < 0.18
+  // Keep linear saturation vibrant while normalizing perceived luminance across all hues
+  if (!isNeutral && _hslScratch.s < 0.85) {
+    outBase.setHSL(_hslScratch.h, 0.85, _hslScratch.l)
+  }
+  const baseLum = Math.max(1e-4, 0.2126 * outBase.r + 0.7152 * outBase.g + 0.0722 * outBase.b)
+  const targetBaseLum = isNeutral ? 0.085 : 0.135
+  const maxBaseChan = Math.max(outBase.r, outBase.g, outBase.b, 1e-4)
+  const baseScale = Math.min(targetBaseLum / baseLum, 0.72 / maxBaseChan)
+  outBase.multiplyScalar(baseScale)
 
-  outMid.copy(_cNode).lerp(_cParticle, 0.28)
-  outHot.copy(_cHighlight).lerp(_cWhite, 0.72)
+  // Rich saturated theme mid-tint (preserves deep cobalt/violet/emerald without grey-white wash)
+  outMid.copy(_cNode).lerp(_cParticle, 0.24)
+  const dR = _cNode.r - _cParticle.r
+  const dG = _cNode.g - _cParticle.g
+  const dB = _cNode.b - _cParticle.b
+  const nodeSameAsParticle = (dR * dR + dG * dG + dB * dB) < 1e-4
+  if (nodeSameAsParticle) {
+    outMid.lerp(_cPrimary, 0.28)
+  }
+  if (!isNeutral) {
+    outMid.getHSL(_hslScratch)
+    if (_hslScratch.s < 0.80) {
+      outMid.setHSL(_hslScratch.h, 0.80, _hslScratch.l)
+    }
+  }
+  const midLum = Math.max(1e-4, 0.2126 * outMid.r + 0.7152 * outMid.g + 0.0722 * outMid.b)
+  const maxMidLum = isNeutral ? 0.34 : 0.36
+  if (midLum > maxMidLum) {
+    outMid.multiplyScalar(maxMidLum / midLum)
+  }
+
+  // Crisp near-white hot core reserved strictly for Tier-1 pinpoint star centers
+  outHot.copy(_cHighlight).lerp(_cWhite, 0.76)
 }
 
-// Compact 11-attribute vertex interface stays strictly below WebGL's 16-attribute minimum.
-// ZERO per-vertex sin/cos in GLSL; driven purely by uFlowTrig = (cos(omega*t), sin(omega*t)).
-const WAVE_RAILS_GLSL = `
-  uniform highp sampler2D uWaveRails;
-  uniform vec4 uRailEnds[2];
-  uniform mat4 uRibbonToClip[2];
-  uniform vec2 uFlowTrig;
-  uniform vec2 uCanvasSize;
-  const int RAIL_LAST = ${N_HERO - 1};
-
-  vec3 railSample(int row, int index, out vec4 motion) {
-    motion = texelFetch(uWaveRails, ivec2(index, row + 1), 0);
-    return texelFetch(uWaveRails, ivec2(index, row), 0).xyz;
-  }
-
-  vec3 movedRail(vec3 rest, vec4 motion) {
-    return rest + vec3(0.0, motion.xy * (uFlowTrig.x - 1.0) + motion.zw * uFlowTrig.y);
-  }
-
-  float railSampleIndex(float u, int wing, int strand) {
-    return clamp(u / uRailEnds[wing][strand], 0.0, 1.0) * float(RAIL_LAST);
+// Compact attribute interface: lines and points each stay at <= 13 of the 16 WebGL vertex attributes.
+// Motion is a shared divergence-free flow field plus graph-routed signals, driven by uTime only.
+const SAFE_MAX_GLSL = `
+  float safeMax(float a, float b) {
+    float diff = a - b;
+    return 0.5 * (a + b + sqrt(diff * diff + 1e-8) - 1e-4);
   }
 `
 
-const POCKET_VERTEX_GLSL = `
+// Signals and node flashes share this clock; 240 s / 24 s keeps it seamless in the precision window.
+const SIGNAL_TIMING_GLSL = `
+  const float SIGNAL_CYCLE = ${SIGNAL_CYCLE_SECONDS.toFixed(1)};
+
+  float signalClock(float timeVal) {
+    return mod(mod(timeVal, 240.0), SIGNAL_CYCLE);
+  }
+
+  // Seconds since an event in the looping cycle, wrapped to [0, cycle).
+  float signalSince(float clock, float eventTime) {
+    return mod(clock - eventTime + SIGNAL_CYCLE, SIGNAL_CYCLE);
+  }
+
+  float nodeFlash(float clock, vec2 arrivals) {
+    float flash = 0.0;
+    for (int i = 0; i < 2; i++) {
+      float arrival = i == 0 ? arrivals.x : arrivals.y;
+      if (arrival < 0.0) continue;
+      float since = signalSince(clock, arrival);
+      flash = max(flash, smoothstep(0.0, 0.12, since) * exp(-since / 0.8) * step(since, 3.0));
+    }
+    return flash;
+  }
+`
+
+const POCKET_MASK_GLSL = `
   attribute vec4 aRelativeCoord;
-  attribute float aWingSide;
-  uniform vec2 uTravelOffset;
+  attribute vec4 aWaveBias;
+  attribute vec4 aWaveCos;
+  attribute vec4 aWaveSin;
+  attribute vec4 aPocketFrame;
+  uniform vec2 uFlowTrig;
   uniform vec2 uInnerFadePair;
   uniform float uPixelRatio;
-  varying float vFlowU;
-  flat varying int vWing;
-  flat varying ivec2 vOuterStrands;
-  ${WAVE_RAILS_GLSL}
+  uniform float uViewportHeight;
+  uniform vec3 uFlowAxisLeft;
+  uniform vec3 uFlowAxisRight;
+
+  ${SAFE_MAX_GLSL}
 
   float pocketEase(float x) {
     x = clamp(x, 0.0, 1.0);
     return x * x * x * (x * (x * 6.0 - 15.0) + 10.0);
   }
 
-  float flowPocketVisibility(float u) {
-    float innerFade = uInnerFadePair[vWing];
+  // Fit whole cycles into the precision window so wrapping cannot snap the motion.
+  float loopedNeuralPhase(float timeVal, float rate) {
+    const float radiansPerSecond = 6.28318530718 / 240.0;
+    return mod(timeVal, 240.0) * radiansPerSecond * floor(rate / radiansPerSecond + 0.5);
+  }
+
+  #ifdef NEURAL_VIOLET_POLISH
+  float neuralWallFeatherPx(float halfHeightPx) {
+    float tallCrest = smoothstep(30.0, 92.0, halfHeightPx);
+    return clamp(0.068 * halfHeightPx, 1e-4, mix(3.6, 1.85, tallCrest));
+  }
+  #endif
+
+  float flowPocketVisibility() {
+    float innerFade = mix(uInnerFadePair.x, uInnerFadePair.y, aPocketFrame.w);
     float innerStart = clamp(innerFade * 0.28, 0.035, 0.09);
     float innerSpan = max(0.11, innerFade * 0.52);
-    return pocketEase((u - innerStart) / innerSpan)
-      * (1.0 - pocketEase((u - 0.945) / 0.055));
+    float innerMask = pocketEase((aRelativeCoord.x - innerStart) / innerSpan);
+    #ifdef NEURAL_VIOLET_POLISH
+    float outerMask = 1.0 - pocketEase((aRelativeCoord.x - 0.935) / 0.060);
+    #else
+    float outerMask = 1.0 - pocketEase((aRelativeCoord.x - 0.945) / 0.055);
+    #endif
+    return innerMask * outerMask;
   }
 
-  // Smooth maximum with a quadratic shoulder, bounded on the inside of the wall.
-  float softFloor(float value, float floorY, float shoulder) {
-    float d = value - floorY;
-    float t = clamp(d + shoulder, 0.0, 2.0 * shoulder);
-    return floorY + t * t / (4.0 * shoulder) + max(d - shoulder, 0.0);
-  }
-
-  struct PocketEval {
-    vec4 clip;
-    float viewDepth;
+  struct PocketMaskEval {
+    vec4 view;
+    vec4 strandY;
+    float lo;
+    float hi;
     float radius;
     float minStrandDist;
+    float distInsidePx;
     float halfHeightPx;
-    float wallClearancePx;
+    float pxPerLocalY;
+    vec2 axisScreenDir;
   };
 
-  PocketEval evalPocketVertex(float u, int wing, float padCss) {
-    vec4 walls;
-    vec2 bias = vec2(0.0);
-    vec2 ampSquared = vec2(0.0);
+  PocketMaskEval evalPocketMaskWaves(
+    vec3 worldPos,
+    float yLocal,
+    vec4 waveBias,
+    vec4 waveCos,
+    vec4 waveSin,
+    float wingSide
+  ) {
+    vec4 strandY = waveBias + waveCos * uFlowTrig.x + waveSin * uFlowTrig.y;
+    float lo = -safeMax(safeMax(-strandY.x, -strandY.y), safeMax(-strandY.z, -strandY.w));
+    float hi =  safeMax(safeMax( strandY.x,  strandY.y), safeMax( strandY.z,  strandY.w));
+    float radius = max(0.5 * (hi - lo), 1e-5);
 
-    for (int strand = 0; strand < 4; ++strand) {
-      int row = wing * 8 + strand * 2;
-      float index = railSampleIndex(u, wing, strand);
-      int first = min(int(index), RAIL_LAST - 1);
-      vec4 motionA, motionB;
-      vec3 a = railSample(row, first, motionA);
-      vec3 b = railSample(row, first + 1, motionB);
-      float t = index - float(first);
-      vec4 motion = mix(motionA, motionB, t);
-      vec3 rest = mix(a, b, t);
-      walls[strand] = movedRail(rest, motion).y;
-      bias += rest.yz - motion.xy;
-      ampSquared += motion.xy * motion.xy + motion.zw * motion.zw;
-    }
+    float minStrandDist = min(
+      min(abs(yLocal - strandY.x), abs(yLocal - strandY.y)),
+      min(abs(yLocal - strandY.z), abs(yLocal - strandY.w))
+    );
 
-    float lo = min(min(walls.x, walls.y), min(walls.z, walls.w));
-    float hi = max(max(walls.x, walls.y), max(walls.z, walls.w));
-    int lower = walls.x == lo ? 0 : walls.y == lo ? 1 : walls.z == lo ? 2 : 3;
-    int upper = walls.w == hi ? 3 : walls.z == hi ? 2 : walls.y == hi ? 1 : 0;
-    vOuterStrands = ivec2(lower, upper);
-    float radius = 0.5 * (hi - lo);
-    vec2 frame = 0.25 * bias;
-    vec2 amplitude = sqrt(0.25 * ampSquared);
-    float yTarget = frame.x + 0.90 * amplitude.x * aRelativeCoord.y;
-    float shoulder = max(0.10 * radius, 1e-6);
-    float y = radius > 1e-5
-      ? -softFloor(-softFloor(yTarget, lo + shoulder, shoulder), -hi + shoulder, shoulder)
-      : 0.5 * (lo + hi);
-    float z = frame.y + aRelativeCoord.z * (amplitude.y + 0.025);
-    float x = (wing == 0 ? -10.0 : 10.0) * u;
-    mat4 toClip = uRibbonToClip[wing];
-    vec4 clip = toClip * vec4(x, y, z, 1.0);
+    vec3 flowAxis = mix(uFlowAxisLeft, uFlowAxisRight, wingSide);
+    vec4 view = modelViewMatrix * vec4(worldPos, 1.0);
+    float viewDepth = max(-view.z, 1e-4);
+    vec2 axisViewXY = (modelViewMatrix * vec4(flowAxis, 0.0)).xy;
+    float axisLen = length(axisViewXY);
+    float safeAxisLen = max(axisLen, 1e-5);
+    vec2 axisScreenDir = axisLen > 1e-5 ? (axisViewXY / axisLen) : vec2(0.0, 1.0);
+    float pxPerLocalY = safeAxisLen * projectionMatrix[1][1] * 0.5 * max(uViewportHeight, 1.0) / viewDepth;
+    float halfHeightPx = radius * pxPerLocalY;
+    float distInsidePx = min(yLocal - lo, hi - yLocal) * pxPerLocalY;
 
-    PocketEval res;
-    res.clip = clip;
-    res.viewDepth = max(clip.w, 1e-4);
+    PocketMaskEval res;
+    res.view = view;
+    res.strandY = strandY;
+    res.lo = lo;
+    res.hi = hi;
     res.radius = radius;
-    vec4 strandDist = abs(y - walls);
-    res.minStrandDist = min(min(strandDist.x, strandDist.y), min(strandDist.z, strandDist.w));
-    float pxPerLocalY = 0.5 * length(toClip[1].xy * uCanvasSize) / res.viewDepth;
-    res.halfHeightPx = radius * pxPerLocalY;
-    res.wallClearancePx = min(y - lo, hi - y) * pxPerLocalY - padCss;
+    res.minStrandDist = minStrandDist;
+    res.distInsidePx = distInsidePx;
+    res.halfHeightPx = halfHeightPx;
+    res.pxPerLocalY = pxPerLocalY;
+    res.axisScreenDir = axisScreenDir;
     return res;
   }
-`
 
-const POCKET_FRAGMENT_GLSL = `
-  varying float vFlowU;
-  flat varying int vWing;
-  flat varying ivec2 vOuterStrands;
-  uniform vec2 uDrawingBufferSize;
-  uniform vec2 uGlobeBounds;
-  ${WAVE_RAILS_GLSL}
-
-  vec3 projectedRailSample(int row, int index, mat4 toClip) {
-    vec4 motion;
-    vec3 rest = railSample(row, index, motion);
-    return (toClip * vec4(movedRail(rest, motion), 1.0)).xyw;
+  PocketMaskEval evalStaticPocketMask(vec3 fixedPos, float yLocal) {
+    return evalPocketMaskWaves(fixedPos, yLocal, aWaveBias, aWaveCos, aWaveSin, aPocketFrame.w);
   }
 
-  float crossingY(vec3 a, vec3 b, float da, float db) {
-    float t = abs(da) / max(abs(da) + abs(db), 1e-8);
-    vec3 p = mix(a, b, t);
-    return p.y / p.z;
+  // The same pocket with its strands re-evaluated dPhase radians later in the wave cycle. Masks that
+  // average a few of these (about +/-0.3 s) fade as a strand sweeps past instead of flipping on or off.
+  const int ENVELOPE_SAMPLES = 5;
+  const float ENVELOPE_STEP = 0.25;
+
+  PocketMaskEval shiftPocketPhase(PocketMaskEval p, vec4 waveBias, vec4 waveCos, vec4 waveSin, float yLocal, float dPhase) {
+    float c = cos(dPhase);
+    float s = sin(dPhase);
+    vec2 trig = vec2(uFlowTrig.x * c - uFlowTrig.y * s, uFlowTrig.y * c + uFlowTrig.x * s);
+    PocketMaskEval q = p;
+    q.strandY = waveBias + waveCos * trig.x + waveSin * trig.y;
+    q.lo = -safeMax(safeMax(-q.strandY.x, -q.strandY.y), safeMax(-q.strandY.z, -q.strandY.w));
+    q.hi =  safeMax(safeMax( q.strandY.x,  q.strandY.y), safeMax( q.strandY.z,  q.strandY.w));
+    q.radius = max(0.5 * (q.hi - q.lo), 1e-5);
+    q.minStrandDist = min(
+      min(abs(yLocal - q.strandY.x), abs(yLocal - q.strandY.y)),
+      min(abs(yLocal - q.strandY.z), abs(yLocal - q.strandY.w))
+    );
+    q.halfHeightPx = q.radius * p.pxPerLocalY;
+    q.distInsidePx = min(yLocal - q.lo, q.hi - yLocal) * p.pxPerLocalY;
+    return q;
   }
 
-  // Find a crossing on an actual projected core segment. Solving in homogeneous
-  // coordinates keeps the result exact under the wing's yaw and perspective.
-  bool projectedWallY(float x, int strand, mat4 toClip, out float y) {
-    int row = vWing * 8 + strand * 2;
-    int hint = min(int(railSampleIndex(vFlowU, vWing, strand)), RAIL_LAST - 1);
-    vec3 p = projectedRailSample(row, hint, toClip);
-    vec3 q = projectedRailSample(row, hint + 1, toClip);
-    float dp = p.x - x * p.z;
-    float dq = q.x - x * q.z;
-    if (dp * dq <= 0.0 && min(p.z, q.z) > 1e-4) {
-      y = crossingY(p, q, dp, dq);
-      return true;
-    }
-    // Use the nearby projected segment to predict the raster column's sample.
-    // Accept the prediction only after finding a real crossing on that segment.
-    float slope = dq - dp;
-    if (abs(slope) > 1e-7) {
-      int guess = int(clamp(float(hint) - dp / slope, 0.0, float(RAIL_LAST - 1)));
-      for (int attempt = 0; attempt < 2; ++attempt) {
-        if (guess == hint || guess < 0 || guess >= RAIL_LAST) break;
-        p = projectedRailSample(row, guess, toClip);
-        q = projectedRailSample(row, guess + 1, toClip);
-        dp = p.x - x * p.z;
-        dq = q.x - x * q.z;
-        if (dp * dq <= 0.0 && min(p.z, q.z) > 1e-4) {
-          y = crossingY(p, q, dp, dq);
-          return true;
-        }
-        guess += dp * slope > 0.0 ? -1 : 1;
-      }
-    }
-
-    int low = 0;
-    int high = RAIL_LAST;
-    vec3 a = projectedRailSample(row, low, toClip);
-    vec3 b = projectedRailSample(row, high, toClip);
-    float da = a.x - x * a.z;
-    float db = b.x - x * b.z;
-    if (da * db > 0.0) return false;
-
-    for (int step = 0; step < 9; ++step) {
-      int index = (low + high) / 2;
-      vec3 m = projectedRailSample(row, index, toClip);
-      float d = m.x - x * m.z;
-      if ((da < 0.0 && d < 0.0) || (da > 0.0 && d > 0.0)) {
-        a = m;
-        da = d;
-        low = index;
-      } else {
-        b = m;
-        db = d;
-        high = index;
-      }
-      if (high - low == 1) break;
-    }
-
-    if (high - low != 1 || min(a.z, b.z) <= 1e-4) return false;
-    y = crossingY(a, b, da, db);
-    return true;
-  }
-
-  float projectedPocketVisibility() {
-    vec2 ndc = 2.0 * gl_FragCoord.xy / uDrawingBufferSize - 1.0;
-    float inner = vWing == 0 ? uGlobeBounds.x - ndc.x : ndc.x - uGlobeBounds.y;
-    float outer = 1.0 - abs(ndc.x);
-    float edgeFade = smoothstep(1.0, 18.0, inner * 0.5 * uCanvasSize.x)
-      * smoothstep(1.0, 24.0, outer * 0.5 * uCanvasSize.x);
-    if (edgeFade <= 0.0) return 0.0;
-
-    mat4 toClip = uRibbonToClip[vWing];
-    float lower, upper;
-    bool hasLower = projectedWallY(ndc.x, vOuterStrands.x, toClip, lower);
-    bool hasUpper = projectedWallY(ndc.x, vOuterStrands.y, toClip, upper);
-    float lo = hasLower ? lower : 1e6;
-    float hi = hasLower ? lower : -1e6;
-    if (hasUpper) {
-      lo = min(lo, upper);
-      hi = max(hi, upper);
-    }
-    float halfBufferHeight = 0.5 * uDrawingBufferSize.y;
-    // Any two real crossings bound a subset of the four-strand envelope.
-    // Interior pixels can take the same full opacity without the other lookups.
-    if (min(ndc.y - lo, hi - ndc.y) * halfBufferHeight >= 3.0) return edgeFade;
-
-    for (int strand = 0; strand < 4; ++strand) {
-      if (strand == vOuterStrands.x || strand == vOuterStrands.y) continue;
-      float y;
-      if (!projectedWallY(ndc.x, strand, toClip, y)) continue;
-      lo = min(lo, y);
-      hi = max(hi, y);
-    }
-    float clearance = min(ndc.y - lo, hi - ndc.y) * halfBufferHeight;
-    return edgeFade * smoothstep(1.0, 3.0, clearance);
+  float envelopeSamplePhase(int k) {
+    return ENVELOPE_STEP * (float(k) - 0.5 * float(ENVELOPE_SAMPLES - 1));
   }
 `
+
+
+const NEURAL_3D_TRANSFORM_GLSL = `
+  // Deterministic per-node random numbers from the REST world position. Every caller (the star, both
+  // ends of each edge, a signal riding the edge) passes the same rest position, so all agree exactly.
+  vec4 nodeHash(vec3 p) {
+    vec4 p4 = fract(p.xyzx * 37.0 * vec4(0.1031, 0.1030, 0.0973, 0.1099));
+    p4 += dot(p4, p4.wzxy + 33.33);
+    return fract((p4.xxyz + p4.yzzw) * p4.zywx);
+  }
+
+  // Wander: every node orbits its own home, but neighbours sit in three phase groups 120 degrees apart
+  // (assigned at build time), so at any moment nearby nodes head in different directions while each small
+  // neighbourhood's motion sums to about zero: as one node leaves a patch, its neighbours move in, and the
+  // moving web never opens holes. The orbit turns slowly and differently across the wing (smooth in
+  // position, so neighbours still cancel), giving each region its own direction of travel.
+  vec2 nodeWanderDirection(vec3 restPos, float timeVal, float phaseGroup) {
+    const float TAU = 6.28318530718;
+    vec4 h = nodeHash(restPos);
+    float offset = phaseGroup * (TAU / 3.0) + 0.30 * (h.z - 0.5);
+    float a = loopedNeuralPhase(timeVal, 0.46) + offset;
+    float b = loopedNeuralPhase(timeVal, 0.37) + offset + 1.1;
+    float turn = loopedNeuralPhase(timeVal, 0.09) + 0.9 * dot(restPos.xy, vec2(0.62, 0.38));
+    vec2 orbit = vec2(cos(a), 0.85 * sin(b)) * 0.78;
+    float ct = cos(turn);
+    float st = sin(turn);
+    return vec2(ct * orbit.x - st * orbit.y, st * orbit.x + ct * orbit.y);
+  }
+
+  vec3 computeFlowField(
+    vec3 restPos,
+    float uCoord,
+    float wanderCode,
+    float viewZ,
+    float proj11,
+    float vpHeight,
+    float timeVal,
+    float driftScale
+  ) {
+    if (driftScale <= 0.001) return vec3(0.0);
+
+    // Keep the converging inner tip and the far outer edge still. The damping must depend only on rest
+    // data: tying it to the live ribbon walls made nodes snap back every time a strand swept past.
+    float tipDamp = smoothstep(0.08, 0.14, uCoord);
+    float outerDamp = 1.0 - smoothstep(0.94, 0.985, uCoord);
+    // Baked per node as group * 2 + scale: the phase group, and a smaller wander in sparse areas.
+    float phaseGroup = floor(wanderCode * 0.5);
+    float wanderScale = clamp(wanderCode - 2.0 * phaseGroup, 0.0, 1.0);
+    float flowDamp = tipDamp * outerDamp * wanderScale;
+    if (flowDamp <= 0.001) return vec3(0.0);
+
+    // Screen-plane motion only, so the depth cue (and brightness) never flickers.
+    float worldPerPx = max(-viewZ, 1e-4) / (proj11 * 0.5 * max(vpHeight, 1.0));
+    vec2 dir = nodeWanderDirection(restPos, timeVal, phaseGroup);
+    return vec3(dir * (${NEURAL_WANDER_PX.toFixed(1)} * worldPerPx * flowDamp * driftScale), 0.0);
+  }
+
+  struct NeuralTransformResult {
+    vec3 worldPos;
+    float liveY;
+    float depth01;
+    PocketMaskEval pocket;
+  };
+
+  // Shared endpoint-locked flow transform used by the point, line and signal vertices. Every caller
+  // passes the same rest world position for a node, so stars, edges and signals stay welded.
+  NeuralTransformResult applyNeural3DTransform(
+    vec3 baseWorldPos,
+    float yRestLocal,
+    float z0,
+    float localRadius,
+    float uCoord,
+    float wanderScale,
+    vec4 waveBias,
+    vec4 waveCos,
+    vec4 waveSin,
+    float wingSide,
+    float timeVal,
+    float driftScale
+  ) {
+    PocketMaskEval p = evalPocketMaskWaves(baseWorldPos, yRestLocal, waveBias, waveCos, waveSin, wingSide);
+
+    vec3 flowOffset = computeFlowField(
+      baseWorldPos,
+      uCoord,
+      wanderScale,
+      p.view.z,
+      projectionMatrix[1][1],
+      uViewportHeight,
+      timeVal,
+      driftScale
+    );
+
+    vec3 flowAxis = mix(uFlowAxisLeft, uFlowAxisRight, wingSide);
+    vec3 finalWorldPos = baseWorldPos + flowOffset;
+    float flowLen2 = max(dot(flowAxis, flowAxis), 1e-6);
+    float liveY = yRestLocal + dot(flowOffset, flowAxis) / flowLen2;
+    p.view = modelViewMatrix * vec4(finalWorldPos, 1.0);
+    p.distInsidePx = min(liveY - p.lo, p.hi - liveY) * p.pxPerLocalY;
+    p.minStrandDist = min(
+      min(abs(liveY - p.strandY.x), abs(liveY - p.strandY.y)),
+      min(abs(liveY - p.strandY.z), abs(liveY - p.strandY.w))
+    );
+
+    float safeR = max(localRadius, 0.002);
+    float depth01 = smoothstep(-safeR, safeR, z0);
+    #ifdef NEURAL_VIOLET_POLISH
+    // Keep back-facing lattice recessed below the front shell while still readable as volumetric depth.
+    depth01 = mix(0.28, 1.0, depth01);
+    #endif
+
+    NeuralTransformResult res;
+    res.worldPos = finalWorldPos;
+    res.liveY = liveY;
+    res.depth01 = depth01;
+    res.pocket = p;
+    return res;
+  }
+`;
 
 const NeuralLineShader = {
   vertexShader: `
-    attribute vec2 aLineStyle;
-    attribute float aPartnerU;
+    attribute vec3 aPeerPos;
+    attribute vec4 aLineStyle;
+    attribute vec4 aPartnerBias;
+    attribute vec4 aPartnerCos;
+    attribute vec4 aPartnerSin;
+    // Signal hop on this edge: [start time in cycle, duration, travel coord of this end (0 or 1), active]
+    attribute vec4 aDriftParams;
     uniform vec2 uLineOpacityPair;
+    uniform vec3 uXAxisLeft;
+    uniform vec3 uXAxisRight;
+    uniform float uTime;
+    uniform float uDriftScale;
     varying float vAlpha;
     varying float vHubAccent;
-    ${POCKET_VERTEX_GLSL}
+    varying vec4 vStrandY;
+    varying float vLocalY;
+    varying float vPxPerLocalY;
+    #ifdef NEURAL_VIOLET_POLISH
+    varying float vLongitudinal;
+    #endif
+    varying float vEndpointWallMask;
+    varying float vFeatherPx;
+    varying float vLineBreath;
+    varying float vDepth01;
+    varying float vEdgeS;
+    varying float vSignalHead;
+    varying float vEdgeLenPx;
+    ${POCKET_MASK_GLSL}
+    ${NEURAL_3D_TRANSFORM_GLSL}
+    ${SIGNAL_TIMING_GLSL}
+
+    float lineWallFeatherPx(float halfHPx) {
+      #ifdef NEURAL_VIOLET_POLISH
+      return neuralWallFeatherPx(halfHPx);
+      #else
+      return clamp(0.036 * halfHPx, 1e-4, 5.85);
+      #endif
+    }
+
     void main() {
-      vWing = int(aWingSide);
-      float travel = uTravelOffset[vWing];
-      float a = aRelativeCoord.x + travel;
-      float b = aPartnerU + travel;
-      vFlowU = fract(a);
-      vHubAccent = aLineStyle.y;
-      if (floor(a) != floor(b)) {
-        vAlpha = 0.0;
-        gl_Position = vec4(2.0, 0.0, 0.0, 1.0);
-        return;
+      float wingSide = aPocketFrame.w;
+      float z0A = aRelativeCoord.z * aPocketFrame.z;
+
+      NeuralTransformResult resA = applyNeural3DTransform(
+        position,
+        aPocketFrame.x,
+        z0A,
+        aPocketFrame.z,
+        aRelativeCoord.x,
+        aRelativeCoord.w,
+        aWaveBias,
+        aWaveCos,
+        aWaveSin,
+        wingSide,
+        uTime,
+        uDriftScale
+      );
+
+      float featherSelf = lineWallFeatherPx(resA.pocket.halfHeightPx);
+      float lineOpacity = mix(uLineOpacityPair.x, uLineOpacityPair.y, wingSide);
+      #ifdef NEURAL_VIOLET_POLISH
+      float tipT = clamp((aRelativeCoord.x - 0.024) / 0.105, 0.0, 1.0);
+      float tipVis = mix(pocketEase(tipT), tipT * (2.0 - tipT), 0.45) * (1.0 - step(0.5, aRelativeCoord.x));
+      float pocketMask = lineOpacity * max(flowPocketVisibility(), tipVis);
+      #else
+      float pocketMask = lineOpacity * flowPocketVisibility();
+      #endif
+      vec3 xAxis = mix(uXAxisLeft, uXAxisRight, wingSide);
+      float signWing = mix(-1.0, 1.0, wingSide);
+      float xLen2 = max(dot(xAxis, xAxis), 1e-6);
+      float uB = clamp(aRelativeCoord.x + signWing * 0.1 * dot(aPeerPos - position, xAxis) / xLen2, 0.0, 1.0);
+
+      vec4 absAmpB = sqrt(aPartnerCos * aPartnerCos + aPartnerSin * aPartnerSin);
+      float fMinB = min(
+        min(aPartnerBias.x - absAmpB.x, aPartnerBias.y - absAmpB.y),
+        min(aPartnerBias.z - absAmpB.z, aPartnerBias.w - absAmpB.w)
+      );
+      float fMaxB = max(
+        max(aPartnerBias.x + absAmpB.x, aPartnerBias.y + absAmpB.y),
+        max(aPartnerBias.z + absAmpB.z, aPartnerBias.w + absAmpB.w)
+      );
+      float rB = max(0.5 * (fMaxB - fMinB), 1e-5);
+
+      NeuralTransformResult resB = applyNeural3DTransform(
+        aPeerPos,
+        aPocketFrame.y,
+        aLineStyle.w,
+        rB,
+        uB,
+        aLineStyle.z,
+        aPartnerBias,
+        aPartnerCos,
+        aPartnerSin,
+        wingSide,
+        uTime,
+        uDriftScale
+      );
+
+      float featherPartner = lineWallFeatherPx(resB.pocket.halfHeightPx);
+      // Whole-edge visibility, averaged over the same short wave-cycle window as the stars so an edge fades
+      // instead of blinking when a strand sweeps past an endpoint; fragments are still clipped at the wall.
+      float maskSelf = 0.0;
+      float maskPartner = 0.0;
+      #ifndef NEURAL_VIOLET_POLISH
+      float strandYield = 0.0;
+      #endif
+      for (int k = 0; k < ENVELOPE_SAMPLES; k++) {
+        float dPhase = envelopeSamplePhase(k);
+        PocketMaskEval pa = shiftPocketPhase(resA.pocket, aWaveBias, aWaveCos, aWaveSin, resA.liveY, dPhase);
+        PocketMaskEval pb = shiftPocketPhase(resB.pocket, aPartnerBias, aPartnerCos, aPartnerSin, resB.liveY, dPhase);
+        #ifdef NEURAL_VIOLET_POLISH
+        maskSelf += smoothstep(-0.25 * featherSelf, 0.90 * featherSelf, pa.distInsidePx);
+        maskPartner += smoothstep(-0.25 * featherPartner, 0.90 * featherPartner, pb.distInsidePx);
+        #else
+        maskSelf += smoothstep(0.0, featherSelf, pa.distInsidePx);
+        maskPartner += smoothstep(0.0, featherPartner, pb.distInsidePx);
+        strandYield += mix(0.68, 1.0, smoothstep(0.0, 0.052 * pa.radius + 0.010, pa.minStrandDist));
+        #endif
       }
-      float partnerU = fract(b);
-      float seamDistance = min(min(vFlowU, 1.0 - vFlowU), min(partnerU, 1.0 - partnerU));
-      float seamFade = pocketEase(seamDistance / 0.035);
-      PocketEval p = evalPocketVertex(vFlowU, vWing, 0.5);
-      float lineOpacity = mix(uLineOpacityPair.x, uLineOpacityPair.y, aWingSide);
-      float strandYield = mix(0.52, 1.0, smoothstep(0.0, 0.07 * p.radius + 0.014, p.minStrandDist));
-      vAlpha = aLineStyle.x * lineOpacity * flowPocketVisibility(vFlowU) * strandYield * seamFade;
-      gl_Position = p.clip;
+      float envelopeWeight = 1.0 / float(ENVELOPE_SAMPLES);
+      maskSelf *= envelopeWeight;
+      maskPartner *= envelopeWeight;
+      #ifdef NEURAL_VIOLET_POLISH
+      // Keep an edge while either end is inside the live pocket; the fragment pass clips it at the wall.
+      vEndpointWallMask = max(maskSelf, maskPartner);
+      #else
+      pocketMask *= strandYield * envelopeWeight;
+      vEndpointWallMask = min(maskSelf, maskPartner);
+      #endif
+
+      // One shared, very slow breath for the whole web (no per-edge flicker).
+      bool animated = uDriftScale > 0.5;
+      vLineBreath = animated ? 1.0 + 0.05 * sin(loopedNeuralPhase(uTime, 6.28318530718 / 9.6)) : 1.0;
+
+      // Signal comet: head position along this edge in travel coordinates (0 = entry, 1 = exit).
+      vEdgeS = aDriftParams.z;
+      vSignalHead = -1.0;
+      if (animated && aDriftParams.w > 0.5) {
+        float since = signalSince(signalClock(uTime), aDriftParams.x);
+        vSignalHead = since / max(aDriftParams.y, 1e-3);
+      }
+      vec4 clipA = projectionMatrix * resA.pocket.view;
+      vec4 clipB = projectionMatrix * resB.pocket.view;
+      vec2 ndcDelta = clipB.xy / max(clipB.w, 1e-4) - clipA.xy / max(clipA.w, 1e-4);
+      float aspect = projectionMatrix[1][1] / max(projectionMatrix[0][0], 1e-4);
+      vEdgeLenPx = max(length(vec2(ndcDelta.x * aspect, ndcDelta.y)) * 0.5 * max(uViewportHeight, 1.0), 1.0);
+
+      vAlpha = aLineStyle.x * pocketMask;
+      vHubAccent = aLineStyle.y;
+      vStrandY = resA.pocket.strandY;
+      vLocalY = resA.liveY;
+      vPxPerLocalY = resA.pocket.pxPerLocalY;
+      #ifdef NEURAL_VIOLET_POLISH
+      vLongitudinal = aRelativeCoord.x;
+      #endif
+      vFeatherPx = featherSelf;
+      vDepth01 = resA.depth01;
+
+      gl_Position = clipA;
     }
   `,
   fragmentShader: `
+    uniform float uRestingLineScale;
     uniform vec3 uBaseColor;
     uniform vec3 uMidColor;
     uniform vec3 uHotColor;
     varying float vAlpha;
     varying float vHubAccent;
-    ${POCKET_FRAGMENT_GLSL}
+    varying vec4 vStrandY;
+    varying float vLocalY;
+    varying float vPxPerLocalY;
+    #ifdef NEURAL_VIOLET_POLISH
+    varying float vLongitudinal;
+    #endif
+    varying float vEndpointWallMask;
+    varying float vFeatherPx;
+    varying float vLineBreath;
+    varying float vDepth01;
+    varying float vEdgeS;
+    varying float vSignalHead;
+    varying float vEdgeLenPx;
+    ${SAFE_MAX_GLSL}
+
     void main() {
       if (vAlpha <= 0.001) discard;
-      float visibility = projectedPocketVisibility();
-      if (visibility <= 0.0) discard;
-      vec3 webTint = mix(uBaseColor, uMidColor, 0.75);
-      vec3 lineCol = mix(webTint, uHotColor, 0.24 * clamp(vHubAccent, 0.0, 1.0));
-      gl_FragColor = vec4(lineCol, clamp(vAlpha, 0.0, 0.46) * visibility);
+
+      float lo = -safeMax(safeMax(-vStrandY.x, -vStrandY.y), safeMax(-vStrandY.z, -vStrandY.w));
+      float hi =  safeMax(safeMax( vStrandY.x,  vStrandY.y), safeMax( vStrandY.z,  vStrandY.w));
+      if (vLocalY <= lo || vLocalY >= hi) discard;
+      float fragDistInPx = min(vLocalY - lo, hi - vLocalY) * vPxPerLocalY;
+      float fragWallMask = smoothstep(0.0, max(vFeatherPx, 1e-4), fragDistInPx);
+      float alphaMask = vAlpha * min(vEndpointWallMask, fragWallMask) * uRestingLineScale;
+      if (alphaMask <= 0.001) discard;
+
+      float depth01 = clamp(vDepth01, 0.0, 1.0);
+      float frontLift = smoothstep(0.50, 1.0, depth01);
+      float depthOpacity = mix(0.50, 1.30, depth01) * (1.0 + 0.27 * frontLift);
+      #ifdef NEURAL_VIOLET_POLISH
+      float backShell = 1.0 - smoothstep(0.28, 0.64, depth01);
+      depthOpacity = depthOpacity * mix(0.84, 1.0, smoothstep(0.24, 0.56, depth01)) * (1.0 + 0.27 * frontLift) + 0.44 * backShell;
+      float radius = max(0.5 * (hi - lo), 1e-5);
+      float wallNorm = fragDistInPx / max(radius * vPxPerLocalY, 1e-4);
+      vec4 strandDist = abs(vLocalY - vStrandY);
+      float nearestStrand = min(min(strandDist.x, strandDist.y), min(strandDist.z, strandDist.w));
+      float strandPad = 0.052 * radius + 0.010 * smoothstep(0.04, 0.16, vLongitudinal);
+      float ribbonClearance = smoothstep(0.0, max(strandPad, 1e-4), nearestStrand);
+      // Tighten inward wall margin along tall outer arch crests while keeping inner X-crossing clearance intact.
+      float crestWallReach = (1.0 - smoothstep(0.04, 0.14, wallNorm)) * smoothstep(0.42, 0.72, vLongitudinal);
+      ribbonClearance = mix(ribbonClearance, 1.0, 0.72 * crestWallReach);
+      float pairCross = min(max(strandDist.x, strandDist.y), max(strandDist.z, strandDist.w));
+      float crossing = (1.0 - smoothstep(0.025, 0.16, pairCross / radius))
+        * smoothstep(0.16, 0.24, vLongitudinal)
+        * smoothstep(0.12, 0.35, wallNorm);
+      alphaMask *= mix(mix(0.68, 0.88, depth01), 1.0, ribbonClearance)
+        * (1.0 - crossing * mix(0.15, 0.05, depth01));
+      #endif
+
+      // Short glowing tail just behind the travelling signal (about 30 px), fading after it leaves the edge.
+      float trail = 0.0;
+      if (vSignalHead >= 0.0) {
+        float behindPx = (vSignalHead - vEdgeS) * vEdgeLenPx;
+        trail = step(0.0, behindPx) * exp(-behindPx / 30.0) * (1.0 - smoothstep(0.0, 1.2, vSignalHead - 1.0));
+      }
+
+      float accent = clamp(vHubAccent, 0.0, 1.0);
+      #ifdef NEURAL_VIOLET_POLISH
+      float pathway = smoothstep(0.04, 0.31, accent);
+      float restBoost = mix(0.88, 1.05, pathway);
+      vec3 deepIndigo = uBaseColor * 0.92;
+      vec3 royalMid = mix(uMidColor, vec3(0.46, 0.24, 0.82), 0.42);
+      vec3 backMid = mix(deepIndigo, royalMid, mix(0.24, 0.80, depth01) + 0.14 * pathway);
+      vec3 lineCol = mix(backMid, deepIndigo, 0.36 * (1.0 - smoothstep(0.26, 0.64, depth01)));
+      vec3 backRoyalViolet = mix(uBaseColor, vec3(0.24, 0.11, 0.45), 0.70);
+      lineCol = mix(lineCol, backRoyalViolet, 0.74 * backShell);
+      vec3 frontTint = mix(uHotColor, vec3(0.78, 0.62, 0.98), 0.44);
+      lineCol = mix(lineCol, frontTint, 0.24 * smoothstep(0.56, 1.0, depth01));
+      float alphaCap = mix(0.44, 0.50, frontLift);
+      #else
+      float restBoost = 1.0 + 0.06 * accent;
+      vec3 webTint = mix(uBaseColor, uMidColor, mix(0.40, 0.72, depth01) + 0.08);
+      vec3 lineCol = mix(webTint, uHotColor, clamp((0.11 + 0.10 * depth01) * accent, 0.0, 0.28));
+      vec3 frontTint = mix(uHotColor, vec3(0.62, 0.58, 0.78), 0.5);
+      lineCol = mix(lineCol, frontTint, 0.20 * smoothstep(0.55, 1.0, depth01));
+      float alphaCap = mix(0.62, 0.52, frontLift);
+      #endif
+
+      #ifdef NEURAL_VIOLET_POLISH
+      lineCol = mix(lineCol, mix(uHotColor, frontTint, 0.30), 0.56 * trail);
+      alphaCap = mix(alphaCap, 0.72, trail);
+      float outAlpha = clamp(alphaMask * depthOpacity * restBoost * vLineBreath * (1.0 + 1.95 * trail), 0.0, alphaCap);
+      #else
+      lineCol = mix(lineCol, uHotColor, 0.65 * trail);
+      alphaCap = mix(alphaCap, 0.80, trail);
+      float outAlpha = clamp(alphaMask * depthOpacity * restBoost * vLineBreath * (1.0 + 2.2 * trail), 0.0, alphaCap);
+      #endif
+      if (outAlpha <= 0.001) discard;
+      gl_FragColor = vec4(lineCol, outAlpha);
     }
   `,
-}
+};
 
 const NeuralPointShader = {
   vertexShader: `
-    attribute vec3 aPointStyle;
+    attribute vec4 aPointStyle;
+    // Nodes: [arrival 1, arrival 2, -, -] in the signal cycle (-1 = none).
+    // Signals: [hop start, hop duration, first-hop flag, last-hop flag].
+    attribute vec4 aDriftParams;
+    // Signal sprites only: hop end rest position, [rest local y, z0, radius, u] and wave strands.
+    attribute vec3 aPeerPos;
+    attribute vec4 aPeerCyl;
+    attribute vec4 aPartnerBias;
+    attribute vec4 aPartnerCos;
+    attribute vec4 aPartnerSin;
     uniform vec2 uGlowIntensityPair;
     uniform vec2 uNodeScalePair;
+    uniform float uTime;
+    uniform float uDriftScale;
     varying float vAlpha;
     varying float vTier;
-    ${POCKET_VERTEX_GLSL}
+    varying float vTwinkle;
+    varying float vBreath;
+    varying float vFlash;
+    varying float vDepth01;
+    #ifdef NEURAL_VIOLET_POLISH
+    varying vec4 vPointWall;
+    varying float vHubStrandDamp;
+    #endif
+    ${POCKET_MASK_GLSL}
+    ${NEURAL_3D_TRANSFORM_GLSL}
+    ${SIGNAL_TIMING_GLSL}
+
+    void hidePoint() {
+      gl_PointSize = 0.0;
+      vAlpha = 0.0;
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    }
+
     void main() {
-      vWing = int(aWingSide);
-      vFlowU = fract(aRelativeCoord.x + uTravelOffset[vWing]);
-      PocketEval p = evalPocketVertex(vFlowU, vWing, 1.5);
-      vTier = aPointStyle.z;
-      float glowIntensity = mix(uGlowIntensityPair.x, uGlowIntensityPair.y, aWingSide);
-      float nodeScale = mix(uNodeScalePair.x, uNodeScalePair.y, aWingSide);
-      float depthCue = mix(0.60, 1.0, clamp(0.5 + 0.5 * aRelativeCoord.z, 0.0, 1.0));
-      float funnel = mix(0.75, 1.0, pocketEase((vFlowU - 0.06) / 0.22));
-      float persp = clamp(8.0 / p.viewDepth, 0.75, 1.25);
-      float targetCss = aPointStyle.x * nodeScale * funnel * persp;
-      float maxCss = max(0.0, 2.0 * p.wallClearancePx);
-      float pointCss = clamp(min(targetCss, maxCss), 0.0, 24.0);
-      float wallFade = smoothstep(0.0, 1.5, p.wallClearancePx);
-      float strandYield = mix(0.62, 1.0, smoothstep(0.0, 0.065 * p.radius + 0.014, p.minStrandDist));
-      vAlpha = aPointStyle.y * glowIntensity * depthCue * flowPocketVisibility(vFlowU) * wallFade * strandYield;
+      float wingSide = aPocketFrame.w;
+      bool animated = uDriftScale > 0.5;
+      float glowIntensity = mix(uGlowIntensityPair.x, uGlowIntensityPair.y, wingSide);
+      float nodeScale = mix(uNodeScalePair.x, uNodeScalePair.y, wingSide);
       float safeDpr = clamp(uPixelRatio, 1.0, 2.5);
+      vTier = aPointStyle.z;
+      vBreath = 0.5;
+      vFlash = 0.0;
+      #ifdef NEURAL_VIOLET_POLISH
+      vPointWall = vec4(0.0, 1.0, 1e3, 1e3);
+      vHubStrandDamp = 0.0;
+      #endif
+
+      NeuralTransformResult res = applyNeural3DTransform(
+        position,
+        aPocketFrame.x,
+        aRelativeCoord.z * aPocketFrame.z,
+        aPocketFrame.z,
+        aRelativeCoord.x,
+        aRelativeCoord.w,
+        aWaveBias,
+        aWaveCos,
+        aWaveSin,
+        wingSide,
+        uTime,
+        uDriftScale
+      );
+
+      if (vTier < -1.5) {
+        // Travelling signal: rides the hop edge between its two flowing endpoints.
+        if (!animated) { hidePoint(); return; }
+        float since = signalSince(signalClock(uTime), aDriftParams.x);
+        float hopDur = max(aDriftParams.y, 1e-3);
+        if (since >= hopDur) { hidePoint(); return; }
+        float s = since / hopDur;
+        NeuralTransformResult resB = applyNeural3DTransform(
+          aPeerPos,
+          aPeerCyl.x,
+          aPeerCyl.y,
+          aPeerCyl.z,
+          aPeerCyl.w,
+          aPointStyle.w,
+          aPartnerBias,
+          aPartnerCos,
+          aPartnerSin,
+          wingSide,
+          uTime,
+          uDriftScale
+        );
+        vec4 strandY = mix(res.pocket.strandY, resB.pocket.strandY, s);
+        float lo = -safeMax(safeMax(-strandY.x, -strandY.y), safeMax(-strandY.z, -strandY.w));
+        float hi =  safeMax(safeMax( strandY.x,  strandY.y), safeMax( strandY.z,  strandY.w));
+        float liveY = mix(res.liveY, resB.liveY, s);
+        float insidePx = min(liveY - lo, hi - liveY) * mix(res.pocket.pxPerLocalY, resB.pocket.pxPerLocalY, s);
+        if (insidePx <= 0.0) { hidePoint(); return; }
+        vec4 view = mix(res.pocket.view, resB.pocket.view, s);
+        float depth01 = mix(res.depth01, resB.depth01, s);
+        float fadeIn = aDriftParams.z > 0.5 ? smoothstep(0.0, 0.35, s) : 1.0;
+        float fadeOut = aDriftParams.w > 0.5 ? 1.0 - smoothstep(0.65, 1.0, s) : 1.0;
+        float persp = clamp(8.0 / max(-view.z, 1e-4), 0.75, 1.25);
+        float signalCss = 5.2 * nodeScale * persp * mix(0.80, 1.10, depth01);
+        vDepth01 = depth01;
+        vTwinkle = 1.0;
+        vAlpha = 0.95 * glowIntensity * mix(0.45, 1.0, depth01) * fadeIn * fadeOut
+          * smoothstep(0.0, 4.0, insidePx) * flowPocketVisibility();
+        if (vAlpha <= 0.001) { hidePoint(); return; }
+        gl_PointSize = min(signalCss * safeDpr, 24.0);
+        gl_Position = projectionMatrix * view;
+        return;
+      }
+
+      float depth01 = res.depth01;
+      float depthCue = vTier > 1.5
+        ? mix(0.47, 1.08, depth01)
+        : mix(0.44, 1.06, depth01);
+      #ifdef NEURAL_VIOLET_POLISH
+      depthCue *= mix(0.95, 1.04, smoothstep(0.26, 0.72, depth01));
+      if (vTier >= -0.5 && vTier < 0.5) depthCue *= mix(0.90, 1.06, smoothstep(0.28, 0.76, depth01));
+      else if (vTier < -0.5) depthCue *= mix(0.74, 1.06, smoothstep(0.28, 0.76, depth01));
+      #endif
+      float depthSize = vTier > 1.5
+        ? mix(0.78, 1.12, depth01)
+        : mix(0.72, 1.12, depth01);
+      float funnel = vTier > 1.5
+        ? mix(0.58, 1.0, pocketEase((aRelativeCoord.x - 0.14) / 0.24))
+        : mix(0.76, 1.0, pocketEase((aRelativeCoord.x - 0.06) / 0.20));
+      float persp = clamp(8.0 / max(-res.pocket.view.z, 1e-4), 0.75, 1.25);
+      float minFloor = vTier < 1.5 ? 1.45 : 0.0;
+      float targetCss = max(minFloor, aPointStyle.x * nodeScale * funnel * persp * depthSize);
+      #ifdef NEURAL_VIOLET_POLISH
+      float maxTierCss = vTier > 1.5 ? 13.8 : (vTier < 0.0 ? 2.2 : 10.5);
+      #else
+      float maxTierCss = vTier > 1.5 ? 16.5 : 10.5;
+      #endif
+      float pointCss = clamp(targetCss, 0.0, maxTierCss);
+
+      // The wall mask and strand damping follow the sweeping ribbon strands. Evaluated at a single instant
+      // they flip stars on and off every time a strand passes; averaged over a short window of the wave
+      // cycle (about +/-0.3 s) the same masks fade stars in and out, and the fragment wall clip still keeps
+      // the sprite edge crisp against the ribbon.
+      float pocketMask = 0.0;
+      float strandYield = 0.0;
+      #ifdef NEURAL_VIOLET_POLISH
+      float hubOverlapSum = 0.0;
+      #endif
+      for (int k = 0; k < ENVELOPE_SAMPLES; k++) {
+        PocketMaskEval pk = shiftPocketPhase(res.pocket, aWaveBias, aWaveCos, aWaveSin, res.liveY, envelopeSamplePhase(k));
+        float wallEdgePx = vTier > 1.5
+          ? (0.24 * pointCss + 0.8)
+          : (0.14 * pointCss - min(1.2, 0.015 * pk.halfHeightPx));
+        float featherPx = vTier > 1.5
+          ? clamp(0.08 * pk.halfHeightPx, 5.0, 11.0)
+          : clamp(0.065 * pk.halfHeightPx, 4.0, 9.5);
+        #ifdef NEURAL_VIOLET_POLISH
+        // Clip the sprite in the fragment shader and fade junction centers with their wires.
+        wallEdgePx = vTier > 1.5 ? min(0.45, 0.025 * pk.halfHeightPx) : 0.0;
+        featherPx = neuralWallFeatherPx(pk.halfHeightPx);
+        #endif
+        pocketMask += smoothstep(wallEdgePx, wallEdgePx + featherPx, pk.distInsidePx);
+        #ifdef NEURAL_VIOLET_POLISH
+        vec4 ptStrandDist = abs(res.liveY - pk.strandY);
+        float ptPairCross = min(max(ptStrandDist.x, ptStrandDist.y), max(ptStrandDist.z, ptStrandDist.w));
+        float ptWallNorm = pk.distInsidePx / max(pk.halfHeightPx, 1e-4);
+        float ptCrestReach = (1.0 - smoothstep(0.04, 0.14, ptWallNorm)) * smoothstep(0.42, 0.72, aRelativeCoord.x);
+        if (vTier > 1.5) {
+          float strandBand = 0.115 * pk.radius + 0.018;
+          float strandProx = 1.0 - smoothstep(0.0, strandBand, pk.minStrandDist);
+          float crossProx = (1.0 - smoothstep(0.03, 0.22, ptPairCross / max(pk.radius, 1e-4)))
+            * smoothstep(0.14, 0.24, aRelativeCoord.x)
+            * smoothstep(0.10, 0.32, ptWallNorm);
+          float hubOverlap = clamp(max(strandProx, 0.88 * crossProx) * (1.0 - 0.45 * ptCrestReach), 0.0, 1.0);
+          hubOverlapSum += hubOverlap;
+          strandYield += mix(1.0, 0.34, hubOverlap);
+        } else {
+          strandYield += mix(
+            mix(0.72, 1.0, smoothstep(0.0, 0.058 * pk.radius + 0.012, pk.minStrandDist)),
+            1.0,
+            0.65 * ptCrestReach
+          );
+        }
+        #else
+        strandYield += vTier > 1.5
+          ? mix(0.80, 1.0, smoothstep(0.0, 0.055 * pk.radius + 0.012, pk.minStrandDist))
+          : mix(0.72, 1.0, smoothstep(0.0, 0.058 * pk.radius + 0.012, pk.minStrandDist));
+        #endif
+      }
+      float envelopeWeight = 1.0 / float(ENVELOPE_SAMPLES);
+      pocketMask *= envelopeWeight;
+      strandYield *= envelopeWeight;
+      #ifdef NEURAL_VIOLET_POLISH
+      vHubStrandDamp = hubOverlapSum * envelopeWeight;
+      #endif
+
+      // One shared slow breath for the whole web, plus a flash when a signal passes through this node.
+      vTwinkle = animated ? 1.0 + 0.05 * sin(loopedNeuralPhase(uTime, 6.28318530718 / 9.6)) : 1.0;
+      float flash = (animated && vTier > -0.5) ? nodeFlash(signalClock(uTime), aDriftParams.xy) : 0.0;
+      vFlash = flash;
+      vDepth01 = depth01;
+
+      vAlpha = aPointStyle.y * glowIntensity * depthCue * flowPocketVisibility() * pocketMask * strandYield;
+      #ifdef NEURAL_VIOLET_POLISH
+      if (vTier < 0.0) vAlpha *= mix(0.16, 0.30, depth01);
+      else if (vTier <= 1.5) vAlpha *= mix(1.02, 1.24, smoothstep(0.48, 0.95, depth01));
+      else vAlpha *= mix(1.08, 1.54, smoothstep(0.46, 0.95, depth01));
+      #endif
+      vAlpha *= 1.0 + 0.6 * flash;
+
       if (pointCss <= 0.05 || vAlpha <= 0.001) {
         gl_PointSize = 0.0;
         vAlpha = 0.0;
       } else {
-        gl_PointSize = min(pointCss * safeDpr, 56.0);
+        gl_PointSize = min(pointCss * (1.0 + 0.25 * flash) * safeDpr, 40.0);
       }
-      gl_Position = p.clip;
+      #ifdef NEURAL_VIOLET_POLISH
+      float spriteCss = max(gl_PointSize / safeDpr, 1e-4);
+      vec2 wallDistance = vec2(res.liveY - res.pocket.lo, res.pocket.hi - res.liveY);
+      vPointWall = vec4(res.pocket.axisScreenDir, wallDistance * res.pocket.pxPerLocalY / spriteCss);
+      #endif
+
+      gl_Position = projectionMatrix * res.pocket.view;
     }
   `,
   fragmentShader: `
@@ -452,92 +1021,267 @@ const NeuralPointShader = {
     uniform vec3 uHotColor;
     varying float vAlpha;
     varying float vTier;
-    ${POCKET_FRAGMENT_GLSL}
+    varying float vTwinkle;
+    varying float vBreath;
+    varying float vFlash;
+    varying float vDepth01;
+    #ifdef NEURAL_VIOLET_POLISH
+    varying vec4 vPointWall;
+    varying float vHubStrandDamp;
+    #endif
+
     void main() {
       if (vAlpha <= 0.001) discard;
       vec2 p = gl_PointCoord - 0.5;
       float r2 = dot(p, p);
       if (r2 >= 0.25) discard;
-      float visibility = projectedPocketVisibility();
-      if (visibility <= 0.0) discard;
-      float cutoff = 1.0 - smoothstep(0.12, 0.25, r2);
+      float cutoff = 1.0 - smoothstep(0.11, 0.25, r2);
+
+      if (vTier < -1.5) {
+        // Travelling signal: soft hot core with a small halo, kept below the Tier-1 hub flares.
+        float core = exp(-40.0 * r2);
+        float halo = exp(-9.0 * r2) * 0.35 * cutoff;
+        #ifdef NEURAL_VIOLET_POLISH
+        vec3 sigHot = mix(uHotColor, vec3(0.78, 0.84, 1.0), 0.25);
+        vec3 col = mix(uMidColor, sigHot, clamp(0.15 + 0.85 * core, 0.0, 1.0));
+        float signalCap = 0.60;
+        #else
+        vec3 col = mix(uMidColor, uHotColor, clamp(0.15 + 0.9 * core, 0.0, 1.0));
+        float signalCap = 0.75;
+        #endif
+        gl_FragColor = vec4(col, clamp(vAlpha * (0.9 * core + halo), 0.0, signalCap));
+        return;
+      }
+
+      #ifdef NEURAL_VIOLET_POLISH
+      float wallOffset = dot(vec2(p.x, -p.y), vPointWall.xy);
+      float wallClearance = min(vPointWall.z + wallOffset, vPointWall.w - wallOffset);
+      if (wallClearance <= 0.0) discard;
+      float wallMask = smoothstep(0.0, 0.08, wallClearance);
+      #endif
+      float breath = clamp(vBreath, 0.0, 1.0);
+      float peakCool = smoothstep(0.50, 1.0, breath);
+      float troughDeep = 1.0 - smoothstep(0.0, 0.50, breath);
+      float flash = clamp(vFlash, 0.0, 1.0);
+      float wakeLift = 1.0 + 0.30 * flash;
+      float wakeTint = flash * 0.30;
+      float depth01 = clamp(vDepth01, 0.0, 1.0);
+      #ifdef NEURAL_VIOLET_POLISH
+      float frontFocus = smoothstep(0.42, 0.96, depth01);
+      float backDeep = 1.0 - smoothstep(0.24, 0.72, depth01);
+      float frontSpec = smoothstep(0.58, 1.0, depth01);
+      float depthHotScale = mix(0.40, 1.12, frontFocus);
+      if (vTier < 1.5) depthHotScale *= vTier > 0.5 ? 0.76 : 0.42;
+      vec3 nodeBackViolet = mix(uBaseColor, vec3(0.24, 0.11, 0.45), 0.70);
+      vec3 nodeDeepIndigo = mix(uBaseColor * 0.92, nodeBackViolet, 0.80 * backDeep);
+      vec3 nodeMidViolet = mix(uMidColor, vec3(0.46, 0.24, 0.82), 0.42);
+      vec3 nodeFrontTint = mix(uHotColor, vec3(0.78, 0.62, 0.98), 0.44);
+      #else
+      float frontFocus = smoothstep(0.25, 0.92, depth01);
+      float backDeep = 1.0 - smoothstep(0.05, 0.65, depth01);
+      float depthHotScale = mix(0.45, 1.10, frontFocus);
+      #endif
 
       if (vTier > 1.5) {
-        // Tier 1: Hero Starburst Hub (crisp bright center + luminous bloom + soft halo + subtle 4-point glint)
-        float core = exp(-115.0 * r2);
-        float bloom = exp(-25.0 * r2) * 0.62;
-        float halo = exp(-8.5 * r2) * 0.30 * cutoff;
-        float glint = (exp(-520.0 * p.x * p.x - 28.0 * p.y * p.y)
-          + exp(-520.0 * p.y * p.y - 28.0 * p.x * p.x)) * 0.22 * cutoff;
-        vec3 col = mix(uBaseColor, uMidColor, clamp(bloom * 1.35 + 0.38, 0.0, 1.0));
-        col = mix(col, uHotColor, clamp(core * 1.25 + glint * 0.75, 0.0, 1.0));
-        float light = core + bloom + halo + glint;
-        gl_FragColor = vec4(col, clamp(vAlpha * light, 0.0, 1.0) * visibility);
+        // Tier 1: Razor-sharp front silver-lavender core; deeper indigo back hemisphere
+        float core = exp(-215.0 * r2);
+        float bloom = exp(-34.0 * r2) * 0.72;
+        float halo = exp(-12.0 * r2) * 0.24 * cutoff;
+        float glint = (exp(-960.0 * p.x * p.x - 48.0 * p.y * p.y)
+          + exp(-960.0 * p.y * p.y - 48.0 * p.x * p.x)) * 0.30 * cutoff;
+        #ifdef NEURAL_VIOLET_POLISH
+        float strandDamp = clamp(vHubStrandDamp, 0.0, 1.0);
+        bloom = exp(-30.0 * r2) * 0.78 * mix(1.0, 0.56, strandDamp);
+        halo = exp(-10.5 * r2) * 0.32 * cutoff * mix(1.0, 0.42, strandDamp);
+        glint *= 0.26 * mix(1.0, 0.35, strandDamp);
+        vec3 hubHaloViolet = mix(uMidColor, vec3(0.72, 0.58, 0.98), 0.48);
+        vec3 hubVioletWhite = mix(uHotColor, vec3(0.90, 0.84, 1.0), 0.35);
+        float midMix = clamp(bloom * 1.25 + halo * 0.78 + 0.42 - 0.18 * troughDeep - 0.28 * backDeep, 0.0, 1.0);
+        vec3 col = mix(nodeDeepIndigo, hubHaloViolet, midMix);
+        col = mix(col, mix(hubHaloViolet, hubVioletWhite, 0.32), 0.30 * frontSpec);
+        float hotWeight = clamp(
+          ((core * 1.45 + glint * 0.76) * (1.0 - 0.30 * troughDeep) + (core * 0.45 + bloom * 0.22) * peakCool + core * wakeTint) * depthHotScale,
+          0.0,
+          mix(0.45, 0.78, frontFocus) + 0.08 * flash
+        ) * mix(1.0, 0.58, strandDamp);
+        col = mix(col, hubVioletWhite, hotWeight);
+        float light = (core * 0.98 + bloom * 0.74 + halo * 1.18 + glint * 0.80) * vTwinkle * wakeLift;
+        gl_FragColor = vec4(col, clamp(vAlpha * light, 0.0, (mix(0.60, 0.82, frontFocus) + 0.06 * flash) * mix(1.0, 0.62, strandDamp)));
+        #else
+        float midMix = clamp(bloom * 1.32 + halo * 0.70 + 0.42 - 0.18 * troughDeep - 0.24 * backDeep, 0.0, 1.0);
+        vec3 col = mix(uBaseColor, uMidColor, midMix);
+        float hotWeight = clamp(
+          ((core * 1.40 + glint * 0.72) * (1.0 - 0.30 * troughDeep) + (core * 0.42 + bloom * 0.20) * peakCool + core * wakeTint) * depthHotScale,
+          0.0,
+          0.95
+        );
+        col = mix(col, uHotColor, hotWeight);
+        float light = (core * 0.85 + bloom * 0.65 + halo * 1.10 + glint * 0.75) * vTwinkle * wakeLift;
+        gl_FragColor = vec4(col, clamp(vAlpha * light, 0.0, 0.96));
+        #endif
       } else if (vTier > 0.5) {
-        // Tier 2: Mid Constellation Vertex (clean luminous intersection, odd/even pixel stable)
-        float core = exp(-26.0 * r2) * 0.92;
-        float bloom = exp(-9.5 * r2) * 0.32 * cutoff;
-        vec3 col = mix(uBaseColor, uMidColor, clamp(0.50 + core * 0.55 + bloom * 0.35, 0.0, 1.0));
-        col = mix(col, uHotColor, clamp(core * 0.28, 0.0, 0.28));
-        float light = (core + bloom) * cutoff;
-        gl_FragColor = vec4(col, clamp(vAlpha * light, 0.0, 0.92) * visibility);
+        // Tier 2: Mid Constellation Vertex (silver-lavender front focus, deeper indigo back)
+        #ifdef NEURAL_VIOLET_POLISH
+        float core = exp(-38.0 * r2) * 1.02;
+        float bloom = exp(-12.0 * r2) * 0.30 * cutoff;
+        vec3 col = mix(nodeDeepIndigo, nodeMidViolet, clamp(0.54 + core * 0.44 - 0.20 * troughDeep - 0.36 * backDeep, 0.0, 1.0));
+        col = mix(col, nodeFrontTint, 0.26 * frontSpec);
+        col = mix(col, nodeFrontTint, clamp((core * (0.22 + 0.24 * peakCool - 0.10 * troughDeep) + core * wakeTint) * depthHotScale, 0.0, 0.50));
+        float light = (core * 0.92 + bloom * 1.08) * vTwinkle * wakeLift;
+        gl_FragColor = vec4(col, clamp(vAlpha * light, 0.0, 0.76 + 0.06 * flash));
+        #else
+        float core = exp(-32.0 * r2) * 0.96;
+        float bloom = exp(-11.0 * r2) * 0.35 * cutoff;
+        vec3 col = mix(uBaseColor, uMidColor, clamp(0.55 + core * 0.45 - 0.22 * troughDeep - 0.28 * backDeep, 0.0, 1.0));
+        col = mix(col, uHotColor, clamp((core * (0.20 + 0.24 * peakCool - 0.10 * troughDeep) + core * wakeTint) * depthHotScale, 0.0, 0.48));
+        float light = (core * 0.88 + bloom * 1.15) * vTwinkle * wakeLift;
+        gl_FragColor = vec4(col, clamp(vAlpha * light, 0.0, 0.92));
+        #endif
       } else {
-        // Tier 3: Subtle Micro-Dust (dimmer colored background sparkle visible at DPR 1.0 & 1.5, zero white core)
-        float core = exp(-12.0 * r2) * 0.85 * cutoff;
-        vec3 col = mix(uBaseColor, uMidColor, clamp(0.30 + core * 0.60, 0.0, 0.88));
-        gl_FragColor = vec4(col, clamp(vAlpha * core, 0.0, 0.44) * visibility);
+        // Tier 3: Volumetric Micro-Dust (rich theme-colored sparkles, deeper indigo in back)
+        #ifdef NEURAL_VIOLET_POLISH
+        float core = exp(-14.0 * r2) * 0.96 * cutoff;
+        vec3 col = mix(nodeDeepIndigo, nodeMidViolet, clamp(0.46 + core * 0.50 - 0.18 * troughDeep - 0.34 * backDeep, 0.0, 1.0));
+        if (vTier > -0.5) col = mix(col, nodeFrontTint, 0.22 * frontSpec);
+        col = mix(col, nodeFrontTint, clamp(core * (0.16 * peakCool + wakeTint) * depthHotScale, 0.0, 0.28));
+        float light = core * mix(0.65, 1.20, (vTwinkle - 0.55) / 0.70) * wakeLift;
+        gl_FragColor = vec4(col, clamp(vAlpha * light, 0.0, 0.66 + 0.06 * flash));
+        #else
+        float core = exp(-12.0 * r2) * 0.95 * cutoff;
+        vec3 col = mix(uBaseColor, uMidColor, clamp(0.48 + core * 0.52 - 0.18 * troughDeep - 0.26 * backDeep, 0.0, 1.0));
+        col = mix(col, uHotColor, clamp(core * (0.16 * peakCool + wakeTint) * depthHotScale, 0.0, 0.26));
+        float light = core * mix(0.65, 1.20, (vTwinkle - 0.55) / 0.70) * wakeLift;
+        gl_FragColor = vec4(col, clamp(vAlpha * light, 0.0, 0.74));
+        #endif
       }
+      #ifdef NEURAL_VIOLET_POLISH
+      gl_FragColor.a *= wallMask;
+      #endif
     }
   `,
-}
-
+};
 const NeuralHazeShader = {
   vertexShader: `
     attribute vec2 aHazeStyle;
     uniform vec2 uHazeGlowPair;
     uniform vec2 uNodeScalePair;
+    uniform float uTime;
+    uniform float uDriftScale;
     varying float vAlpha;
-    ${POCKET_VERTEX_GLSL}
+    varying vec2 vLoHiLocal;
+    varying float vCenterYLocal;
+    varying float vHazeCss;
+    varying float vLocalYPerCss;
+    varying vec2 vAxisScreenDir;
+    varying float vWallPadLocal;
+    varying float vFeatherLocal;
+    ${POCKET_MASK_GLSL}
     void main() {
-      vWing = int(aWingSide);
-      vFlowU = fract(aRelativeCoord.x + uTravelOffset[vWing]);
-      PocketEval p = evalPocketVertex(vFlowU, vWing, 3.0);
-      float hazeGlow = mix(uHazeGlowPair.x, uHazeGlowPair.y, aWingSide);
-      float nodeScale = mix(uNodeScalePair.x, uNodeScalePair.y, aWingSide);
-      float outerFadeHaze = 1.0 - pocketEase((vFlowU - 0.88) / 0.11);
-      float persp = clamp(8.0 / p.viewDepth, 0.75, 1.25);
-      float targetHazeCss = clamp(p.halfHeightPx * 1.05, 16.0, 74.0) * aHazeStyle.x * nodeScale * persp;
-      float maxCss = max(0.0, 2.0 * p.wallClearancePx);
-      float hazeCss = clamp(min(targetHazeCss, maxCss), 0.0, 76.0);
-      float wallFade = smoothstep(0.0, 2.5, p.wallClearancePx);
-      float chamberMask = smoothstep(0.008, 0.13 * p.radius + 0.015, p.minStrandDist);
+      float wingSide = aPocketFrame.w;
+      PocketMaskEval p = evalStaticPocketMask(position, aPocketFrame.x);
+      float hazeGlow = mix(uHazeGlowPair.x, uHazeGlowPair.y, wingSide);
+      float nodeScale = mix(uNodeScalePair.x, uNodeScalePair.y, wingSide);
+      #ifdef NEURAL_VIOLET_POLISH
+      float outerFadeHaze = 1.0 - pocketEase((aRelativeCoord.x - 0.925) / 0.070);
+      float outerArchMask = 1.0 - 0.14 * smoothstep(0.82, 0.98, abs(aRelativeCoord.y));
+      #else
+      float outerFadeHaze = 1.0 - pocketEase((aRelativeCoord.x - 0.88) / 0.11);
+      float outerArchMask = 1.0 - 0.22 * smoothstep(0.78, 0.98, abs(aRelativeCoord.y));
+      #endif
+      float persp = clamp(8.0 / max(-p.view.z, 1e-4), 0.75, 1.25);
+      float funnelHalfHeightPx = aPocketFrame.z * p.pxPerLocalY;
+      float targetHazeCss = clamp(funnelHalfHeightPx * 1.06, 18.0, 74.0) * aHazeStyle.x * nodeScale * persp;
+      float hazeCss = clamp(targetHazeCss, 0.0, 76.0);
       float tipMask = smoothstep(0.025, 0.11, p.radius);
-      vAlpha = aHazeStyle.y * hazeGlow * flowPocketVisibility(vFlowU) * smoothstep(0.105, 0.22, vFlowU) * outerFadeHaze * wallFade * chamberMask * tipMask;
+      vAlpha = aHazeStyle.y * hazeGlow * flowPocketVisibility() * outerFadeHaze * outerArchMask * tipMask;
+      #ifdef NEURAL_VIOLET_POLISH
+      vAlpha *= mix(0.96, 0.86, smoothstep(0.52, 0.94, aRelativeCoord.x));
+      #endif
+
+      // Ultra-slow buoyant mist drift (~2-3 CSS px over 10-14s cycles), strictly bounded by live [lo, hi] wall mask
+      vec2 mistOffsetCss = vec2(0.0);
+      if (uDriftScale > 0.5) {
+        float tipMistDamp = smoothstep(0.08, 0.16, aRelativeCoord.x);
+        float outerMistDamp = 1.0 - smoothstep(0.90, 0.96, aRelativeCoord.x);
+        float mistDamp = tipMistDamp * outerMistDamp;
+        if (mistDamp > 0.001) {
+          float phaseX = aRelativeCoord.x * 19.7 + aRelativeCoord.y * 7.3 + wingSide * 2.3;
+          float phaseY = aRelativeCoord.y * 17.1 + aRelativeCoord.z * 11.3 + aHazeStyle.x * 14.2;
+          float freqScale = 0.86 + 0.28 * fract(aRelativeCoord.x * 37.0 + aRelativeCoord.y * 19.0);
+          #ifdef NEURAL_VIOLET_POLISH
+          float thetaX = loopedNeuralPhase(uTime, 0.49 * freqScale) + phaseX;
+          float thetaY = loopedNeuralPhase(uTime, 0.56 * freqScale) + phaseY;
+          float swayX = loopedNeuralPhase(uTime, 0.56 * 0.65 * freqScale) + 0.65 * phaseY;
+          float swayY = loopedNeuralPhase(uTime, 0.49 * 0.55 * freqScale) + 0.55 * phaseX;
+          #else
+          float tMist = mod(uTime, 240.0);
+          float thetaX = tMist * (0.49 * freqScale) + phaseX;
+          float thetaY = tMist * (0.56 * freqScale) + phaseY;
+          float swayX = thetaY * 0.65;
+          float swayY = thetaX * 0.55;
+          #endif
+          float dx = sin(thetaX) * 0.72 + cos(swayX) * 0.28;
+          float dy = cos(thetaY) * 0.76 + sin(swayY) * 0.24;
+          mistOffsetCss = vec2(dx, dy) * (2.6 * mistDamp);
+        }
+      }
+
+      float viewDepth = max(-p.view.z, 1e-4);
+      float worldPerPx = viewDepth / (projectionMatrix[1][1] * 0.5 * max(uViewportHeight, 1.0));
+      float localYPerCss = 1.0 / max(p.pxPerLocalY, 1e-4);
+      float driftedCenterY = aPocketFrame.x + dot(mistOffsetCss, p.axisScreenDir) * localYPerCss;
+      float driftedDistInsidePx = min(driftedCenterY - p.lo, p.hi - driftedCenterY) * p.pxPerLocalY;
+
+      vLoHiLocal = vec2(p.lo, p.hi);
+      vCenterYLocal = driftedCenterY;
+      vHazeCss = hazeCss;
+      vLocalYPerCss = localYPerCss;
+      vAxisScreenDir = p.axisScreenDir;
+      #ifdef NEURAL_VIOLET_POLISH
+      vWallPadLocal = 0.0;
+      vFeatherLocal = clamp(0.055 * p.radius, 0.010, 0.048);
+      #else
+      vWallPadLocal = -min(0.018, 0.032 * p.radius);
+      vFeatherLocal = clamp(0.075 * p.radius, 0.014, 0.068);
+      #endif
+
       float safeDpr = clamp(uPixelRatio, 1.0, 2.5);
-      if (hazeCss <= 0.05 || vAlpha <= 0.0005) {
+      if (hazeCss <= 0.05 || vAlpha <= 0.0005 || driftedDistInsidePx + 0.5 * hazeCss <= -6.0) {
         gl_PointSize = 0.0;
         vAlpha = 0.0;
       } else {
         gl_PointSize = min(hazeCss * safeDpr, 160.0);
       }
-      gl_Position = p.clip;
+      #ifdef NEURAL_VIOLET_POLISH
+      vHazeCss = gl_PointSize / safeDpr;
+      #endif
+      vec4 mistView = p.view + vec4(mistOffsetCss * worldPerPx, 0.0, 0.0);
+      gl_Position = projectionMatrix * mistView;
     }
   `,
   fragmentShader: `
-    uniform vec3 uBaseColor;
-    uniform vec3 uMidColor;
+    uniform vec3 uHazeColor;
+    uniform float uHazeAlphaCap;
     varying float vAlpha;
-    ${POCKET_FRAGMENT_GLSL}
+    varying vec2 vLoHiLocal;
+    varying float vCenterYLocal;
+    varying float vHazeCss;
+    varying float vLocalYPerCss;
+    varying vec2 vAxisScreenDir;
+    varying float vWallPadLocal;
+    varying float vFeatherLocal;
     void main() {
       if (vAlpha <= 0.0005) discard;
       vec2 p = gl_PointCoord - 0.5;
       float r2 = dot(p, p);
       if (r2 >= 0.25) discard;
-      float visibility = projectedPocketVisibility();
-      if (visibility <= 0.0) discard;
-      float falloff = exp(-4.5 * r2) * (1.0 - smoothstep(0.06, 0.25, r2));
-      vec3 hazeCol = mix(uBaseColor, uMidColor, 0.14);
-      gl_FragColor = vec4(hazeCol, min(vAlpha * falloff, 0.080) * visibility);
+      vec2 offsetCss = vec2(p.x, -p.y) * vHazeCss;
+      float fragYLocal = vCenterYLocal + dot(offsetCss, vAxisScreenDir) * vLocalYPerCss;
+      float distInLocal = min(fragYLocal - vLoHiLocal.x, vLoHiLocal.y - fragYLocal);
+      float lensMask = smoothstep(vWallPadLocal, vWallPadLocal + max(vFeatherLocal, 1e-4), distInLocal);
+      if (lensMask <= 0.001) discard;
+      float falloff = exp(-4.8 * r2) * (1.0 - smoothstep(0.06, 0.25, r2));
+      gl_FragColor = vec4(uHazeColor, min(vAlpha * falloff * lensMask, uHazeAlphaCap));
     }
   `,
 }
@@ -545,12 +1289,10 @@ const NeuralHazeShader = {
 /**
  * NeuralNetworkField:
  * Merges both left/right wings and all depth tiers into at most 3 total draw calls
- * (1 Haze Points, 1 LineSegments, 1 Star Constellation Points) with
- * a static wave texture and in-place uniform updates.
+ * (1 Localized Haze Points, 1 Non-Indexed LineSegments, 1 Star Constellation Points) with
+ * zero per-frame CPU rasterization, zero DataTexture cutouts, and in-place uniform updates.
  */
 export const NeuralNetworkField = memo(function NeuralNetworkField({
-  leftWaves,
-  rightWaves,
   themeConfig = {},
   nodeScale = 1.0,
   innerFade = 0.04,
@@ -562,8 +1304,6 @@ export const NeuralNetworkField = memo(function NeuralNetworkField({
 
   return (
     <MergedNeuralNetworkField
-      leftWaves={leftWaves}
-      rightWaves={rightWaves}
       themeConfig={themeConfig}
       nodeScale={nodeScale}
       innerFade={innerFade}
@@ -582,21 +1322,35 @@ function buildGeometryKey(config) {
 }
 
 const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
-  leftWaves,
-  rightWaves,
   themeConfig = {},
   nodeScale = 1.0,
   innerFade = 0.04,
 }) {
-  const { viewport, scene, gl, size: canvasSize, invalidate } = useThree()
-  const flowTimeUniform = useContext(FlowTimeContext)
+  const { viewport, scene, gl, size: canvasSize } = useThree()
   const flowTrigUniform = useContext(FlowTrigContext)
+  const timeUniform = useContext(NeuralTimeContext)
+  const prefersReducedMotion = useSyncExternalStore(
+    subscribeReducedMotion,
+    getReducedMotion,
+    getServerReducedMotion
+  )
   const glow = themeConfig.glowIntensity ?? 1.0
   const primaryWire = themeConfig.primaryWire || '#2563eb'
   const secondaryWire = themeConfig.secondaryWire || primaryWire
   const connectionNode = themeConfig.connectionNode || primaryWire
   const particleColor = themeConfig.particle || connectionNode
   const highlightNode = themeConfig.highlightNode || '#ffffff'
+  const neuralHazeColor = themeConfig.neuralHazeColor || ''
+  const neuralBaseColor = themeConfig.neuralBaseColor || ''
+  const neuralMidColor = themeConfig.neuralMidColor || ''
+  const neuralHotColor = themeConfig.neuralHotColor || ''
+  const isViolet = neuralBaseColor === VIOLET_WIRE_CONFIG.neuralBaseColor
+    && neuralMidColor === VIOLET_WIRE_CONFIG.neuralMidColor
+    && neuralHotColor === VIOLET_WIRE_CONFIG.neuralHotColor
+  const neuralHazeScale = themeConfig.neuralHazeScale ?? 1.0
+  const neuralHazeAlphaCap = themeConfig.neuralHazeAlphaCap ?? 0.088
+  const neuralLineScale = themeConfig.neuralLineScale ?? 1.0
+  const neuralPointScale = themeConfig.neuralPointScale ?? 1.0
 
   useEffect(() => {
     if (typeof window === 'undefined') return
@@ -613,52 +1367,6 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
   const leftKey = buildGeometryKey(leftConfig)
   const rightKey = buildGeometryKey(rightConfig)
   const vpWidth = viewport.width
-  const leftWaveNumber = leftWaves.heroWaveNumber
-  const rightWaveNumber = rightWaves.heroWaveNumber
-
-  const waveRails = useMemo(() => {
-    const started = performance.now()
-    const rails = createNeuralWaveTexture(leftWaves, rightWaves)
-    return { ...rails, dt: performance.now() - started }
-  }, [leftWaves, rightWaves])
-  useEffect(() => () => waveRails.texture.dispose(), [waveRails])
-
-  const motionUniforms = useMemo(() => ({
-    uFlowTrig: flowTrigUniform,
-    uTravelOffset: { value: new THREE.Vector2() },
-    uWaveRails: { value: null },
-    uRailEnds: { value: [new THREE.Vector4(), new THREE.Vector4()] },
-    uRibbonToClip: { value: [new THREE.Matrix4(), new THREE.Matrix4()] },
-    uGlobeBounds: { value: new THREE.Vector2(-1, 1) },
-    uDrawingBufferSize: { value: new THREE.Vector2(1, 1) },
-    uCanvasSize: { value: new THREE.Vector2(1, 1) },
-  }), [flowTrigUniform])
-
-  useLayoutEffect(() => {
-    motionUniforms.uWaveRails.value = waveRails.texture
-    motionUniforms.uRailEnds.value = waveRails.ends
-  }, [motionUniforms, waveRails])
-
-  useLayoutEffect(() => {
-    const canvas = gl.domElement
-    const globe = document.getElementById('contact-globe-inner')
-    const measure = () => {
-      const canvasRect = canvas.getBoundingClientRect()
-      const globeRect = globe?.getBoundingClientRect()
-      if (canvasRect.width <= 0 || !globeRect) return
-      const left = 2 * (globeRect.left - canvasRect.left) / canvasRect.width - 1
-      const right = 2 * (globeRect.right - canvasRect.left) / canvasRect.width - 1
-      const bounds = motionUniforms.uGlobeBounds.value
-      if (bounds.x === left && bounds.y === right) return
-      bounds.set(left, right)
-      invalidate()
-    }
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(canvas)
-    if (globe) observer.observe(globe)
-    return () => observer.disconnect()
-  }, [gl, invalidate, motionUniforms])
 
   // 1. Generate left wing independently (nodeScale & innerFade are uniform-only!)
   const leftFieldData = useMemo(() => {
@@ -667,13 +1375,13 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
     const worldX = layout.scaleX * Math.max(0.25, Math.abs(Math.cos(((leftConfig.yawY ?? 0) * Math.PI) / 180)))
     const aspect = layout.scaleY / worldX
     const xScale = Math.max(0.85, Math.min(2.2, worldX / 0.591))
-    const field = generateRefinedNeuralField('left', H_VAL, leftConfig, aspect, xScale)
+    const field = generateRefinedNeuralField('left', H_VAL, leftConfig, aspect, xScale, isViolet)
     return {
       field,
       dt: performance.now() - t0,
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [leftKey, vpWidth])
+  }, [leftKey, vpWidth, isViolet])
 
   // 2. Generate right wing independently
   const rightFieldData = useMemo(() => {
@@ -682,13 +1390,13 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
     const worldX = layout.scaleX * Math.max(0.25, Math.abs(Math.cos(((rightConfig.yawY ?? 0) * Math.PI) / 180)))
     const aspect = layout.scaleY / worldX
     const xScale = Math.max(0.85, Math.min(2.2, worldX / 0.591))
-    const field = generateRefinedNeuralField('right', H_VAL, rightConfig, aspect, xScale)
+    const field = generateRefinedNeuralField('right', H_VAL, rightConfig, aspect, xScale, isViolet)
     return {
       field,
       dt: performance.now() - t0,
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rightKey, vpWidth])
+  }, [rightKey, vpWidth, isViolet])
 
   useEffect(() => () => disposeNeuralField(leftFieldData.field), [leftFieldData])
   useEffect(() => () => disposeNeuralField(rightFieldData.field), [rightFieldData])
@@ -705,16 +1413,28 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
     const matLeft = getRibbonMatrix({ ...leftConfig, side: 'left' }, layoutLeft)
     const matRight = getRibbonMatrix({ ...rightConfig, side: 'right' }, layoutRight)
 
-    const mergedLinesGeo = mergeWingGeometries(leftField.linesGeo, rightField.linesGeo)
-    const mergedPointsGeo = mergeWingGeometries(leftField.pointsGeo, rightField.pointsGeo)
-    const mergedHazeGeo = mergeWingGeometries(leftField.hazeGeo, rightField.hazeGeo)
+    const leftXAxis = new THREE.Vector3().setFromMatrixColumn(matLeft, 0)
+    const leftFlowAxis = new THREE.Vector3().setFromMatrixColumn(matLeft, 1)
+    const rightXAxis = new THREE.Vector3().setFromMatrixColumn(matRight, 0)
+    const rightFlowAxis = new THREE.Vector3().setFromMatrixColumn(matRight, 1)
+
+    const mergedLinesGeo = mergeTransformedGeometries(leftField.linesGeo, matLeft, rightField.linesGeo, matRight)
+    const mergedPointsGeo = mergeTransformedGeometries(leftField.pointsGeo, matLeft, rightField.pointsGeo, matRight)
+    const mergedHazeGeo = mergeTransformedGeometries(leftField.hazeGeo, matLeft, rightField.hazeGeo, matRight)
     const mergeDt = performance.now() - mergeStarted
 
     return {
+      signalRoutes: {
+        left: leftField.pointsGeo.userData.signalRouteCount ?? 0,
+        right: rightField.pointsGeo.userData.signalRouteCount ?? 0,
+      },
       linesGeo: mergedLinesGeo,
       pointsGeo: mergedPointsGeo,
       hazeGeo: mergedHazeGeo,
-      ribbonMatrices: [matLeft, matRight],
+      leftXAxis,
+      leftFlowAxis,
+      rightXAxis,
+      rightFlowAxis,
       timings: {
         left: leftFieldData.dt,
         right: rightFieldData.dt,
@@ -727,39 +1447,33 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
 
   useEffect(() => () => disposeNeuralField(mergedGeometries), [mergedGeometries])
 
-  const beforeRender = useCallback((renderer, _scene, camera) => {
-    const time = flowTimeUniform.value
-    motionUniforms.uTravelOffset.value.set(
-      getNeuralTravelOffset(time, leftWaveNumber),
-      getNeuralTravelOffset(time, rightWaveNumber)
-    )
-    renderer.getDrawingBufferSize(motionUniforms.uDrawingBufferSize.value)
-    motionUniforms.uCanvasSize.value.set(Math.max(1, canvasSize.width), Math.max(1, canvasSize.height))
-    const clipMatrices = motionUniforms.uRibbonToClip.value
-    for (let wing = 0; wing < 2; wing++) {
-      clipMatrices[wing].multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
-        .multiply(mergedGeometries.ribbonMatrices[wing])
-    }
-  }, [flowTimeUniform, leftWaveNumber, rightWaveNumber, motionUniforms, mergedGeometries, canvasSize.width, canvasSize.height])
-
   useLayoutEffect(() => {
     if (typeof window !== 'undefined') {
-      const times = mergedGeometries.timings
-      window.__neuralBuildTimes = { ...times, rails: waveRails.dt, total: times.total + waveRails.dt }
+      window.__neuralBuildTimes = {
+        ...mergedGeometries.timings,
+      }
     }
-  }, [mergedGeometries, waveRails])
+  }, [mergedGeometries])
 
   // 4. Create the 3 ShaderMaterials once per mount (uniforms updated in-place via useLayoutEffect)
   const lineMat = useMemo(() => {
     return new THREE.ShaderMaterial({
       uniforms: {
-        ...motionUniforms,
         uLineOpacityPair: { value: new THREE.Vector2(0.9, 0.9) },
         uInnerFadePair: { value: new THREE.Vector2(0.04, 0.04) },
+        uXAxisLeft: { value: new THREE.Vector3(1, 0, 0) },
+        uXAxisRight: { value: new THREE.Vector3(1, 0, 0) },
+        uFlowAxisLeft: { value: new THREE.Vector3(0, 1, 0) },
+        uFlowAxisRight: { value: new THREE.Vector3(0, 1, 0) },
+        uFlowTrig: flowTrigUniform,
+        uTime: timeUniform,
+        uDriftScale: { value: 1.0 },
+        uRestingLineScale: { value: 1 },
         uBaseColor: { value: new THREE.Color() },
         uMidColor: { value: new THREE.Color() },
         uHotColor: { value: new THREE.Color() },
         uPixelRatio: { value: 1 },
+        uViewportHeight: { value: 800 },
       },
       vertexShader: NeuralLineShader.vertexShader,
       fragmentShader: NeuralLineShader.fragmentShader,
@@ -768,19 +1482,24 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
       depthTest: false,
       depthWrite: false,
     })
-  }, [motionUniforms])
+  }, [flowTrigUniform, timeUniform])
 
   const pointMat = useMemo(() => {
     return new THREE.ShaderMaterial({
       uniforms: {
-        ...motionUniforms,
         uGlowIntensityPair: { value: new THREE.Vector2(1, 1) },
         uNodeScalePair: { value: new THREE.Vector2(1, 1) },
         uInnerFadePair: { value: new THREE.Vector2(0.04, 0.04) },
+        uFlowAxisLeft: { value: new THREE.Vector3(0, 1, 0) },
+        uFlowAxisRight: { value: new THREE.Vector3(0, 1, 0) },
+        uFlowTrig: flowTrigUniform,
+        uTime: timeUniform,
+        uDriftScale: { value: 1.0 },
         uBaseColor: { value: new THREE.Color() },
         uMidColor: { value: new THREE.Color() },
         uHotColor: { value: new THREE.Color() },
         uPixelRatio: { value: 1 },
+        uViewportHeight: { value: 800 },
       },
       vertexShader: NeuralPointShader.vertexShader,
       fragmentShader: NeuralPointShader.fragmentShader,
@@ -789,19 +1508,26 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
       depthTest: false,
       depthWrite: false,
     })
-  }, [motionUniforms])
+  }, [flowTrigUniform, timeUniform])
 
   const hazeMat = useMemo(() => {
     return new THREE.ShaderMaterial({
       uniforms: {
-        ...motionUniforms,
         uHazeGlowPair: { value: new THREE.Vector2(1, 1) },
         uNodeScalePair: { value: new THREE.Vector2(1, 1) },
         uInnerFadePair: { value: new THREE.Vector2(0.04, 0.04) },
+        uFlowAxisLeft: { value: new THREE.Vector3(0, 1, 0) },
+        uFlowAxisRight: { value: new THREE.Vector3(0, 1, 0) },
+        uFlowTrig: flowTrigUniform,
+        uTime: timeUniform,
+        uDriftScale: { value: 1.0 },
+        uHazeColor: { value: new THREE.Color() },
+        uHazeAlphaCap: { value: 0.088 },
         uBaseColor: { value: new THREE.Color() },
         uMidColor: { value: new THREE.Color() },
         uHotColor: { value: new THREE.Color() },
         uPixelRatio: { value: 1 },
+        uViewportHeight: { value: 800 },
       },
       vertexShader: NeuralHazeShader.vertexShader,
       fragmentShader: NeuralHazeShader.fragmentShader,
@@ -810,7 +1536,7 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
       depthTest: false,
       depthWrite: false,
     })
-  }, [motionUniforms])
+  }, [flowTrigUniform, timeUniform])
 
   const rightGlowMult = rightConfig.glowIntensity ?? 1.0
   const leftGlowMult = leftConfig.glowIntensity ?? 1.0
@@ -826,11 +1552,26 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
   const rightOuterX = rightConfig.outerXOffset ?? 0.0
 
   useLayoutEffect(() => {
+    for (const material of [lineMat, pointMat, hazeMat]) {
+      if (Boolean(material.defines.NEURAL_VIOLET_POLISH) === isViolet) continue
+      if (isViolet) material.defines.NEURAL_VIOLET_POLISH = 1
+      else delete material.defines.NEURAL_VIOLET_POLISH
+      material.needsUpdate = true
+    }
     const rampBase = lineMat.uniforms.uBaseColor.value
     const rampMid = lineMat.uniforms.uMidColor.value
     const rampHot = lineMat.uniforms.uHotColor.value
     computeThemeRamp(
-      { primaryWire, secondaryWire, connectionNode, particle: particleColor, highlightNode },
+      {
+        primaryWire,
+        secondaryWire,
+        connectionNode,
+        particle: particleColor,
+        highlightNode,
+        neuralBaseColor,
+        neuralMidColor,
+        neuralHotColor,
+      },
       rampBase,
       rampMid,
       rampHot
@@ -867,28 +1608,61 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
       material.uniforms.uMidColor.value.copy(rampMid)
       material.uniforms.uHotColor.value.copy(rampHot)
       material.uniforms.uPixelRatio.value = viewport.dpr
-      material.uniforms.uInnerFadePair.value.set(leftFade, rightFade)
+      material.uniforms.uViewportHeight.value = Math.max(1, canvasSize.height)
+      // Bring the violet web in a little sooner under the restored ribbon taper.
+      const innerFadeScale = isViolet && material !== hazeMat ? 0.50 : 1.0
+      material.uniforms.uInnerFadePair.value.set(leftFade * innerFadeScale, rightFade * innerFadeScale)
+      material.uniforms.uFlowAxisLeft.value.copy(mergedGeometries.leftFlowAxis)
+      material.uniforms.uFlowAxisRight.value.copy(mergedGeometries.rightFlowAxis)
     }
 
     lineMat.uniforms.uLineOpacityPair.value.set(
-      Math.min(1.12, leftGlow * 0.78),
-      Math.min(1.12, rightGlow * 0.78)
+      Math.min(1.12, leftGlow * 0.80),
+      Math.min(1.12, rightGlow * 0.80)
     )
+    lineMat.uniforms.uXAxisLeft.value.copy(mergedGeometries.leftXAxis)
+    lineMat.uniforms.uXAxisRight.value.copy(mergedGeometries.rightXAxis)
+    const driftActive = prefersReducedMotion ? 0.0 : 1.0
+    lineMat.uniforms.uDriftScale.value = driftActive
+    lineMat.uniforms.uRestingLineScale.value = neuralLineScale
     pointMat.uniforms.uGlowIntensityPair.value.set(
-      Math.min(1.30, leftGlow * 0.94),
-      Math.min(1.30, rightGlow * 0.94)
+      Math.min(1.32, leftGlow * 0.96 * neuralPointScale),
+      Math.min(1.32, rightGlow * 0.96 * neuralPointScale)
     )
     pointMat.uniforms.uNodeScalePair.value.set(leftNS, rightNS)
+    pointMat.uniforms.uDriftScale.value = driftActive
+    hazeMat.uniforms.uDriftScale.value = driftActive
+    if (typeof window !== 'undefined') {
+      window.__neuralMotionState = {
+        driftActive,
+        peakWanderPx: NEURAL_WANDER_PX,
+        signalCycleSeconds: SIGNAL_CYCLE_SECONDS,
+        signalRoutes: mergedGeometries.signalRoutes,
+        timeUniform,
+        pointMat,
+        lineMat,
+        hazeMat,
+      }
+    }
+    const hazeScaleBoost = isViolet ? 1.32 : 1.0
     hazeMat.uniforms.uHazeGlowPair.value.set(
-      Math.min(1.00, leftGlow * 0.70),
-      Math.min(1.00, rightGlow * 0.70)
+      Math.min(1.06, leftGlow * 0.76 * neuralHazeScale * hazeScaleBoost),
+      Math.min(1.06, rightGlow * 0.76 * neuralHazeScale * hazeScaleBoost)
     )
+    if (neuralHazeColor) {
+      hazeMat.uniforms.uHazeColor.value.set(neuralHazeColor)
+    } else {
+      hazeMat.uniforms.uHazeColor.value.copy(rampBase).lerp(rampMid, 0.18)
+    }
+    hazeMat.uniforms.uHazeAlphaCap.value = neuralHazeAlphaCap
     hazeMat.uniforms.uNodeScalePair.value.set(leftNS, rightNS)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     lineMat,
     pointMat,
     hazeMat,
+    timeUniform,
+    prefersReducedMotion,
     glow,
     innerFade,
     nodeScale,
@@ -910,7 +1684,18 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
     connectionNode,
     particleColor,
     highlightNode,
+    neuralHazeColor,
+    neuralBaseColor,
+    neuralMidColor,
+    neuralHotColor,
+    isViolet,
+    neuralHazeScale,
+    neuralHazeAlphaCap,
+    neuralLineScale,
+    neuralPointScale,
     viewport.dpr,
+    canvasSize.height,
+    mergedGeometries,
   ])
 
   useEffect(() => () => lineMat.dispose(), [lineMat])
@@ -924,18 +1709,16 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
         <points
           geometry={mergedGeometries.hazeGeo}
           material={hazeMat}
-          onBeforeRender={beforeRender}
           matrixAutoUpdate={false}
           frustumCulled={false}
         />
       )}
 
-      {/* 2. Triangulated Synaptic Spiderweb (1 draw call) */}
+      {/* 2. Triangulated Synaptic Spiderweb (1 indexed draw call) */}
       {mergedGeometries.linesGeo && (
         <lineSegments
           geometry={mergedGeometries.linesGeo}
           material={lineMat}
-          onBeforeRender={beforeRender}
           matrixAutoUpdate={false}
           frustumCulled={false}
         />
@@ -946,7 +1729,6 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
         <points
           geometry={mergedGeometries.pointsGeo}
           material={pointMat}
-          onBeforeRender={beforeRender}
           matrixAutoUpdate={false}
           frustumCulled={false}
         />
