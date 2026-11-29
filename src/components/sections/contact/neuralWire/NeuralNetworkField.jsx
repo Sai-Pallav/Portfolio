@@ -1,19 +1,15 @@
 import { memo, useMemo, useEffect, useLayoutEffect, useContext, useSyncExternalStore } from 'react'
 import * as THREE from 'three'
-import { useThree, useFrame, createPortal } from '@react-three/fiber'
+import { useThree, createPortal } from '@react-three/fiber'
 import { H_VAL } from './generateWireGeometry'
 import { generateRefinedNeuralField } from './neuralPocketBounds'
 import { useWireframeConfig } from './WireframeConfigContext'
-import { FlowTimeContext, FlowTrigContext } from './animationContract'
+import { FlowTimeContext, FlowTrigContext, SIGNAL_CYCLE_SECONDS } from './animationContract'
 import { getWireThemeConfig } from './wireThemeConfig'
 
-const ROLL_PERIOD_SECONDS = 74.67
-const TWO_PI = Math.PI * 2.0
-
-function computeWrappedRollAngle(timeVal) {
-  const wrapped = ((timeVal % ROLL_PERIOD_SECONDS) + ROLL_PERIOD_SECONDS) % ROLL_PERIOD_SECONDS
-  return (wrapped / ROLL_PERIOD_SECONDS) * TWO_PI
-}
+// Peak flow-field displacement of a node from its rest position, in CSS pixels.
+const NEURAL_FLOW_PEAK_PX = 7.0
+const VIOLET_WIRE_CONFIG = getWireThemeConfig('midnight-violet')
 
 function subscribeReducedMotion(callback) {
   if (typeof window === 'undefined') return () => { }
@@ -250,12 +246,37 @@ function computeThemeRamp(themeConfig, outBase, outMid, outHot) {
   outHot.copy(_cHighlight).lerp(_cWhite, 0.76)
 }
 
-// Compact attribute interface (12 custom + 3 Three.js built-ins = 15 <= 16 WebGL limit).
-// ZERO per-vertex sin/cos in GLSL; driven purely by uFlowTrig, uRollAnglePair & uTime.
+// Compact attribute interface: lines and points each stay at <= 13 of the 16 WebGL vertex attributes.
+// Motion is a shared divergence-free flow field plus graph-routed signals, driven by uTime only.
 const SAFE_MAX_GLSL = `
   float safeMax(float a, float b) {
     float diff = a - b;
     return 0.5 * (a + b + sqrt(diff * diff + 1e-8) - 1e-4);
+  }
+`
+
+// Signals and node flashes share this clock; 240 s / 24 s keeps it seamless in the precision window.
+const SIGNAL_TIMING_GLSL = `
+  const float SIGNAL_CYCLE = ${SIGNAL_CYCLE_SECONDS.toFixed(1)};
+
+  float signalClock(float timeVal) {
+    return mod(mod(timeVal, 240.0), SIGNAL_CYCLE);
+  }
+
+  // Seconds since an event in the looping cycle, wrapped to [0, cycle).
+  float signalSince(float clock, float eventTime) {
+    return mod(clock - eventTime + SIGNAL_CYCLE, SIGNAL_CYCLE);
+  }
+
+  float nodeFlash(float clock, vec2 arrivals) {
+    float flash = 0.0;
+    for (int i = 0; i < 2; i++) {
+      float arrival = i == 0 ? arrivals.x : arrivals.y;
+      if (arrival < 0.0) continue;
+      float since = signalSince(clock, arrival);
+      flash = max(flash, smoothstep(0.0, 0.12, since) * exp(-since / 0.8) * step(since, 3.0));
+    }
+    return flash;
   }
 `
 
@@ -271,8 +292,6 @@ const POCKET_MASK_GLSL = `
   uniform float uViewportHeight;
   uniform vec3 uFlowAxisLeft;
   uniform vec3 uFlowAxisRight;
-  uniform vec3 uDepthAxisLeft;
-  uniform vec3 uDepthAxisRight;
 
   ${SAFE_MAX_GLSL}
 
@@ -281,12 +300,28 @@ const POCKET_MASK_GLSL = `
     return x * x * x * (x * (x * 6.0 - 15.0) + 10.0);
   }
 
+  // Fit whole cycles into the precision window so wrapping cannot snap the motion.
+  float loopedNeuralPhase(float timeVal, float rate) {
+    const float radiansPerSecond = 6.28318530718 / 240.0;
+    return mod(timeVal, 240.0) * radiansPerSecond * floor(rate / radiansPerSecond + 0.5);
+  }
+
+  #ifdef NEURAL_VIOLET_POLISH
+  float neuralWallFeatherPx(float halfHeightPx) {
+    return clamp(0.07 * halfHeightPx, 1e-4, 4.0);
+  }
+  #endif
+
   float flowPocketVisibility() {
     float innerFade = mix(uInnerFadePair.x, uInnerFadePair.y, aPocketFrame.w);
     float innerStart = clamp(innerFade * 0.28, 0.035, 0.09);
     float innerSpan = max(0.11, innerFade * 0.52);
     float innerMask = pocketEase((aRelativeCoord.x - innerStart) / innerSpan);
+    #ifdef NEURAL_VIOLET_POLISH
+    float outerMask = 1.0 - pocketEase((aRelativeCoord.x - 0.885) / 0.090);
+    #else
     float outerMask = 1.0 - pocketEase((aRelativeCoord.x - 0.945) / 0.055);
+    #endif
     return innerMask * outerMask;
   }
 
@@ -349,31 +384,28 @@ const POCKET_MASK_GLSL = `
   PocketMaskEval evalStaticPocketMask(vec3 fixedPos, float yLocal) {
     return evalPocketMaskWaves(fixedPos, yLocal, aWaveBias, aWaveCos, aWaveSin, aPocketFrame.w);
   }
-
-  float evalStrandWake(PocketMaskEval p, float yLocal) {
-    // Instantaneous vertical travel rate of each of the 4 wave strands (dY/dTheta)
-    vec4 vel = aWaveSin * uFlowTrig.x - aWaveCos * uFlowTrig.y;
-    vec4 absVel = abs(vel);
-    // Restrict wake to actively sweeping inner crossing strands inside [lo, hi]
-    vec4 speedMask = smoothstep(0.08 * p.radius, 0.35 * p.radius, absVel);
-    vec4 marginIn = min(p.strandY - p.lo, p.hi - p.strandY);
-    vec4 innerMask = smoothstep(0.03 * p.radius, 0.22 * p.radius, marginIn);
-    // Signed distance strictly BEHIND each strand along its travel direction
-    vec4 dir = mix(vec4(-1.0), vec4(1.0), step(vec4(0.0), vel));
-    vec4 distBehindNorm = ((p.strandY - yLocal) * dir) / p.radius;
-    // Narrow trailing shimmer behind the crossing strand (zero at crossing so dip stays intact)
-    vec4 wakeRise = smoothstep(0.035, 0.125, distBehindNorm);
-    vec4 wakeFall = 1.0 - smoothstep(0.125, 0.38, distBehindNorm);
-    vec4 wake4 = wakeRise * wakeFall * speedMask * innerMask;
-    return clamp(max(max(wake4.x, wake4.y), max(wake4.z, wake4.w)), 0.0, 1.0);
-  }
 `
 
 
 const NEURAL_3D_TRANSFORM_GLSL = `
-  vec3 computeHarmonicDrift(
+  // Divergence-free flow field: three slow stream-function modes evaluated on the REST world position.
+  // D = (dPsi/dy, -dPsi/dx) can neither bunch nor spread nodes, so the web never opens gaps, and the
+  // long wavelengths (>> node spacing) move neighbours together while distant regions drift apart.
+  vec2 flowFieldDirection(vec2 p, float timeVal) {
+    const float TAU = 6.28318530718;
+    vec2 d1 = vec2(0.906, 0.423);
+    vec2 d2 = vec2(-0.423, 0.906);
+    vec2 d3 = vec2(-0.940, -0.342);
+    float th1 = dot(d1, p) * (TAU / 2.2) + loopedNeuralPhase(timeVal, TAU / 40.0) + 0.7;
+    float th2 = dot(d2, p) * (TAU / 3.1) + loopedNeuralPhase(timeVal, TAU / 60.0) + 2.9;
+    float th3 = dot(d3, p) * (TAU / 4.3) - loopedNeuralPhase(timeVal, TAU / 80.0) + 4.4;
+    return 0.50 * cos(th1) * vec2(d1.y, -d1.x)
+         + 0.33 * cos(th2) * vec2(d2.y, -d2.x)
+         + 0.17 * cos(th3) * vec2(d3.y, -d3.x);
+  }
+
+  vec3 computeFlowField(
     vec3 restPos,
-    vec4 driftParams,
     float uCoord,
     float distInsidePx,
     float halfHeightPx,
@@ -385,89 +417,46 @@ const NEURAL_3D_TRANSFORM_GLSL = `
   ) {
     if (driftScale <= 0.001) return vec3(0.0);
 
-    // Tip damping: strictly 0 near inner tip for u < 0.08
+    // Keep the converging inner tip, the far outer edge and the live ribbon walls still.
     float tipDamp = smoothstep(0.08, 0.14, uCoord);
-
-    // Outer envelope damping: taper smoothly only at the far outer edge (u > 0.94)
     float outerDamp = 1.0 - smoothstep(0.94, 0.985, uCoord);
-
-    // Margin-localized wall damping: taper smoothly to 0.0 near the live ribbon wall
     float safeWallMargin = max(0.28 * halfHeightPx, 5.0);
-    float normWallDist = clamp(distInsidePx / safeWallMargin, 0.0, 1.0);
-    float wallDamp = smoothstep(0.0, 1.0, normWallDist);
+    float wallDamp = smoothstep(0.0, 1.0, clamp(distInsidePx / safeWallMargin, 0.0, 1.0));
+    float flowDamp = tipDamp * outerDamp * wallDamp;
+    if (flowDamp <= 0.001) return vec3(0.0);
 
-    float driftDamp = tipDamp * outerDamp * wallDamp;
-    if (driftDamp <= 0.001) return vec3(0.0);
-
-    // Cleanly wrapped time to prevent long-session float precision degradation
-    float t = mod(timeVal, 240.0);
-
-    // Out-of-phase Lissajous orbital harmonics in 4.5-7.5 second periods:
-    float f = driftParams.z;
-    float thetaX = t * (0.96 * f) + driftParams.x;
-    float thetaY = t * (1.22 * f) + driftParams.y;
-    float thetaZ = t * (1.08 * f) + (driftParams.x + driftParams.y);
-
-    float dispX = sin(thetaX) * 0.72 + cos(thetaY * 0.6) * 0.28;
-    float dispY = cos(thetaY) * 0.78 + sin(thetaX * 0.5) * 0.22;
-    float dispZ = sin(thetaZ) * 0.50;
-
-    // View-depth perspective conversion: exact CSS px -> world units
-    float viewDepth = max(-viewZ, 1e-4);
-    float worldPerPx = viewDepth / (proj11 * 0.5 * max(vpHeight, 1.0));
-
-    // Calibrated subtle peak drift radius (~1.5 - 2.5 CSS px) layered onto 3D axial roll
-    float ampNorm = clamp((driftParams.w - 0.75) / 0.50, 0.0, 1.0);
-    float baseRadiusPx = mix(1.5, 2.5, ampNorm);
-    float rWorld = baseRadiusPx * worldPerPx * driftDamp * driftScale;
-
-    return vec3(dispX, dispY, dispZ) * rWorld;
+    // Screen-plane motion only, so the depth cue (and brightness) never flickers.
+    float worldPerPx = max(-viewZ, 1e-4) / (proj11 * 0.5 * max(vpHeight, 1.0));
+    vec2 dir = flowFieldDirection(restPos.xy, timeVal);
+    return vec3(dir * (${NEURAL_FLOW_PEAK_PX.toFixed(1)} * worldPerPx * flowDamp * driftScale), 0.0);
   }
 
   struct NeuralTransformResult {
     vec3 worldPos;
     float liveY;
-    float liveZ;
     float depth01;
     PocketMaskEval pocket;
   };
 
-  // Single shared 3D cylinder barrel-roll + endpoint-locked micro-drift transform
-  // injected verbatim into both NeuralPointShader and NeuralLineShader.
+  // Shared endpoint-locked flow transform used by the point, line and signal vertices. Every caller
+  // passes the same rest world position for a node, so stars, edges and signals stay welded.
   NeuralTransformResult applyNeural3DTransform(
     vec3 baseWorldPos,
     float yRestLocal,
-    float y0,
     float z0,
     float localRadius,
     float uCoord,
-    vec4 driftParams,
     vec4 waveBias,
     vec4 waveCos,
     vec4 waveSin,
     float wingSide,
-    float rollAngle,
     float timeVal,
     float driftScale
   ) {
-    float activeRoll = driftScale > 0.5 ? mod(rollAngle, 6.28318530718) : 0.0;
-    float cRoll = cos(activeRoll);
-    float sRoll = sin(activeRoll);
-    float y0Rot = y0 * cRoll - z0 * sRoll;
-    float z0Rot = y0 * sRoll + z0 * cRoll;
-    float dYLocal = y0Rot - y0;
-    float dZLocal = z0Rot - z0;
-    float yRotLocal = yRestLocal + dYLocal;
+    PocketMaskEval p = evalPocketMaskWaves(baseWorldPos, yRestLocal, waveBias, waveCos, waveSin, wingSide);
 
-    vec3 flowAxis = mix(uFlowAxisLeft, uFlowAxisRight, wingSide);
-    vec3 depthAxis = mix(uDepthAxisLeft, uDepthAxisRight, wingSide);
-    vec3 rotatedWorldPos = baseWorldPos + dYLocal * flowAxis + dZLocal * depthAxis;
-
-    PocketMaskEval p = evalPocketMaskWaves(rotatedWorldPos, yRotLocal, waveBias, waveCos, waveSin, wingSide);
-
-    vec3 driftOffset = computeHarmonicDrift(
-      rotatedWorldPos,
-      driftParams,
+    vec3 flowOffset = computeFlowField(
+      baseWorldPos,
       uCoord,
       p.distInsidePx,
       p.halfHeightPx,
@@ -478,9 +467,10 @@ const NEURAL_3D_TRANSFORM_GLSL = `
       driftScale
     );
 
-    vec3 finalWorldPos = rotatedWorldPos + driftOffset;
+    vec3 flowAxis = mix(uFlowAxisLeft, uFlowAxisRight, wingSide);
+    vec3 finalWorldPos = baseWorldPos + flowOffset;
     float flowLen2 = max(dot(flowAxis, flowAxis), 1e-6);
-    float liveY = yRotLocal + dot(driftOffset, flowAxis) / flowLen2;
+    float liveY = yRestLocal + dot(flowOffset, flowAxis) / flowLen2;
     p.view = modelViewMatrix * vec4(finalWorldPos, 1.0);
     p.distInsidePx = min(liveY - p.lo, p.hi - liveY) * p.pxPerLocalY;
     p.minStrandDist = min(
@@ -489,12 +479,15 @@ const NEURAL_3D_TRANSFORM_GLSL = `
     );
 
     float safeR = max(localRadius, 0.002);
-    float depth01 = smoothstep(-safeR, safeR, z0Rot);
+    float depth01 = smoothstep(-safeR, safeR, z0);
+    #ifdef NEURAL_VIOLET_POLISH
+    // Lift the rear floor so back-facing filaments read as faint web, not empty space; the front is unchanged.
+    depth01 = mix(0.40, 1.0, depth01);
+    #endif
 
     NeuralTransformResult res;
     res.worldPos = finalWorldPos;
     res.liveY = liveY;
-    res.liveZ = z0Rot;
     res.depth01 = depth01;
     res.pocket = p;
     return res;
@@ -508,56 +501,61 @@ const NeuralLineShader = {
     attribute vec4 aPartnerBias;
     attribute vec4 aPartnerCos;
     attribute vec4 aPartnerSin;
+    // Signal hop on this edge: [start time in cycle, duration, travel coord of this end (0 or 1), active]
     attribute vec4 aDriftParams;
-    attribute vec4 aPeerDriftParams;
     uniform vec2 uLineOpacityPair;
-    uniform vec2 uRollAnglePair;
-    uniform vec2 uKWavePair;
     uniform vec3 uXAxisLeft;
     uniform vec3 uXAxisRight;
     uniform float uTime;
     uniform float uDriftScale;
     varying float vAlpha;
     varying float vHubAccent;
-    varying vec2 vPulseTrig;
     varying vec4 vStrandY;
     varying float vLocalY;
     varying float vPxPerLocalY;
+    #ifdef NEURAL_VIOLET_POLISH
+    varying float vLongitudinal;
+    #endif
     varying float vEndpointWallMask;
     varying float vFeatherPx;
     varying float vLineBreath;
-    varying float vWingSide;
     varying float vDepth01;
+    varying float vEdgeS;
+    varying float vSignalHead;
+    varying float vEdgeLenPx;
     ${POCKET_MASK_GLSL}
     ${NEURAL_3D_TRANSFORM_GLSL}
+    ${SIGNAL_TIMING_GLSL}
 
     float lineWallFeatherPx(float halfHPx) {
+      #ifdef NEURAL_VIOLET_POLISH
+      return neuralWallFeatherPx(halfHPx);
+      #else
       return clamp(0.036 * halfHPx, 1e-4, 5.85);
+      #endif
     }
 
     void main() {
       float wingSide = aPocketFrame.w;
-      float rollAngle = mix(uRollAnglePair.x, uRollAnglePair.y, wingSide);
-      float y0A = aRelativeCoord.y * aPocketFrame.z;
       float z0A = aRelativeCoord.z * aPocketFrame.z;
 
       NeuralTransformResult resA = applyNeural3DTransform(
         position,
         aPocketFrame.x,
-        y0A,
         z0A,
         aPocketFrame.z,
         aRelativeCoord.x,
-        aDriftParams,
         aWaveBias,
         aWaveCos,
         aWaveSin,
         wingSide,
-        rollAngle,
         uTime,
         uDriftScale
       );
 
+      float featherSelf = lineWallFeatherPx(resA.pocket.halfHeightPx);
+      float lineOpacity = mix(uLineOpacityPair.x, uLineOpacityPair.y, wingSide);
+      float pocketMask = lineOpacity * flowPocketVisibility();
       vec3 xAxis = mix(uXAxisLeft, uXAxisRight, wingSide);
       float signWing = mix(-1.0, 1.0, wingSide);
       float xLen2 = max(dot(xAxis, xAxis), 1e-6);
@@ -577,70 +575,82 @@ const NeuralLineShader = {
       NeuralTransformResult resB = applyNeural3DTransform(
         aPeerPos,
         aPocketFrame.y,
-        aLineStyle.z,
         aLineStyle.w,
         rB,
         uB,
-        aPeerDriftParams,
         aPartnerBias,
         aPartnerCos,
         aPartnerSin,
         wingSide,
-        rollAngle,
         uTime,
         uDriftScale
       );
 
-      float featherSelf = lineWallFeatherPx(resA.pocket.halfHeightPx);
       float featherPartner = lineWallFeatherPx(resB.pocket.halfHeightPx);
+      #ifdef NEURAL_VIOLET_POLISH
+      float maskSelf = smoothstep(-0.25 * featherSelf, 0.90 * featherSelf, resA.pocket.distInsidePx);
+      float maskPartner = smoothstep(-0.25 * featherPartner, 0.90 * featherPartner, resB.pocket.distInsidePx);
+      // Keep an edge while either end is inside the live pocket; the fragment pass clips it at the wall.
+      vEndpointWallMask = max(maskSelf, maskPartner);
+      #else
       float maskSelf = smoothstep(0.0, featherSelf, resA.pocket.distInsidePx);
       float maskPartner = smoothstep(0.0, featherPartner, resB.pocket.distInsidePx);
-
-      float lineOpacity = mix(uLineOpacityPair.x, uLineOpacityPair.y, wingSide);
       float strandYield = mix(0.68, 1.0, smoothstep(0.0, 0.052 * resA.pocket.radius + 0.010, resA.pocket.minStrandDist));
-      float pocketMask = lineOpacity * flowPocketVisibility() * strandYield;
+      pocketMask *= strandYield;
+      vEndpointWallMask = min(maskSelf, maskPartner);
+      #endif
 
-      // Soft luminance breath (~8-12%) + trailing inner-strand wake shimmer (~13% boost)
-      float tLineTwinkle = mod(uTime, 240.0) * (1.257 * aDriftParams.z) + aDriftParams.x;
-      float lineBreath = 0.5 + 0.5 * cos(tLineTwinkle);
-      float lineWake = uDriftScale > 0.5 ? evalStrandWake(resA.pocket, resA.liveY) : 0.0;
-      float vBreath = uDriftScale > 0.5 ? mix(0.89, 1.11, lineBreath) * (1.0 + 0.13 * lineWake) : 1.0;
+      // One shared, very slow breath for the whole web (no per-edge flicker).
+      bool animated = uDriftScale > 0.5;
+      vLineBreath = animated ? 1.0 + 0.05 * sin(loopedNeuralPhase(uTime, 6.28318530718 / 9.6)) : 1.0;
 
-      float kWave = mix(uKWavePair.x, uKWavePair.y, wingSide);
-      float phiA = kWave * aRelativeCoord.x;
+      // Signal comet: head position along this edge in travel coordinates (0 = entry, 1 = exit).
+      vEdgeS = aDriftParams.z;
+      vSignalHead = -1.0;
+      if (animated && aDriftParams.w > 0.5) {
+        float since = signalSince(signalClock(uTime), aDriftParams.x);
+        vSignalHead = since / max(aDriftParams.y, 1e-3);
+      }
+      vec4 clipA = projectionMatrix * resA.pocket.view;
+      vec4 clipB = projectionMatrix * resB.pocket.view;
+      vec2 ndcDelta = clipB.xy / max(clipB.w, 1e-4) - clipA.xy / max(clipA.w, 1e-4);
+      float aspect = projectionMatrix[1][1] / max(projectionMatrix[0][0], 1e-4);
+      vEdgeLenPx = max(length(vec2(ndcDelta.x * aspect, ndcDelta.y)) * 0.5 * max(uViewportHeight, 1.0), 1.0);
 
       vAlpha = aLineStyle.x * pocketMask;
       vHubAccent = aLineStyle.y;
-      vPulseTrig = vec2(cos(phiA), sin(phiA));
       vStrandY = resA.pocket.strandY;
       vLocalY = resA.liveY;
       vPxPerLocalY = resA.pocket.pxPerLocalY;
-      vEndpointWallMask = min(maskSelf, maskPartner);
+      #ifdef NEURAL_VIOLET_POLISH
+      vLongitudinal = aRelativeCoord.x;
+      #endif
       vFeatherPx = featherSelf;
-      vLineBreath = vBreath;
-      vWingSide = wingSide;
       vDepth01 = resA.depth01;
 
-      gl_Position = projectionMatrix * resA.pocket.view;
+      gl_Position = clipA;
     }
   `,
   fragmentShader: `
-    uniform vec2 uFlowTrig;
     uniform float uRestingLineScale;
     uniform vec3 uBaseColor;
     uniform vec3 uMidColor;
     uniform vec3 uHotColor;
     varying float vAlpha;
     varying float vHubAccent;
-    varying vec2 vPulseTrig;
     varying vec4 vStrandY;
     varying float vLocalY;
     varying float vPxPerLocalY;
+    #ifdef NEURAL_VIOLET_POLISH
+    varying float vLongitudinal;
+    #endif
     varying float vEndpointWallMask;
     varying float vFeatherPx;
     varying float vLineBreath;
-    varying float vWingSide;
     varying float vDepth01;
+    varying float vEdgeS;
+    varying float vSignalHead;
+    varying float vEdgeLenPx;
     ${SAFE_MAX_GLSL}
 
     void main() {
@@ -657,19 +667,47 @@ const NeuralLineShader = {
       float depth01 = clamp(vDepth01, 0.0, 1.0);
       float frontLift = smoothstep(0.50, 1.0, depth01);
       float depthOpacity = mix(0.50, 1.30, depth01) * (1.0 + 0.27 * frontLift);
+      #ifdef NEURAL_VIOLET_POLISH
+      depthOpacity *= mix(0.85, 1.0, smoothstep(0.0, 0.50, depth01)) * (1.0 + 0.10 * frontLift);
+      float radius = max(0.5 * (hi - lo), 1e-5);
+      vec4 strandDist = abs(vLocalY - vStrandY);
+      float nearestStrand = min(min(strandDist.x, strandDist.y), min(strandDist.z, strandDist.w));
+      float ribbonClearance = smoothstep(0.0, 0.052 * radius + 0.010, nearestStrand);
+      float pairCross = min(max(strandDist.x, strandDist.y), max(strandDist.z, strandDist.w));
+      float crossing = (1.0 - smoothstep(0.025, 0.16, pairCross / radius))
+        * smoothstep(0.16, 0.24, vLongitudinal)
+        * smoothstep(0.12, 0.35, fragDistInPx / max(radius * vPxPerLocalY, 1e-4));
+      alphaMask *= mix(mix(0.68, 0.88, depth01), 1.0, ribbonClearance)
+        * (1.0 - crossing * mix(0.15, 0.05, depth01));
+      #endif
 
-      vec2 pDir = vPulseTrig * inversesqrt(max(dot(vPulseTrig, vPulseTrig), 1e-4));
-      float pulse = 0.5 + 0.5 * dot(pDir, uFlowTrig);
+      // Short glowing tail just behind the travelling signal (about 30 px), fading after it leaves the edge.
+      float trail = 0.0;
+      if (vSignalHead >= 0.0) {
+        float behindPx = (vSignalHead - vEdgeS) * vEdgeLenPx;
+        trail = step(0.0, behindPx) * exp(-behindPx / 30.0) * (1.0 - smoothstep(0.0, 1.2, vSignalHead - 1.0));
+      }
+
       float accent = clamp(vHubAccent, 0.0, 1.0);
-      float pulseBoost = mix(0.76, 1.24, pulse) * (1.0 + 0.12 * accent * pulse);
-      vec3 webTint = mix(uBaseColor, uMidColor, mix(0.40, 0.72, depth01) + 0.16 * pulse);
-      vec3 lineCol = mix(webTint, uHotColor, clamp((0.06 + 0.10 * depth01 + 0.10 * pulse) * accent, 0.0, 0.28));
+      #ifdef NEURAL_VIOLET_POLISH
+      float pathway = smoothstep(0.04, 0.31, accent);
+      float restBoost = mix(0.86, 1.04, pathway);
+      vec3 lineCol = mix(uBaseColor, uMidColor, mix(0.38, 0.76, depth01) + 0.16 * pathway);
+      vec3 frontTint = mix(uHotColor, vec3(0.78, 0.82, 1.0), 0.45);
+      lineCol = mix(lineCol, frontTint, 0.22 * smoothstep(0.45, 1.0, depth01));
+      float alphaCap = mix(0.62, 0.40, frontLift);
+      #else
+      float restBoost = 1.0 + 0.06 * accent;
+      vec3 webTint = mix(uBaseColor, uMidColor, mix(0.40, 0.72, depth01) + 0.08);
+      vec3 lineCol = mix(webTint, uHotColor, clamp((0.11 + 0.10 * depth01) * accent, 0.0, 0.28));
       vec3 frontTint = mix(uHotColor, vec3(0.62, 0.58, 0.78), 0.5);
       lineCol = mix(lineCol, frontTint, 0.20 * smoothstep(0.55, 1.0, depth01));
-
-      // Calm, softly breathing synaptic filaments with protected Z-depth legibility
       float alphaCap = mix(0.62, 0.52, frontLift);
-      float outAlpha = clamp(alphaMask * depthOpacity * pulseBoost * vLineBreath, 0.0, alphaCap);
+      #endif
+
+      lineCol = mix(lineCol, uHotColor, 0.65 * trail);
+      alphaCap = mix(alphaCap, 0.80, trail);
+      float outAlpha = clamp(alphaMask * depthOpacity * restBoost * vLineBreath * (1.0 + 2.2 * trail), 0.0, alphaCap);
       if (outAlpha <= 0.001) discard;
       gl_FragColor = vec4(lineCol, outAlpha);
     }
@@ -679,51 +717,115 @@ const NeuralLineShader = {
 const NeuralPointShader = {
   vertexShader: `
     attribute vec4 aPointStyle;
+    // Nodes: [arrival 1, arrival 2, -, -] in the signal cycle (-1 = none).
+    // Signals: [hop start, hop duration, first-hop flag, last-hop flag].
     attribute vec4 aDriftParams;
+    // Signal sprites only: hop end rest position, [rest local y, z0, radius, u] and wave strands.
+    attribute vec3 aPeerPos;
+    attribute vec4 aPeerCyl;
+    attribute vec4 aPartnerBias;
+    attribute vec4 aPartnerCos;
+    attribute vec4 aPartnerSin;
     uniform vec2 uGlowIntensityPair;
     uniform vec2 uNodeScalePair;
-    uniform vec2 uRollAnglePair;
     uniform float uTime;
     uniform float uDriftScale;
     varying float vAlpha;
     varying float vTier;
     varying float vTwinkle;
     varying float vBreath;
-    varying float vWake;
+    varying float vFlash;
     varying float vDepth01;
+    #ifdef NEURAL_VIOLET_POLISH
+    varying vec4 vPointWall;
+    #endif
     ${POCKET_MASK_GLSL}
     ${NEURAL_3D_TRANSFORM_GLSL}
+    ${SIGNAL_TIMING_GLSL}
+
+    void hidePoint() {
+      gl_PointSize = 0.0;
+      vAlpha = 0.0;
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    }
 
     void main() {
       float wingSide = aPocketFrame.w;
-      float rollAngle = mix(uRollAnglePair.x, uRollAnglePair.y, wingSide);
-      float y0 = aRelativeCoord.y * aPocketFrame.z;
-      float z0 = aRelativeCoord.z * aPocketFrame.z;
+      bool animated = uDriftScale > 0.5;
+      float glowIntensity = mix(uGlowIntensityPair.x, uGlowIntensityPair.y, wingSide);
+      float nodeScale = mix(uNodeScalePair.x, uNodeScalePair.y, wingSide);
+      float safeDpr = clamp(uPixelRatio, 1.0, 2.5);
+      vTier = aPointStyle.z;
+      vBreath = 0.5;
+      vFlash = 0.0;
+      #ifdef NEURAL_VIOLET_POLISH
+      vPointWall = vec4(0.0, 1.0, 1e3, 1e3);
+      #endif
 
       NeuralTransformResult res = applyNeural3DTransform(
         position,
         aPocketFrame.x,
-        y0,
-        z0,
+        aRelativeCoord.z * aPocketFrame.z,
         aPocketFrame.z,
         aRelativeCoord.x,
-        aDriftParams,
         aWaveBias,
         aWaveCos,
         aWaveSin,
         wingSide,
-        rollAngle,
         uTime,
         uDriftScale
       );
 
-      vTier = aPointStyle.z;
-      float glowIntensity = mix(uGlowIntensityPair.x, uGlowIntensityPair.y, wingSide);
-      float nodeScale = mix(uNodeScalePair.x, uNodeScalePair.y, wingSide);
+      if (vTier < -1.5) {
+        // Travelling signal: rides the hop edge between its two flowing endpoints.
+        if (!animated) { hidePoint(); return; }
+        float since = signalSince(signalClock(uTime), aDriftParams.x);
+        float hopDur = max(aDriftParams.y, 1e-3);
+        if (since >= hopDur) { hidePoint(); return; }
+        float s = since / hopDur;
+        NeuralTransformResult resB = applyNeural3DTransform(
+          aPeerPos,
+          aPeerCyl.x,
+          aPeerCyl.y,
+          aPeerCyl.z,
+          aPeerCyl.w,
+          aPartnerBias,
+          aPartnerCos,
+          aPartnerSin,
+          wingSide,
+          uTime,
+          uDriftScale
+        );
+        vec4 strandY = mix(res.pocket.strandY, resB.pocket.strandY, s);
+        float lo = -safeMax(safeMax(-strandY.x, -strandY.y), safeMax(-strandY.z, -strandY.w));
+        float hi =  safeMax(safeMax( strandY.x,  strandY.y), safeMax( strandY.z,  strandY.w));
+        float liveY = mix(res.liveY, resB.liveY, s);
+        float insidePx = min(liveY - lo, hi - liveY) * mix(res.pocket.pxPerLocalY, resB.pocket.pxPerLocalY, s);
+        if (insidePx <= 0.0) { hidePoint(); return; }
+        vec4 view = mix(res.pocket.view, resB.pocket.view, s);
+        float depth01 = mix(res.depth01, resB.depth01, s);
+        float fadeIn = aDriftParams.z > 0.5 ? smoothstep(0.0, 0.35, s) : 1.0;
+        float fadeOut = aDriftParams.w > 0.5 ? 1.0 - smoothstep(0.65, 1.0, s) : 1.0;
+        float persp = clamp(8.0 / max(-view.z, 1e-4), 0.75, 1.25);
+        float signalCss = 5.2 * nodeScale * persp * mix(0.80, 1.10, depth01);
+        vDepth01 = depth01;
+        vTwinkle = 1.0;
+        vAlpha = 0.95 * glowIntensity * mix(0.45, 1.0, depth01) * fadeIn * fadeOut
+          * smoothstep(0.0, 4.0, insidePx) * flowPocketVisibility();
+        if (vAlpha <= 0.001) { hidePoint(); return; }
+        gl_PointSize = min(signalCss * safeDpr, 24.0);
+        gl_Position = projectionMatrix * view;
+        return;
+      }
+
       float depth01 = res.depth01;
       float depthCue = vTier > 1.5
         ? mix(0.47, 1.08, depth01)
         : mix(0.44, 1.06, depth01);
+      #ifdef NEURAL_VIOLET_POLISH
+      depthCue *= mix(0.88, 1.0, smoothstep(0.0, 0.50, depth01));
+      if (vTier < 0.5) depthCue *= mix(0.78, 1.0, smoothstep(0.10, 0.60, depth01));
+      #endif
       float depthSize = vTier > 1.5
         ? mix(0.78, 1.12, depth01)
         : mix(0.72, 1.12, depth01);
@@ -733,7 +835,11 @@ const NeuralPointShader = {
       float persp = clamp(8.0 / max(-res.pocket.view.z, 1e-4), 0.75, 1.25);
       float minFloor = vTier < 1.5 ? 1.45 : 0.0;
       float targetCss = max(minFloor, aPointStyle.x * nodeScale * funnel * persp * depthSize);
+      #ifdef NEURAL_VIOLET_POLISH
+      float maxTierCss = vTier > 1.5 ? 11.2 : (vTier < 0.0 ? 2.2 : 10.5);
+      #else
       float maxTierCss = vTier > 1.5 ? 16.5 : 10.5;
+      #endif
       float pointCss = clamp(targetCss, 0.0, maxTierCss);
 
       float wallEdgePx = vTier > 1.5
@@ -742,36 +848,52 @@ const NeuralPointShader = {
       float featherPx = vTier > 1.5
         ? clamp(0.08 * res.pocket.halfHeightPx, 5.0, 11.0)
         : clamp(0.065 * res.pocket.halfHeightPx, 4.0, 9.5);
+      #ifdef NEURAL_VIOLET_POLISH
+      // Clip the sprite in the fragment shader and fade junction centers with their wires.
+      wallEdgePx = vTier > 1.5 ? min(0.85, 0.035 * res.pocket.halfHeightPx) : 0.0;
+      featherPx = neuralWallFeatherPx(res.pocket.halfHeightPx);
+      #endif
       float pocketMask = smoothstep(wallEdgePx, wallEdgePx + featherPx, res.pocket.distInsidePx);
+      #ifdef NEURAL_VIOLET_POLISH
+      vec4 ptStrandDist = abs(res.liveY - res.pocket.strandY);
+      float ptPairCross = min(max(ptStrandDist.x, ptStrandDist.y), max(ptStrandDist.z, ptStrandDist.w));
+      float strandYield = vTier > 1.5
+        ? mix(0.55, 1.0, smoothstep(0.0, 0.055 * res.pocket.radius + 0.012, res.pocket.minStrandDist))
+          * (1.0 - 0.12 * smoothstep(0.16, 0.24, aRelativeCoord.x)
+            * smoothstep(0.12, 0.35, res.pocket.distInsidePx / max(res.pocket.halfHeightPx, 1e-4))
+            * (1.0 - smoothstep(0.10, 0.50, depth01))
+            * (1.0 - smoothstep(0.025, 0.16, ptPairCross / res.pocket.radius)))
+        : mix(0.72, 1.0, smoothstep(0.0, 0.058 * res.pocket.radius + 0.012, res.pocket.minStrandDist));
+      #else
       float strandYield = vTier > 1.5
         ? mix(0.80, 1.0, smoothstep(0.0, 0.055 * res.pocket.radius + 0.012, res.pocket.minStrandDist))
         : mix(0.72, 1.0, smoothstep(0.0, 0.058 * res.pocket.radius + 0.012, res.pocket.minStrandDist));
+      #endif
 
-      // Dual-harmonic non-repeating star breathing (blending slow cosine & sine cycles)
-      float freqNorm = aDriftParams.z;
-      float tWrapped = mod(uTime, 240.0);
-      float cyc1 = 0.5 + 0.5 * cos(tWrapped * (1.18 * freqNorm) + aPointStyle.w);
-      float cyc2 = 0.5 + 0.5 * sin(tWrapped * (0.73 * freqNorm) + aDriftParams.y * 1.37 + aDriftParams.x * 0.5);
-      float organicBreath = smoothstep(0.04, 0.96, mix(cyc1, cyc2, 0.42));
-      // Clearly readable ~0.55x to 1.25x brightness modulation
-      float twinkleMod = uDriftScale > 0.5 ? mix(0.55, 1.25, organicBreath) : 1.0;
-      float pointWake = uDriftScale > 0.5 ? evalStrandWake(res.pocket, res.liveY) : 0.0;
-      vTwinkle = twinkleMod;
-      vBreath = uDriftScale > 0.5 ? organicBreath : 0.5;
-      vWake = pointWake;
+      // One shared slow breath for the whole web, plus a flash when a signal passes through this node.
+      vTwinkle = animated ? 1.0 + 0.05 * sin(loopedNeuralPhase(uTime, 6.28318530718 / 9.6)) : 1.0;
+      float flash = (animated && vTier > -0.5) ? nodeFlash(signalClock(uTime), aDriftParams.xy) : 0.0;
+      vFlash = flash;
       vDepth01 = depth01;
 
       vAlpha = aPointStyle.y * glowIntensity * depthCue * flowPocketVisibility() * pocketMask * strandYield;
+      #ifdef NEURAL_VIOLET_POLISH
+      if (vTier < 0.0) vAlpha *= mix(0.18, 0.32, depth01);
+      else if (vTier <= 1.5) vAlpha *= mix(1.0, 1.14, smoothstep(0.35, 0.90, depth01));
+      #endif
+      vAlpha *= 1.0 + 0.6 * flash;
 
-      float safeDpr = clamp(uPixelRatio, 1.0, 2.5);
       if (pointCss <= 0.05 || vAlpha <= 0.001) {
         gl_PointSize = 0.0;
         vAlpha = 0.0;
       } else {
-        // Organic size breathing from 0.92x to 1.12x for immediately readable depth
-        float sizeBreath = uDriftScale > 0.5 ? mix(0.92, 1.12, organicBreath) : 1.0;
-        gl_PointSize = min(pointCss * sizeBreath * safeDpr, 40.0);
+        gl_PointSize = min(pointCss * (1.0 + 0.25 * flash) * safeDpr, 40.0);
       }
+      #ifdef NEURAL_VIOLET_POLISH
+      float spriteCss = max(gl_PointSize / safeDpr, 1e-4);
+      vec2 wallDistance = vec2(res.liveY - res.pocket.lo, res.pocket.hi - res.liveY);
+      vPointWall = vec4(res.pocket.axisScreenDir, wallDistance * res.pocket.pxPerLocalY / spriteCss);
+      #endif
 
       gl_Position = projectionMatrix * res.pocket.view;
     }
@@ -784,8 +906,11 @@ const NeuralPointShader = {
     varying float vTier;
     varying float vTwinkle;
     varying float vBreath;
-    varying float vWake;
+    varying float vFlash;
     varying float vDepth01;
+    #ifdef NEURAL_VIOLET_POLISH
+    varying vec4 vPointWall;
+    #endif
 
     void main() {
       if (vAlpha <= 0.001) discard;
@@ -793,16 +918,40 @@ const NeuralPointShader = {
       float r2 = dot(p, p);
       if (r2 >= 0.25) discard;
       float cutoff = 1.0 - smoothstep(0.11, 0.25, r2);
+
+      if (vTier < -1.5) {
+        // Travelling signal: soft hot core with a small halo, kept below the Tier-1 hub flares.
+        float core = exp(-40.0 * r2);
+        float halo = exp(-9.0 * r2) * 0.35 * cutoff;
+        vec3 col = mix(uMidColor, uHotColor, clamp(0.15 + 0.9 * core, 0.0, 1.0));
+        #ifdef NEURAL_VIOLET_POLISH
+        float signalCap = 0.58;
+        #else
+        float signalCap = 0.75;
+        #endif
+        gl_FragColor = vec4(col, clamp(vAlpha * (0.9 * core + halo), 0.0, signalCap));
+        return;
+      }
+
+      #ifdef NEURAL_VIOLET_POLISH
+      float wallOffset = dot(vec2(p.x, -p.y), vPointWall.xy);
+      float wallClearance = min(vPointWall.z + wallOffset, vPointWall.w - wallOffset);
+      if (wallClearance <= 0.0) discard;
+      float wallMask = smoothstep(0.0, 0.08, wallClearance);
+      #endif
       float breath = clamp(vBreath, 0.0, 1.0);
       float peakCool = smoothstep(0.50, 1.0, breath);
       float troughDeep = 1.0 - smoothstep(0.0, 0.50, breath);
-      float wakeClamp = clamp(vWake, 0.0, 1.0);
-      float wakeLift = 1.0 + 0.14 * wakeClamp;
-      float wakeTint = wakeClamp * 0.14;
+      float flash = clamp(vFlash, 0.0, 1.0);
+      float wakeLift = 1.0 + 0.30 * flash;
+      float wakeTint = flash * 0.30;
       float depth01 = clamp(vDepth01, 0.0, 1.0);
       float frontFocus = smoothstep(0.25, 0.92, depth01);
       float backDeep = 1.0 - smoothstep(0.05, 0.65, depth01);
       float depthHotScale = mix(0.45, 1.10, frontFocus);
+      #ifdef NEURAL_VIOLET_POLISH
+      if (vTier < 1.5) depthHotScale *= vTier > 0.5 ? 0.70 : 0.38;
+      #endif
 
       if (vTier > 1.5) {
         // Tier 1: Razor-sharp front silver-lavender core; deeper indigo back hemisphere
@@ -811,16 +960,28 @@ const NeuralPointShader = {
         float halo = exp(-12.0 * r2) * 0.24 * cutoff;
         float glint = (exp(-960.0 * p.x * p.x - 48.0 * p.y * p.y)
           + exp(-960.0 * p.y * p.y - 48.0 * p.x * p.x)) * 0.30 * cutoff;
+        #ifdef NEURAL_VIOLET_POLISH
+        halo *= 0.83;
+        glint *= 0.20;
+        #endif
         float midMix = clamp(bloom * 1.32 + halo * 0.70 + 0.42 - 0.18 * troughDeep - 0.24 * backDeep, 0.0, 1.0);
         vec3 col = mix(uBaseColor, uMidColor, midMix);
         float hotWeight = clamp(
           ((core * 1.40 + glint * 0.72) * (1.0 - 0.30 * troughDeep) + (core * 0.42 + bloom * 0.20) * peakCool + core * wakeTint) * depthHotScale,
           0.0,
+          #ifdef NEURAL_VIOLET_POLISH
+          0.58
+          #else
           0.95
+          #endif
         );
         col = mix(col, uHotColor, hotWeight);
         float light = (core * 0.85 + bloom * 0.65 + halo * 1.10 + glint * 0.75) * vTwinkle * wakeLift;
+        #ifdef NEURAL_VIOLET_POLISH
+        gl_FragColor = vec4(col, clamp(vAlpha * light, 0.0, 0.62));
+        #else
         gl_FragColor = vec4(col, clamp(vAlpha * light, 0.0, 0.96));
+        #endif
       } else if (vTier > 0.5) {
         // Tier 2: Mid Constellation Vertex (silver-lavender front focus, deeper indigo back)
         float core = exp(-32.0 * r2) * 0.96;
@@ -837,6 +998,9 @@ const NeuralPointShader = {
         float light = core * mix(0.65, 1.20, (vTwinkle - 0.55) / 0.70) * wakeLift;
         gl_FragColor = vec4(col, clamp(vAlpha * light, 0.0, 0.74));
       }
+      #ifdef NEURAL_VIOLET_POLISH
+      gl_FragColor.a *= wallMask;
+      #endif
     }
   `,
 };
@@ -869,6 +1033,9 @@ const NeuralHazeShader = {
       float outerArchMask = 1.0 - 0.22 * smoothstep(0.78, 0.98, abs(aRelativeCoord.y));
       float tipMask = smoothstep(0.025, 0.11, p.radius);
       vAlpha = aHazeStyle.y * hazeGlow * flowPocketVisibility() * outerFadeHaze * outerArchMask * tipMask;
+      #ifdef NEURAL_VIOLET_POLISH
+      vAlpha *= mix(0.84, 0.73, smoothstep(0.52, 0.92, aRelativeCoord.x));
+      #endif
 
       // Ultra-slow buoyant mist drift (~2-3 CSS px over 10-14s cycles), strictly bounded by live [lo, hi] wall mask
       vec2 mistOffsetCss = vec2(0.0);
@@ -877,14 +1044,23 @@ const NeuralHazeShader = {
         float outerMistDamp = 1.0 - smoothstep(0.90, 0.96, aRelativeCoord.x);
         float mistDamp = tipMistDamp * outerMistDamp;
         if (mistDamp > 0.001) {
-          float tMist = mod(uTime, 240.0);
           float phaseX = aRelativeCoord.x * 19.7 + aRelativeCoord.y * 7.3 + wingSide * 2.3;
           float phaseY = aRelativeCoord.y * 17.1 + aRelativeCoord.z * 11.3 + aHazeStyle.x * 14.2;
           float freqScale = 0.86 + 0.28 * fract(aRelativeCoord.x * 37.0 + aRelativeCoord.y * 19.0);
+          #ifdef NEURAL_VIOLET_POLISH
+          float thetaX = loopedNeuralPhase(uTime, 0.49 * freqScale) + phaseX;
+          float thetaY = loopedNeuralPhase(uTime, 0.56 * freqScale) + phaseY;
+          float swayX = loopedNeuralPhase(uTime, 0.56 * 0.65 * freqScale) + 0.65 * phaseY;
+          float swayY = loopedNeuralPhase(uTime, 0.49 * 0.55 * freqScale) + 0.55 * phaseX;
+          #else
+          float tMist = mod(uTime, 240.0);
           float thetaX = tMist * (0.49 * freqScale) + phaseX;
           float thetaY = tMist * (0.56 * freqScale) + phaseY;
-          float dx = sin(thetaX) * 0.72 + cos(thetaY * 0.65) * 0.28;
-          float dy = cos(thetaY) * 0.76 + sin(thetaX * 0.55) * 0.24;
+          float swayX = thetaY * 0.65;
+          float swayY = thetaX * 0.55;
+          #endif
+          float dx = sin(thetaX) * 0.72 + cos(swayX) * 0.28;
+          float dy = cos(thetaY) * 0.76 + sin(swayY) * 0.24;
           mistOffsetCss = vec2(dx, dy) * (2.6 * mistDamp);
         }
       }
@@ -900,7 +1076,11 @@ const NeuralHazeShader = {
       vHazeCss = hazeCss;
       vLocalYPerCss = localYPerCss;
       vAxisScreenDir = p.axisScreenDir;
+      #ifdef NEURAL_VIOLET_POLISH
+      vWallPadLocal = 0.0;
+      #else
       vWallPadLocal = -min(0.018, 0.032 * p.radius);
+      #endif
       vFeatherLocal = clamp(0.075 * p.radius, 0.014, 0.068);
 
       float safeDpr = clamp(uPixelRatio, 1.0, 2.5);
@@ -910,6 +1090,9 @@ const NeuralHazeShader = {
       } else {
         gl_PointSize = min(hazeCss * safeDpr, 160.0);
       }
+      #ifdef NEURAL_VIOLET_POLISH
+      vHazeCss = gl_PointSize / safeDpr;
+      #endif
       vec4 mistView = p.view + vec4(mistOffsetCss * worldPerPx, 0.0, 0.0);
       gl_Position = projectionMatrix * mistView;
     }
@@ -999,6 +1182,9 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
   const neuralBaseColor = themeConfig.neuralBaseColor || ''
   const neuralMidColor = themeConfig.neuralMidColor || ''
   const neuralHotColor = themeConfig.neuralHotColor || ''
+  const isViolet = neuralBaseColor === VIOLET_WIRE_CONFIG.neuralBaseColor
+    && neuralMidColor === VIOLET_WIRE_CONFIG.neuralMidColor
+    && neuralHotColor === VIOLET_WIRE_CONFIG.neuralHotColor
   const neuralHazeScale = themeConfig.neuralHazeScale ?? 1.0
   const neuralHazeAlphaCap = themeConfig.neuralHazeAlphaCap ?? 0.088
   const neuralLineScale = themeConfig.neuralLineScale ?? 1.0
@@ -1027,13 +1213,13 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
     const worldX = layout.scaleX * Math.max(0.25, Math.abs(Math.cos(((leftConfig.yawY ?? 0) * Math.PI) / 180)))
     const aspect = layout.scaleY / worldX
     const xScale = Math.max(0.85, Math.min(2.2, worldX / 0.591))
-    const field = generateRefinedNeuralField('left', H_VAL, leftConfig, aspect, xScale)
+    const field = generateRefinedNeuralField('left', H_VAL, leftConfig, aspect, xScale, isViolet)
     return {
       field,
       dt: performance.now() - t0,
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [leftKey, vpWidth])
+  }, [leftKey, vpWidth, isViolet])
 
   // 2. Generate right wing independently
   const rightFieldData = useMemo(() => {
@@ -1042,13 +1228,13 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
     const worldX = layout.scaleX * Math.max(0.25, Math.abs(Math.cos(((rightConfig.yawY ?? 0) * Math.PI) / 180)))
     const aspect = layout.scaleY / worldX
     const xScale = Math.max(0.85, Math.min(2.2, worldX / 0.591))
-    const field = generateRefinedNeuralField('right', H_VAL, rightConfig, aspect, xScale)
+    const field = generateRefinedNeuralField('right', H_VAL, rightConfig, aspect, xScale, isViolet)
     return {
       field,
       dt: performance.now() - t0,
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rightKey, vpWidth])
+  }, [rightKey, vpWidth, isViolet])
 
   useEffect(() => () => disposeNeuralField(leftFieldData.field), [leftFieldData])
   useEffect(() => () => disposeNeuralField(rightFieldData.field), [rightFieldData])
@@ -1067,10 +1253,8 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
 
     const leftXAxis = new THREE.Vector3().setFromMatrixColumn(matLeft, 0)
     const leftFlowAxis = new THREE.Vector3().setFromMatrixColumn(matLeft, 1)
-    const leftDepthAxis = new THREE.Vector3().setFromMatrixColumn(matLeft, 2)
     const rightXAxis = new THREE.Vector3().setFromMatrixColumn(matRight, 0)
     const rightFlowAxis = new THREE.Vector3().setFromMatrixColumn(matRight, 1)
-    const rightDepthAxis = new THREE.Vector3().setFromMatrixColumn(matRight, 2)
 
     const mergedLinesGeo = mergeTransformedGeometries(leftField.linesGeo, matLeft, rightField.linesGeo, matRight)
     const mergedPointsGeo = mergeTransformedGeometries(leftField.pointsGeo, matLeft, rightField.pointsGeo, matRight)
@@ -1078,15 +1262,17 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
     const mergeDt = performance.now() - mergeStarted
 
     return {
+      signalRoutes: {
+        left: leftField.pointsGeo.userData.signalRouteCount ?? 0,
+        right: rightField.pointsGeo.userData.signalRouteCount ?? 0,
+      },
       linesGeo: mergedLinesGeo,
       pointsGeo: mergedPointsGeo,
       hazeGeo: mergedHazeGeo,
       leftXAxis,
       leftFlowAxis,
-      leftDepthAxis,
       rightXAxis,
       rightFlowAxis,
-      rightDepthAxis,
       timings: {
         left: leftFieldData.dt,
         right: rightFieldData.dt,
@@ -1113,14 +1299,10 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
       uniforms: {
         uLineOpacityPair: { value: new THREE.Vector2(0.9, 0.9) },
         uInnerFadePair: { value: new THREE.Vector2(0.04, 0.04) },
-        uRollAnglePair: { value: new THREE.Vector2(0.0, 0.0) },
-        uKWavePair: { value: new THREE.Vector2(2.5 * Math.PI, 2.5 * Math.PI) },
         uXAxisLeft: { value: new THREE.Vector3(1, 0, 0) },
         uXAxisRight: { value: new THREE.Vector3(1, 0, 0) },
         uFlowAxisLeft: { value: new THREE.Vector3(0, 1, 0) },
         uFlowAxisRight: { value: new THREE.Vector3(0, 1, 0) },
-        uDepthAxisLeft: { value: new THREE.Vector3(0, 0, 1) },
-        uDepthAxisRight: { value: new THREE.Vector3(0, 0, 1) },
         uFlowTrig: flowTrigUniform,
         uTime: timeUniform,
         uDriftScale: { value: 1.0 },
@@ -1146,11 +1328,8 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
         uGlowIntensityPair: { value: new THREE.Vector2(1, 1) },
         uNodeScalePair: { value: new THREE.Vector2(1, 1) },
         uInnerFadePair: { value: new THREE.Vector2(0.04, 0.04) },
-        uRollAnglePair: { value: new THREE.Vector2(0.0, 0.0) },
         uFlowAxisLeft: { value: new THREE.Vector3(0, 1, 0) },
         uFlowAxisRight: { value: new THREE.Vector3(0, 1, 0) },
-        uDepthAxisLeft: { value: new THREE.Vector3(0, 0, 1) },
-        uDepthAxisRight: { value: new THREE.Vector3(0, 0, 1) },
         uFlowTrig: flowTrigUniform,
         uTime: timeUniform,
         uDriftScale: { value: 1.0 },
@@ -1177,8 +1356,6 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
         uInnerFadePair: { value: new THREE.Vector2(0.04, 0.04) },
         uFlowAxisLeft: { value: new THREE.Vector3(0, 1, 0) },
         uFlowAxisRight: { value: new THREE.Vector3(0, 1, 0) },
-        uDepthAxisLeft: { value: new THREE.Vector3(0, 0, 1) },
-        uDepthAxisRight: { value: new THREE.Vector3(0, 0, 1) },
         uFlowTrig: flowTrigUniform,
         uTime: timeUniform,
         uDriftScale: { value: 1.0 },
@@ -1199,17 +1376,6 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
     })
   }, [flowTrigUniform, timeUniform])
 
-  useFrame(() => {
-    if (prefersReducedMotion) {
-      lineMat.uniforms.uRollAnglePair.value.set(0.0, 0.0)
-      pointMat.uniforms.uRollAnglePair.value.set(0.0, 0.0)
-      return
-    }
-    const rollAngle = computeWrappedRollAngle(timeUniform.value)
-    lineMat.uniforms.uRollAnglePair.value.set(rollAngle, -rollAngle)
-    pointMat.uniforms.uRollAnglePair.value.set(rollAngle, -rollAngle)
-  })
-
   const rightGlowMult = rightConfig.glowIntensity ?? 1.0
   const leftGlowMult = leftConfig.glowIntensity ?? 1.0
   const rightNodeScaleParam = rightConfig.nodeScale ?? 1.0
@@ -1224,6 +1390,12 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
   const rightOuterX = rightConfig.outerXOffset ?? 0.0
 
   useLayoutEffect(() => {
+    for (const material of [lineMat, pointMat, hazeMat]) {
+      if (Boolean(material.defines.NEURAL_VIOLET_POLISH) === isViolet) continue
+      if (isViolet) material.defines.NEURAL_VIOLET_POLISH = 1
+      else delete material.defines.NEURAL_VIOLET_POLISH
+      material.needsUpdate = true
+    }
     const rampBase = lineMat.uniforms.uBaseColor.value
     const rampMid = lineMat.uniforms.uMidColor.value
     const rampHot = lineMat.uniforms.uHotColor.value
@@ -1275,27 +1447,20 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
       material.uniforms.uHotColor.value.copy(rampHot)
       material.uniforms.uPixelRatio.value = viewport.dpr
       material.uniforms.uViewportHeight.value = Math.max(1, canvasSize.height)
-      material.uniforms.uInnerFadePair.value.set(leftFade, rightFade)
+      // Bring the violet web in a little sooner under the restored ribbon taper.
+      const innerFadeScale = isViolet && material !== hazeMat ? 0.50 : 1.0
+      material.uniforms.uInnerFadePair.value.set(leftFade * innerFadeScale, rightFade * innerFadeScale)
       material.uniforms.uFlowAxisLeft.value.copy(mergedGeometries.leftFlowAxis)
       material.uniforms.uFlowAxisRight.value.copy(mergedGeometries.rightFlowAxis)
-      material.uniforms.uDepthAxisLeft.value.copy(mergedGeometries.leftDepthAxis)
-      material.uniforms.uDepthAxisRight.value.copy(mergedGeometries.rightDepthAxis)
     }
 
     lineMat.uniforms.uLineOpacityPair.value.set(
       Math.min(1.12, leftGlow * 0.80),
       Math.min(1.12, rightGlow * 0.80)
     )
-    lineMat.uniforms.uKWavePair.value.set(
-      2.5 * Math.PI * (leftConfig.frequency ?? 1.0),
-      2.5 * Math.PI * (rightConfig.frequency ?? 1.0)
-    )
     lineMat.uniforms.uXAxisLeft.value.copy(mergedGeometries.leftXAxis)
     lineMat.uniforms.uXAxisRight.value.copy(mergedGeometries.rightXAxis)
     const driftActive = prefersReducedMotion ? 0.0 : 1.0
-    const rollAngle = prefersReducedMotion ? 0.0 : computeWrappedRollAngle(timeUniform.value)
-    lineMat.uniforms.uRollAnglePair.value.set(rollAngle, -rollAngle)
-    pointMat.uniforms.uRollAnglePair.value.set(rollAngle, -rollAngle)
     lineMat.uniforms.uDriftScale.value = driftActive
     lineMat.uniforms.uRestingLineScale.value = neuralLineScale
     pointMat.uniforms.uGlowIntensityPair.value.set(
@@ -1308,9 +1473,9 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
     if (typeof window !== 'undefined') {
       window.__neuralMotionState = {
         driftActive,
-        peakDriftRadiusPx: 2.5,
-        rollPeriodSeconds: ROLL_PERIOD_SECONDS,
-        rollAnglePair: lineMat.uniforms.uRollAnglePair.value,
+        peakFlowPx: NEURAL_FLOW_PEAK_PX,
+        signalCycleSeconds: SIGNAL_CYCLE_SECONDS,
+        signalRoutes: mergedGeometries.signalRoutes,
         timeUniform,
         pointMat,
         lineMat,
@@ -1360,6 +1525,7 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
     neuralBaseColor,
     neuralMidColor,
     neuralHotColor,
+    isViolet,
     neuralHazeScale,
     neuralHazeAlphaCap,
     neuralLineScale,

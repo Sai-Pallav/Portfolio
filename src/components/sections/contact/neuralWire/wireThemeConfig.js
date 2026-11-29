@@ -52,9 +52,9 @@ export const WIRE_THEME_PALETTES = {
     neuralHotColor: '#f6f2ff',
     neuralHazeScale: 0.78,
     neuralHazeAlphaCap: 0.056,
-    neuralLineScale: 1.50,
+    neuralLineScale: 0.95,
     neuralSignalGain: 1.04,
-    neuralPointScale: 0.80,
+    neuralPointScale: 0.56,
   },
   // 5. Emerald Noir: Exact --accent (#10b981), --accent-secondary (#14b8a6), --accent-hover (#34d399)
   'emerald-noir': {

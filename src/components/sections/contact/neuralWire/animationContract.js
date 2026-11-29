@@ -23,6 +23,8 @@ export const FlowTrigContext = createContext({ value: new THREE.Vector2(1, 0) })
 export const FLOW_SPEED = 1.57079632679 // pi / 2 rad/s = 1 cycle per 4.0s (matching reference video)
 export const FLOW_OMEGA = FLOW_SPEED
 export const FLOW_PERIOD = 2 * Math.PI / FLOW_SPEED
+// Neural signal routes repeat on this cycle; it divides the shaders' 240 s precision window.
+export const SIGNAL_CYCLE_SECONDS = 24
 export const DEPTH_DIM_MIN = 0.60
 export const DEPTH_DIM_MAX = 1.04
 export const DEPTH_NORM_EPS = 0.015
