@@ -37,7 +37,10 @@ function App() {
       <SmoothScroll>
         <main id="main-content" className="relative">
           {isContactPreview ? (
-            <Contact />
+            <>
+              <Contact />
+              <Footer />
+            </>
           ) : (
             <>
               <Hero />

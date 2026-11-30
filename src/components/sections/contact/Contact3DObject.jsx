@@ -573,12 +573,89 @@ const RingGlowMaterial = shaderMaterial(
 )
 extend({ RingGlowMaterial })
 
-// Shared static geometries
-const staticGeomWire = new THREE.IcosahedronGeometry(SCENE_CONFIG.globe.radius, 2)
-const staticGeomInnerWire = new THREE.IcosahedronGeometry(SCENE_CONFIG.globe.radius * 1.025, 1)
-const staticGeomPoints = new THREE.IcosahedronGeometry(SCENE_CONFIG.globe.radius, 4)
+// Extract unique undirected triangle edges into a position-only LineSegments geometry
+function createUniqueWireframeGeometry(sourceGeom, expectedSegments) {
+  const posAttr = sourceGeom.getAttribute('position')
+  const arr = posAttr.array
+  const vertCount = posAttr.count
+  const indexAttr = sourceGeom.getIndex()
+  const quantize = (v) => Math.round(v * 1e5) || 0
+
+  const seenEdges = new Set()
+  const segmentPositions = []
+
+  const pushUniqueEdge = (ia, ib) => {
+    const a3 = ia * 3
+    const b3 = ib * 3
+    const ax = arr[a3]
+    const ay = arr[a3 + 1]
+    const az = arr[a3 + 2]
+    const bx = arr[b3]
+    const by = arr[b3 + 1]
+    const bz = arr[b3 + 2]
+    const keyA = `${quantize(ax)},${quantize(ay)},${quantize(az)}`
+    const keyB = `${quantize(bx)},${quantize(by)},${quantize(bz)}`
+    if (keyA === keyB) return
+    const edgeKey = keyA < keyB ? `${keyA}|${keyB}` : `${keyB}|${keyA}`
+    if (seenEdges.has(edgeKey)) return
+    seenEdges.add(edgeKey)
+    segmentPositions.push(ax, ay, az, bx, by, bz)
+  }
+
+  if (indexAttr) {
+    const idx = indexAttr.array
+    for (let i = 0; i + 2 < idx.length; i += 3) {
+      pushUniqueEdge(idx[i], idx[i + 1])
+      pushUniqueEdge(idx[i + 1], idx[i + 2])
+      pushUniqueEdge(idx[i + 2], idx[i])
+    }
+  } else {
+    for (let i = 0; i + 2 < vertCount; i += 3) {
+      pushUniqueEdge(i, i + 1)
+      pushUniqueEdge(i + 1, i + 2)
+      pushUniqueEdge(i + 2, i)
+    }
+  }
+
+  sourceGeom.dispose()
+
+  const segmentCount = segmentPositions.length / 6
+  if (expectedSegments !== undefined && segmentCount !== expectedSegments) {
+    throw new Error(`Expected ${expectedSegments} unique wireframe segments, got ${segmentCount}`)
+  }
+
+  const lineGeom = new THREE.BufferGeometry()
+  lineGeom.setAttribute('position', new THREE.Float32BufferAttribute(segmentPositions, 3))
+  return lineGeom
+}
+
+// Convert double-drawn wireframe:true alpha into single-pass NormalBlending equivalent alpha
+const toSinglePassLineOpacity = (alpha) => {
+  const clamped = Math.min(1, Math.max(0, alpha))
+  return 1 - Math.pow(1 - clamped, 2)
+}
+
+// Shared static geometries (deduplicated wireframes & stripped unused vertex attributes)
+const staticGeomWire = createUniqueWireframeGeometry(
+  new THREE.IcosahedronGeometry(SCENE_CONFIG.globe.radius, 2),
+  270
+)
+const staticGeomInnerWire = createUniqueWireframeGeometry(
+  new THREE.IcosahedronGeometry(SCENE_CONFIG.globe.radius * 1.025, 1),
+  120
+)
+const staticGeomPoints = (() => {
+  const geom = new THREE.IcosahedronGeometry(SCENE_CONFIG.globe.radius, 4)
+  geom.deleteAttribute('normal')
+  geom.deleteAttribute('uv')
+  return geom
+})()
 const staticGeomGlass = new THREE.SphereGeometry(SCENE_CONFIG.globe.glassRadius, 32, 32)
-const staticGeomHalo = new THREE.SphereGeometry(SCENE_CONFIG.globe.haloRadius, 32, 32)
+const staticGeomHalo = (() => {
+  const geom = new THREE.SphereGeometry(SCENE_CONFIG.globe.haloRadius, 32, 32)
+  geom.deleteAttribute('uv')
+  return geom
+})()
 
 // Unified orbital ring geometry shared by all three rings with silky-smooth tessellation
 const sharedRingGeometry = new THREE.TorusGeometry(2.45, 0.0346, 32, 256)
@@ -593,20 +670,18 @@ const staticMatGlassCore = new THREE.MeshStandardMaterial({
   depthWrite: false,
 })
 
-const staticMatInnerWire = new THREE.MeshBasicMaterial({
+const staticMatInnerWire = new THREE.LineBasicMaterial({
   color: new THREE.Color(initialPalette.secondary).multiplyScalar(0.70).lerp(new THREE.Color(initialPalette.primary), 0.30),
-  wireframe: true,
   transparent: true,
-  opacity: SCENE_CONFIG.globe.wireframeOpacity * 0.7,
+  opacity: toSinglePassLineOpacity(SCENE_CONFIG.globe.wireframeOpacity * 0.7),
   depthWrite: false,
   blending: THREE.NormalBlending,
 })
 
-const staticMatOuterWire = new THREE.MeshBasicMaterial({
+const staticMatOuterWire = new THREE.LineBasicMaterial({
   color: new THREE.Color(initialPalette.primary),
-  wireframe: true,
   transparent: true,
-  opacity: SCENE_CONFIG.globe.wireframeOpacity,
+  opacity: toSinglePassLineOpacity(SCENE_CONFIG.globe.wireframeOpacity),
   depthWrite: false,
   blending: THREE.NormalBlending,
 })
@@ -849,10 +924,10 @@ function Globe({ distanceFactor, isTransmit = false }) {
       <mesh geometry={staticGeomGlass} material={staticMatGlassCore} name="glassCore" renderOrder={1} />
 
       {/* 2. Secondary Depth Grid Network */}
-      <mesh ref={innerWireRef} geometry={staticGeomInnerWire} material={staticMatInnerWire} renderOrder={2} />
+      <lineSegments ref={innerWireRef} geometry={staticGeomInnerWire} material={staticMatInnerWire} renderOrder={2} />
 
       {/* 3. Primary Outer Geodesic Wireframe Network */}
-      <mesh ref={wireRef} geometry={staticGeomWire} material={staticMatOuterWire} renderOrder={3} />
+      <lineSegments ref={wireRef} geometry={staticGeomWire} material={staticMatOuterWire} renderOrder={3} />
 
       {/* 4. Delicate Constellation Nodes at Vertices */}
       <points ref={pointsRef} geometry={staticGeomPoints} material={staticMatOuterPoints} renderOrder={4} />
@@ -1660,9 +1735,10 @@ function syncSceneThemeMaterials() {
   if (isViolet) {
     staticMatOuterWire.color.lerp(new THREE.Color('#ddd6fe'), 0.28)
   }
-  staticMatOuterWire.opacity = isViolet
+  const outerWireAlpha = isViolet
     ? SCENE_CONFIG.globe.wireframeOpacity * 1.15
     : SCENE_CONFIG.globe.wireframeOpacity * Math.min(1.2, Math.max(0.85, globalTheme.lumComp))
+  staticMatOuterWire.opacity = toSinglePassLineOpacity(outerWireAlpha)
 
   // 4. Constellation Stars (delicate nodes with restrained luminous theme tint)
   staticMatOuterPoints.color
