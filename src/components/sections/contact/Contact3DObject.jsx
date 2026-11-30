@@ -1,11 +1,54 @@
-import { useRef, useMemo, useEffect, useState, useCallback, memo } from 'react'
-import { Canvas, useFrame, extend, useThree } from '@react-three/fiber'
-import { Html, shaderMaterial } from '@react-three/drei'
+import { useRef, useMemo, useEffect, useLayoutEffect, useState, useCallback, useSyncExternalStore, memo } from 'react'
+import { Canvas, useFrame, extend, useThree, useStore } from '@react-three/fiber'
+import { shaderMaterial } from '@react-three/drei'
 import * as THREE from 'three'
-import { motion, useReducedMotion } from 'framer-motion'
+import { motion } from 'framer-motion'
 import { personal } from '@/data/personal'
 import SocialIcon from '@/components/ui/SocialIcon'
 import { useThemeContext } from '@/context/ThemeContext'
+
+function subscribeDocumentVisibility(callback) {
+  if (typeof document === 'undefined') return () => { }
+  document.addEventListener('visibilitychange', callback)
+  return () => document.removeEventListener('visibilitychange', callback)
+}
+
+function getDocumentHidden() {
+  return typeof document !== 'undefined' ? document.hidden : false
+}
+
+function subscribeReducedMotion(callback) {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => { }
+  const media = window.matchMedia('(prefers-reduced-motion: reduce)')
+  media.addEventListener('change', callback)
+  return () => media.removeEventListener('change', callback)
+}
+
+function getReducedMotion() {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    : false
+}
+
+function getServerSnapshotFalse() {
+  return false
+}
+
+function useDocumentHidden() {
+  return useSyncExternalStore(
+    subscribeDocumentVisibility,
+    getDocumentHidden,
+    getServerSnapshotFalse
+  )
+}
+
+function useReactiveReducedMotion() {
+  return useSyncExternalStore(
+    subscribeReducedMotion,
+    getReducedMotion,
+    getServerSnapshotFalse
+  )
+}
 
 // --- Theme Palettes for all portfolio themes ---
 const THEME_PALETTES = {
@@ -75,6 +118,64 @@ const computeThemeLuminanceComp = (hex) => {
   }
 }
 
+// --- CPU-Precomputed Optical Glass Ring Uniforms ---
+const computeRingThemeUniforms = (primaryCol) => {
+  const r = primaryCol.r
+  const g = primaryCol.g
+  const b = primaryCol.b
+
+  // Standard Rec. 709 / CIE 1931 relative luminance (primaryCol is already linear-sRGB):
+  const colorLum = r * 0.2126 + g * 0.7152 + b * 0.0722
+  const clampedLum = Math.min(0.85, Math.max(0.15, colorLum))
+  const lumComp = Math.pow(0.38 / clampedLum, 0.35)
+
+  // Chromatic saturation of active theme color:
+  const maxC = Math.max(r, g, b)
+  const minC = Math.min(r, g, b)
+  const colorSat = maxC > 0.001 ? Math.min(1.0, Math.max(0.0, (maxC - minC) / maxC)) : 0.0
+
+  // Dielectric glass exhibits a neutral white specular core (matches GLSL vec3(0.98, 0.99, 1.00)):
+  const wR = 0.98
+  const wG = 0.99
+  const wB = 1.00
+
+  const sheenAccentWeight = 0.22 + (0.45 - 0.22) * colorSat
+  const sheenR = wR + (r - wR) * sheenAccentWeight
+  const sheenG = wG + (g - wG) * sheenAccentWeight
+  const sheenB = wB + (b - wB) * sheenAccentWeight
+
+  const uKeySpecColor = new THREE.Vector3(
+    sheenR + (wR - sheenR) * 0.70,
+    sheenG + (wG - sheenG) * 0.70,
+    sheenB + (wB - sheenB) * 0.70
+  )
+  const uFillSpecColor = new THREE.Vector3(sheenR, sheenG, sheenB)
+
+  const edgeAccentWeight = 0.25 + (0.50 - 0.25) * colorSat
+  const uEdgeTint = new THREE.Vector3(
+    wR + (r - wR) * edgeAccentWeight,
+    wG + (g - wG) * edgeAccentWeight,
+    wB + (b - wB) * edgeAccentWeight
+  )
+
+  const bodyWhiteWeight = 0.25 + (0.40 - 0.25) * colorSat
+  const uGlassBodyTint = new THREE.Vector3(
+    r + (wR - r) * bodyWhiteWeight,
+    g + (wG - g) * bodyWhiteWeight,
+    b + (wB - b) * bodyWhiteWeight
+  )
+
+  return {
+    uKeySpecColor,
+    uFillSpecColor,
+    uEdgeTint,
+    uGlassBodyTint,
+    uLumComp: lumComp,
+  }
+}
+
+const initialRingThemeUniforms = computeRingThemeUniforms(new THREE.Color(initialPalette.primary))
+
 // --- Global Theme Ref for Imperative Material Updates (No React Re-renders) ---
 const initialThemeKey = getInitialThemeKey()
 const globalTheme = {
@@ -84,6 +185,17 @@ const globalTheme = {
   hover: initialPalette.hover,
   lumComp: computeThemeLuminanceComp(initialPalette.primary),
   version: 0,
+}
+
+const themeListeners = new Set()
+
+function subscribeGlobalTheme(listener) {
+  themeListeners.add(listener)
+  return () => themeListeners.delete(listener)
+}
+
+function notifyGlobalTheme() {
+  themeListeners.forEach((listener) => listener())
 }
 
 function applyThemeColors(themeKey) {
@@ -101,6 +213,7 @@ function applyThemeColors(themeKey) {
       globalTheme.hover = palette.hover
       globalTheme.lumComp = computeThemeLuminanceComp(palette.primary)
       globalTheme.version += 1
+      notifyGlobalTheme()
     }
     return
   }
@@ -119,12 +232,22 @@ function applyThemeColors(themeKey) {
         globalTheme.hover = hover
         globalTheme.lumComp = computeThemeLuminanceComp(accent)
         globalTheme.version += 1
+        notifyGlobalTheme()
       }
     } catch {
       // ignore
     }
   }
 }
+
+// Disable unused R3F 3D mesh raycasting/pointer listeners (interactive icons are DOM overlays)
+const NOOP_EVENTS = () => ({
+  enabled: false,
+  priority: 0,
+  connect() { },
+  disconnect() { },
+  handlers: {},
+})
 
 // Scene constants
 const SCENE_CONFIG = {
@@ -225,8 +348,11 @@ extend({ FresnelGlowMaterial })
 // E) Cross-section curvature shading: body darkens toward tube sides, brightens at center
 const RingGlowMaterial = shaderMaterial(
   {
-    color: new THREE.Color(initialPalette.primary),
-    opacity: 0.50,
+    uKeySpecColor: initialRingThemeUniforms.uKeySpecColor,
+    uFillSpecColor: initialRingThemeUniforms.uFillSpecColor,
+    uEdgeTint: initialRingThemeUniforms.uEdgeTint,
+    uGlassBodyTint: initialRingThemeUniforms.uGlassBodyTint,
+    uLumComp: initialRingThemeUniforms.uLumComp,
     passMode: 0.0, // 0.0 = Background pass (renderOrder 0), 1.0 = Foreground pass (renderOrder 6)
   },
   `varying vec3 vNormal;
@@ -234,7 +360,6 @@ const RingGlowMaterial = shaderMaterial(
    varying vec3 vViewPosition;
    varying vec3 vRelativeViewPos;
    varying float vWorldScale;
-   varying vec2 vUv;
    
    void main() { 
      vNormal = normalize(normalMatrix * normal);
@@ -244,7 +369,6 @@ const RingGlowMaterial = shaderMaterial(
      // Tangents transform via modelViewMatrix (direct transformation, not inverse transpose):
      vTangent = normalize(mat3(modelViewMatrix) * localTangent);
      vWorldScale = length(modelMatrix[0].xyz);
-     vUv = uv;
      
      vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
      vViewPosition = -mvPosition.xyz;
@@ -261,8 +385,11 @@ const RingGlowMaterial = shaderMaterial(
      
      gl_Position = projectionMatrix * mvPosition; 
    }`,
-  `uniform vec3 color; 
-   uniform float opacity; 
+  `uniform vec3 uKeySpecColor;
+   uniform vec3 uFillSpecColor;
+   uniform vec3 uEdgeTint;
+   uniform vec3 uGlassBodyTint;
+   uniform float uLumComp;
    uniform float passMode;
    
    varying vec3 vNormal; 
@@ -270,11 +397,35 @@ const RingGlowMaterial = shaderMaterial(
    varying vec3 vViewPosition; 
    varying vec3 vRelativeViewPos;
    varying float vWorldScale;
-   varying vec2 vUv;
 
    #define PI 3.14159265359
    
    void main() { 
+     float s = max(vWorldScale, 0.001);
+     float maxZ = 2.45 * s;
+     float zRel = vRelativeViewPos.z;
+
+     // =========================================================================
+     // 0. EARLY EQUATORIAL TWO-PASS DEPTH PARTITION (LOCKED — DO NOT MODIFY)
+     // =========================================================================
+     // passMode == 0.0: Background pass (renderOrder 0, behind globe)
+     // passMode == 1.0: Foreground pass (renderOrder 6, in front of globe)
+     float transitionBand = 0.18 * maxZ;
+     float frontWeight = smoothstep(-transitionBand, transitionBand, zRel);
+     
+     float passWeight = 1.0;
+     if (passMode < 0.5) {
+       passWeight = 1.0 - frontWeight;
+       if (passWeight <= 0.001) {
+         discard;
+       }
+     } else {
+       passWeight = frontWeight;
+       if (passWeight <= 0.001) {
+         discard;
+       }
+     }
+
      vec3 normal = normalize(vNormal); 
      vec3 rawTangent = normalize(vTangent);
      // Gram-Schmidt orthogonalization guarantees tangent is strictly perpendicular to normal
@@ -289,15 +440,12 @@ const RingGlowMaterial = shaderMaterial(
      float edgeFeather = smoothstep(-0.06, 0.04, NdotV_raw);
      float NdotV = max(NdotV_raw, 0.0);
      
-     float s = max(vWorldScale, 0.001);
      float globeRadius = 2.0 * s;
-     float maxZ = 2.45 * s;
      
      // Normalized camera-space depth along viewing line of sight:
      // +1.0 = front apex (closest to camera, passing in front of globe)
      //  0.0 = center plane / equatorial limbs
      // -1.0 = back apex (farthest from camera, passing behind globe)
-     float zRel = vRelativeViewPos.z;
      float normZ = clamp(zRel / maxZ, -1.0, 1.0);
      
      // Continuous depth factor: 0.0 at maximum back, 0.5 at equator, 1.0 at maximum front
@@ -373,30 +521,9 @@ const RingGlowMaterial = shaderMaterial(
      float rimDot = max(dot(reflectRay, secLight), 0.0);
      float backRimGlint = pow(rimDot, 5.0) * 0.18;
 
-     // =========================================================================
-     // UNIVERSAL THEME-AWARE PERCEPTUAL NORMALIZATION
-     // =========================================================================
-     // Standard Rec. 709 / CIE 1931 relative luminance of the active theme color:
-     float colorLum = dot(color, vec3(0.2126, 0.7152, 0.0722));
-     float lumComp = pow(0.38 / clamp(colorLum, 0.15, 0.85), 0.35);
-
-     // Chromatic saturation of active theme color:
-     float maxC = max(color.r, max(color.g, color.b));
-     float minC = min(color.r, min(color.g, color.b));
-     float colorSat = maxC > 0.001 ? clamp((maxC - minC) / maxC, 0.0, 1.0) : 0.0;
-
-     // Theme-adaptive optical glass specular & reflection color:
-     // Dielectric glass exhibits a brilliant neutral white specular core:
-     vec3 specWhiteCore = vec3(0.98, 0.99, 1.00);
-     // Subtle theme-adaptive reflection sheen with chromatic purity scaling:
-     float sheenAccentWeight = mix(0.22, 0.45, colorSat);
-     vec3 themeSheen = mix(specWhiteCore, color, sheenAccentWeight);
-     vec3 keySpecColor = mix(themeSheen, specWhiteCore, 0.70);
-     vec3 fillSpecColor = themeSheen;
-
      // Depth modulation: foreground shines crisply; background is naturally subdued:
      float specDepthMod = mix(0.35, 1.0, depthFactor) * (1.0 - globeOcclusion * 0.42);
-     vec3 totalSpecular = (keySpecColor * (primarySpecular * (1.35 * lumComp)) + fillSpecColor * (secSpecular * (1.05 * lumComp) + backRimGlint * lumComp)) * specDepthMod;
+     vec3 totalSpecular = (uKeySpecColor * (primarySpecular * (1.35 * uLumComp)) + uFillSpecColor * (secSpecular * (1.05 * uLumComp) + backRimGlint * uLumComp)) * specDepthMod;
 
      // =========================================================================
      // 2. VIEW-DEPENDENT REFLECTIVE EDGE DEFINITION
@@ -410,24 +537,20 @@ const RingGlowMaterial = shaderMaterial(
      float rimGlint = pow(rimGlanceKey, 4.0) * 0.30;
      float rimDirectional = 0.55 + 0.35 * rimSky + rimGlint;
 
-     // Delicate theme-adaptive reflective edge highlight with saturation adaptation:
-     float edgeAccentWeight = mix(0.25, 0.50, colorSat);
-     vec3 edgeTint = mix(specWhiteCore, color, edgeAccentWeight);
      float edgeDepthMod = mix(0.50, 1.0, depthFactor) * (1.0 - globeOcclusion * 0.35);
      // Calibrated orbital ring glow intensity (+6.7% subtle increase within 5-8% target range):
-     vec3 edgeColor = edgeTint * (edgeFresnel * rimDirectional * (1.12 * lumComp) * edgeDepthMod);
+     vec3 edgeColor = uEdgeTint * (edgeFresnel * rimDirectional * (1.12 * uLumComp) * edgeDepthMod);
 
      // =========================================================================
      // 3. NATURAL GLASS-LIKE SURFACE SHADING
      // =========================================================================
      // Translucent optical glass body with smooth subtle tint and luminance compensation:
-     vec3 glassBodyTint = mix(color, specWhiteCore, mix(0.25, 0.40, colorSat));
      float bodyTransmission = 0.50 + 0.50 * NdotV;
-     vec3 glassBody = glassBodyTint * (baseLum * (0.32 * lumComp) * bodyTransmission);
+     vec3 glassBody = uGlassBodyTint * (baseLum * (0.32 * uLumComp) * bodyTransmission);
 
      // Subtle internal light transmission / caustic:
-     float internalCaustic = pow(NdotV, 2.0) * max(dot(normal, keyLight), 0.0) * (0.08 * depthFactor * lumComp);
-     glassBody += glassBodyTint * internalCaustic;
+     float internalCaustic = pow(NdotV, 2.0) * max(dot(normal, keyLight), 0.0) * (0.08 * depthFactor * uLumComp);
+     glassBody += uGlassBodyTint * internalCaustic;
 
      // =========================================================================
      // 4. GLASS TRANSMISSION ALPHA & VISUAL HIERARCHY
@@ -439,28 +562,7 @@ const RingGlowMaterial = shaderMaterial(
      float glassAlpha = clamp(mix(centerAlpha, rimAlpha, edgeFresnel) + specAlphaBoost, 0.0, 1.0);
 
      // =========================================================================
-     // 5. CONTINUOUS EQUATORIAL TWO-PASS DEPTH PARTITION (LOCKED — DO NOT MODIFY)
-     // =========================================================================
-     // passMode == 0.0: Background pass (renderOrder 0, behind globe)
-     // passMode == 1.0: Foreground pass (renderOrder 6, in front of globe)
-     float transitionBand = 0.18 * maxZ;
-     float frontWeight = smoothstep(-transitionBand, transitionBand, zRel);
-     
-     float passWeight = 1.0;
-     if (passMode < 0.5) {
-       passWeight = 1.0 - frontWeight;
-       if (passWeight <= 0.001) {
-         discard;
-       }
-     } else {
-       passWeight = frontWeight;
-       if (passWeight <= 0.001) {
-         discard;
-       }
-     }
-
-     // =========================================================================
-     // 6. FINAL COMPOSITE (OPTICAL GLASS REFLECTION REFINEMENT)
+     // 5. FINAL COMPOSITE (OPTICAL GLASS REFLECTION REFINEMENT)
      // =========================================================================
      vec3 surfaceReflections = edgeColor + totalSpecular;
      vec3 finalColor = glassBody + surfaceReflections;
@@ -525,6 +627,14 @@ staticMatAtmosphericHalo.depthWrite = false
 staticMatAtmosphericHalo.blending = THREE.AdditiveBlending
 staticMatAtmosphericHalo.uniforms.color.value.copy(new THREE.Color(initialPalette.primary))
 
+function applyRingThemeUniforms(mat, ringThemeUniforms) {
+  mat.uniforms.uKeySpecColor.value.copy(ringThemeUniforms.uKeySpecColor)
+  mat.uniforms.uFillSpecColor.value.copy(ringThemeUniforms.uFillSpecColor)
+  mat.uniforms.uEdgeTint.value.copy(ringThemeUniforms.uEdgeTint)
+  mat.uniforms.uGlassBodyTint.value.copy(ringThemeUniforms.uGlassBodyTint)
+  mat.uniforms.uLumComp.value = ringThemeUniforms.uLumComp
+}
+
 // Calibrated orbital ring materials shared by all three rings:
 // 1. Background material: renders behind globe at renderOrder = 0
 const sharedRingMaterialBg = (() => {
@@ -534,8 +644,7 @@ const sharedRingMaterialBg = (() => {
   mat.depthWrite = false
   mat.depthTest = false
   mat.uniforms.passMode.value = 0.0
-  mat.color = new THREE.Color(initialPalette.primary)
-  mat.opacity = 0.50
+  applyRingThemeUniforms(mat, initialRingThemeUniforms)
   return mat
 })()
 
@@ -547,16 +656,15 @@ const sharedRingMaterialFg = (() => {
   mat.depthWrite = false
   mat.depthTest = false
   mat.uniforms.passMode.value = 1.0
-  mat.color = new THREE.Color(initialPalette.primary)
-  mat.opacity = 0.50
+  applyRingThemeUniforms(mat, initialRingThemeUniforms)
   return mat
 })()
 
 const staticMatMicroParticles = new THREE.PointsMaterial({
   color: new THREE.Color(initialPalette.secondary).lerp(new THREE.Color('#ffffff'), 0.15),
-  size: 0.020,
+  size: 0.022,
   transparent: true,
-  opacity: 0.18,
+  opacity: 0.24,
   sizeAttenuation: true,
   depthWrite: false,
   blending: THREE.AdditiveBlending,
@@ -567,7 +675,7 @@ const staticMatMicroParticles = new THREE.PointsMaterial({
 // Issue #18: lookAt cached and only calculated on subpixel movement.
 // Issue #4: Wrap timer accumulator to prevent precision loss.
 function CameraRig({ distanceFactor }) {
-  const shouldReduceMotion = useReducedMotion()
+  const shouldReduceMotion = useReactiveReducedMotion()
   const easedFactor = useRef(1.0)
   const timeAccum = useRef(0)
   const lastX = useRef(0)
@@ -603,25 +711,24 @@ function CameraRig({ distanceFactor }) {
 function Lights({ theme }) {
   const lightRef = useRef()
   const ambientRef = useRef()
-  const lastColorVersion = useRef(-1)
 
-  useEffect(() => {
-    lastColorVersion.current = -1
-  }, [theme])
-
-  useFrame(() => {
-    if (lastColorVersion.current !== globalTheme.version) {
-      if (lightRef.current) {
-        lightRef.current.color.set(globalTheme.primary)
-        lightRef.current.intensity = 2.2 * globalTheme.lumComp
-      }
-      if (ambientRef.current) {
-        ambientRef.current.color.set('#ffffff').lerp(new THREE.Color(globalTheme.primary), 0.08)
-        ambientRef.current.intensity = 0.25 * Math.min(1.15, Math.max(0.85, globalTheme.lumComp))
-      }
-      lastColorVersion.current = globalTheme.version
+  const syncLights = useCallback(() => {
+    if (lightRef.current) {
+      lightRef.current.color.set(globalTheme.primary)
+      lightRef.current.intensity = 2.2 * globalTheme.lumComp
     }
-  })
+    if (ambientRef.current) {
+      ambientRef.current.color.set('#ffffff').lerp(new THREE.Color(globalTheme.primary), 0.08)
+      ambientRef.current.intensity = 0.25 * Math.min(1.15, Math.max(0.85, globalTheme.lumComp))
+    }
+  }, [])
+
+  useLayoutEffect(() => {
+    applyThemeColors(theme)
+    syncLights()
+    return subscribeGlobalTheme(syncLights)
+  }, [theme, syncLights])
+
   return (
     <>
       <ambientLight ref={ambientRef} intensity={0.25} />
@@ -661,7 +768,8 @@ function MicroParticles({ distanceFactor, isTransmit = false }) {
   const pointsRef = useRef()
   const easedFactor = useRef(1.0)
   const transmitFactor = useRef(0)
-  const shouldReduceMotion = useReducedMotion()
+  const wasTransmitting = useRef(false)
+  const shouldReduceMotion = useReactiveReducedMotion()
 
   useFrame((state, delta) => {
     if (!shouldReduceMotion && pointsRef.current) {
@@ -669,14 +777,20 @@ function MicroParticles({ distanceFactor, isTransmit = false }) {
       easedFactor.current = lerpFI(easedFactor.current, distanceFactor.current, LERP.proximitySpeed, safeDelta)
       const targetTransmit = isTransmit ? 1.0 : 0.0
       transmitFactor.current = lerpFI(transmitFactor.current, targetTransmit, 4.0, safeDelta)
+      if (!isTransmit && transmitFactor.current < 1e-4) {
+        transmitFactor.current = 0
+      }
       const p = transmitFactor.current
       const f = easedFactor.current
 
       pointsRef.current.rotation.y += safeDelta * (0.012 * f + p * 0.8)
       pointsRef.current.rotation.x += safeDelta * (0.006 * f + p * 0.4)
-      if (pointsRef.current.material) {
-        pointsRef.current.material.opacity = 0.24 + p * 0.30
-        pointsRef.current.material.size = 0.022 + p * 0.018
+      if (p > 0 || wasTransmitting.current) {
+        if (pointsRef.current.material) {
+          pointsRef.current.material.opacity = 0.24 + p * 0.30
+          pointsRef.current.material.size = 0.022 + p * 0.018
+        }
+        wasTransmitting.current = p > 0
       }
     }
   })
@@ -693,8 +807,9 @@ function Globe({ distanceFactor, isTransmit = false }) {
   const pointsRef = useRef()
   const easedFactor = useRef(1.0)
   const transmitFactor = useRef(0)
+  const wasTransmitting = useRef(false)
   const timeAccum = useRef(0)
-  const shouldReduceMotion = useReducedMotion()
+  const shouldReduceMotion = useReactiveReducedMotion()
 
   useFrame((state, delta) => {
     if (shouldReduceMotion) return
@@ -705,6 +820,9 @@ function Globe({ distanceFactor, isTransmit = false }) {
     easedFactor.current = lerpFI(easedFactor.current, distanceFactor.current, LERP.proximitySpeed, safeDelta)
     const targetTransmit = isTransmit ? 1.0 : 0.0
     transmitFactor.current = lerpFI(transmitFactor.current, targetTransmit, 4.5, safeDelta)
+    if (!isTransmit && transmitFactor.current < 1e-4) {
+      transmitFactor.current = 0
+    }
     const p = transmitFactor.current
     const f = easedFactor.current
 
@@ -717,11 +835,11 @@ function Globe({ distanceFactor, isTransmit = false }) {
       pointsRef.current.rotation.y += safeDelta * (0.08 * f + p * 2.8)
       pointsRef.current.rotation.x += safeDelta * (0.02 * f + p * 0.8)
       pointsRef.current.material.size = (0.025 + p * 0.015 + Math.sin(time * 2.5) * 0.005) * (0.3 + 0.7 * f)
-      pointsRef.current.material.opacity = SCENE_CONFIG.globe.pointsOpacity
     }
-    if (globeGroupRef.current) {
+    if (globeGroupRef.current && (p > 0 || wasTransmitting.current)) {
       const s = 1.0 + p * 0.14
       globeGroupRef.current.scale.set(s, s, s)
+      wasTransmitting.current = p > 0
     }
   })
 
@@ -777,14 +895,67 @@ const _tempGlobeCam = new THREE.Vector3()
 const _vGlobeWorld = new THREE.Vector3(0, 0, 0)
 const _activeIcons = []
 
-const OrbitingIcon = memo(function OrbitingIcon({
+function compareIconsByDepth(a, b) {
+  const aHovered = a.hoverRef?.current
+  const bHovered = b.hoverRef?.current
+  if (aHovered && !bHovered) return 1
+  if (!aHovered && bHovered) return -1
+
+  const distDiff = a.camDist - b.camDist
+  const HYSTERESIS = 0.04 // ~4cm in scene space
+
+  if (Math.abs(distDiff) < HYSTERESIS && a.prevDepthRank !== undefined && b.prevDepthRank !== undefined) {
+    return a.prevDepthRank - b.prevDepthRank
+  }
+
+  return b.camDist - a.camDist
+}
+
+function getOrCreateIconEntry(registry, iconData) {
+  let entry = registry.get(iconData.key)
+  if (!entry) {
+    entry = {
+      key: iconData.key,
+      iconData,
+      anchorObj: null,
+      onHoverChange: null,
+      rootRef: null,
+      containerRef: null,
+      htmlRef: null,
+      glowRef: null,
+      hoverRef: null,
+      currentOpacity: 1.0,
+      currentScale: 1.0,
+      currentPointerEvents: 'auto',
+      camDist: 8.0,
+      occlusion: 0.0,
+      targetOpacity: 1.0,
+      hoverGlowFactor: 0.0,
+      normalizedDepth: 0.5,
+      stableZIndex: 10,
+      prevDepthRank: undefined,
+      lastPosX: null,
+      lastPosY: null,
+      lastScale: null,
+      lastOpacity: null,
+      lastGlowOpacity: null,
+      lastZIndex: null,
+      lastMask: null,
+      lastWillChange: 'opacity',
+      isRootVisible: false,
+      isInitialized: false,
+    }
+    registry.set(iconData.key, entry)
+  }
+  return entry
+}
+
+const OrbitingIconBadge = memo(function OrbitingIconBadge({
   iconData,
-  reactionGlowRef,
-  onHoverChange,
   hoveredCountRef,
   iconsRegistryRef,
 }) {
-  const iconGroupRef = useRef()
+  const rootRef = useRef()
   const containerRef = useRef()
   const htmlRef = useRef()
   const glowRef = useRef()
@@ -794,17 +965,23 @@ const OrbitingIcon = memo(function OrbitingIcon({
   const { platform, url, specialType } = iconData
   const [copied, setCopied] = useState(false)
 
-  const handlePointerOver = useCallback(() => {
-    hoverRef.current = true
-    if (hoveredCountRef) hoveredCountRef.current += 1
-    if (onHoverChange) onHoverChange(true)
-  }, [hoveredCountRef, onHoverChange])
+  const handlePointerEnter = useCallback(() => {
+    if (!hoverRef.current) {
+      hoverRef.current = true
+      if (hoveredCountRef) hoveredCountRef.current += 1
+      const entry = iconsRegistryRef?.current?.get(iconData.key)
+      entry?.onHoverChange?.(true)
+    }
+  }, [hoveredCountRef, iconsRegistryRef, iconData.key])
 
-  const handlePointerOut = useCallback(() => {
-    hoverRef.current = false
-    if (hoveredCountRef) hoveredCountRef.current = Math.max(0, hoveredCountRef.current - 1)
-    if (onHoverChange) onHoverChange(false)
-  }, [hoveredCountRef, onHoverChange])
+  const handlePointerLeave = useCallback(() => {
+    if (hoverRef.current) {
+      hoverRef.current = false
+      if (hoveredCountRef) hoveredCountRef.current = Math.max(0, hoveredCountRef.current - 1)
+      const entry = iconsRegistryRef?.current?.get(iconData.key)
+      entry?.onHoverChange?.(false)
+    }
+  }, [hoveredCountRef, iconsRegistryRef, iconData.key])
 
   const handleIconClick = useCallback((e) => {
     if (specialType === 'email') {
@@ -833,50 +1010,53 @@ const OrbitingIcon = memo(function OrbitingIcon({
     }
   }, [specialType, url])
 
-  // Register this icon into the centralized coordinator registry
+  // Register overlay DOM refs into the centralized coordinator registry
   useEffect(() => {
     const registry = iconsRegistryRef?.current
     if (!registry) return
 
-    const entry = {
-      key: iconData.key,
-      iconGroupRef,
-      containerRef,
-      htmlRef,
-      glowRef,
-      hoverRef,
-      reactionGlowRef,
-      iconData,
-      currentOpacity: 1.0,
-      currentScale: 1.0,
-      currentPointerEvents: 'auto',
-      camDist: 8.0,
-      occlusion: 0.0,
-      targetOpacity: 1.0,
-      hoverGlowFactor: 0.0,
-      normalizedDepth: 0.5,
-      stableZIndex: 10,
-      prevDepthRank: undefined,
-      htmlRootEl: null,
-      lastMask: null,
-      isInitialized: false,
-    }
-    registry.set(iconData.key, entry)
+    const entry = getOrCreateIconEntry(registry, iconData)
+    entry.rootRef = rootRef
+    entry.containerRef = containerRef
+    entry.htmlRef = htmlRef
+    entry.glowRef = glowRef
+    entry.hoverRef = hoverRef
+    entry.lastPosX = null
+    entry.lastPosY = null
+    entry.lastScale = null
+    entry.lastOpacity = null
+    entry.lastGlowOpacity = null
+    entry.lastZIndex = null
+    entry.lastMask = null
+    entry.lastWillChange = 'opacity'
+    entry.currentPointerEvents = 'auto'
+    entry.isRootVisible = false
+    entry.isInitialized = false
+
     return () => {
-      registry.delete(iconData.key)
+      if (entry.hoverRef === hoverRef && hoverRef.current) {
+        hoverRef.current = false
+        if (hoveredCountRef) hoveredCountRef.current = Math.max(0, hoveredCountRef.current - 1)
+        entry.onHoverChange?.(false)
+      }
+      if (entry.rootRef === rootRef) entry.rootRef = null
+      if (entry.containerRef === containerRef) entry.containerRef = null
+      if (entry.htmlRef === htmlRef) entry.htmlRef = null
+      if (entry.glowRef === glowRef) entry.glowRef = null
+      if (entry.hoverRef === hoverRef) entry.hoverRef = null
     }
-  }, [iconData, iconsRegistryRef, reactionGlowRef])
+  }, [iconData, iconsRegistryRef, hoveredCountRef])
 
   const renderLink = () => {
     const iconContent = (
       <>
         <SocialIcon
           platform={platform}
-          className="w-[18px] h-[18px] text-[var(--text-secondary)] group-hover/icon:text-[var(--text-heading)] group-hover/icon:drop-shadow-[0_0_8px_var(--accent)] transition-all duration-200"
+          className="w-[18px] h-[18px] pointer-events-none text-[var(--text-secondary)] group-hover/icon:text-[var(--text-heading)] group-hover/icon:drop-shadow-[0_0_8px_var(--accent)] transition-all duration-200"
         />
         <div
           ref={glowRef}
-          className="absolute inset-0 rounded-xl pointer-events-none opacity-0 transition-opacity duration-300 blur-sm"
+          className="absolute inset-0 rounded-xl pointer-events-none opacity-0 blur-sm"
           style={{ boxShadow: `0 0 16px ${globalTheme.primary}` }}
         />
       </>
@@ -890,8 +1070,8 @@ const OrbitingIcon = memo(function OrbitingIcon({
           onClick={handleIconClick}
           aria-label="Copy email address to clipboard"
           className={baseClass}
-          onPointerOver={handlePointerOver}
-          onPointerOut={handlePointerOut}
+          onPointerEnter={handlePointerEnter}
+          onPointerLeave={handlePointerLeave}
           ref={htmlRef}
         >
           {iconContent}
@@ -908,8 +1088,8 @@ const OrbitingIcon = memo(function OrbitingIcon({
           download
           aria-label="Download resume PDF"
           className={baseClass}
-          onPointerOver={handlePointerOver}
-          onPointerOut={handlePointerOut}
+          onPointerEnter={handlePointerEnter}
+          onPointerLeave={handlePointerLeave}
           ref={htmlRef}
         >
           {iconContent}
@@ -925,8 +1105,8 @@ const OrbitingIcon = memo(function OrbitingIcon({
         rel="noopener noreferrer"
         aria-label={`Open ${platform} profile`}
         className={baseClass}
-        onPointerOver={handlePointerOver}
-        onPointerOut={handlePointerOut}
+        onPointerEnter={handlePointerEnter}
+        onPointerLeave={handlePointerLeave}
         ref={htmlRef}
       >
         {iconContent}
@@ -935,29 +1115,40 @@ const OrbitingIcon = memo(function OrbitingIcon({
   }
 
   return (
-    <group ref={iconGroupRef}>
-      <Html center pointerEvents="auto" wrapperClass="social-icon-html-root">
-        <div
-          ref={containerRef}
-          className="relative flex items-center justify-center pointer-events-none"
-          style={{
-            width: '80px',
-            height: '80px',
-            willChange: 'opacity, mask-image',
-          }}
-        >
-          <div className="relative flex items-center justify-center group/tooltip w-10 h-10 pointer-events-auto">
-            {renderLink()}
-            <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-3.5 px-3 py-1.5 rounded-lg bg-[var(--bg-raised)]/95 border border-[var(--border)] backdrop-blur-md opacity-0 group-hover/tooltip:opacity-100 transition-all duration-300 pointer-events-none shadow-[0_4px_16px_var(--shadow-color)] scale-90 group-hover/tooltip:scale-100">
-              <span className="text-[10px] font-bold tracking-wider uppercase text-[var(--text-heading)] whitespace-nowrap">
-                {specialType === 'email' && copied ? 'Copied!' : (platform === 'gfg' ? 'GeeksforGeeks' : platform)}
-              </span>
-              <div className="absolute top-full left-1/2 -translate-x-1/2 w-1.5 h-1.5 bg-[var(--bg-raised)] border-t border-l border-[var(--border)] rotate-45 -translate-y-[4px]" />
-            </div>
+    <div
+      ref={rootRef}
+      className="social-icon-overlay-root pointer-events-none"
+      style={{
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        opacity: 0,
+        visibility: 'hidden',
+        willChange: 'transform',
+        transform: 'translate3d(0px, 0px, 0) translate(-50%, -50%)',
+      }}
+    >
+      <div
+        ref={containerRef}
+        className="relative flex items-center justify-center pointer-events-none"
+        style={{
+          width: '80px',
+          height: '80px',
+          contain: 'style',
+          willChange: 'opacity',
+        }}
+      >
+        <div className="relative flex items-center justify-center group/tooltip w-10 h-10 pointer-events-auto">
+          {renderLink()}
+          <div className="invisible group-hover/tooltip:visible absolute bottom-full left-1/2 -translate-x-1/2 mb-3.5 px-3 py-1.5 rounded-lg bg-[var(--bg-raised)]/95 border border-[var(--border)] backdrop-blur-md opacity-0 group-hover/tooltip:opacity-100 transition-[opacity,transform,visibility] duration-300 pointer-events-none shadow-[0_4px_16px_var(--shadow-color)] scale-90 group-hover/tooltip:scale-100">
+            <span className="text-[10px] font-bold tracking-wider uppercase text-[var(--text-heading)] whitespace-nowrap">
+              {specialType === 'email' && copied ? 'Copied!' : (platform === 'gfg' ? 'GeeksforGeeks' : platform)}
+            </span>
+            <div className="absolute top-full left-1/2 -translate-x-1/2 w-1.5 h-1.5 bg-[var(--bg-raised)] border-t border-l border-[var(--border)] rotate-45 -translate-y-[4px]" />
           </div>
         </div>
-      </Html>
-    </group>
+      </div>
+    </div>
   )
 })
 
@@ -996,10 +1187,10 @@ const OrbitalRing = memo(function OrbitalRing({
   zOffset,
   distanceFactor,
   hoveredCountRef,
-  hoveredOrbitRef,
   isTransmit = false,
   iconsRegistryRef,
 }) {
+  const shouldReduceMotion = useReactiveReducedMotion()
   const radius = 2.45
   const orbitGroupRef = useRef()
   const pivotARef = useRef()
@@ -1014,8 +1205,6 @@ const OrbitalRing = memo(function OrbitalRing({
 
   const isHoveredARef = useRef(false)
   const isHoveredBRef = useRef(false)
-  const hoverFactorA = useRef(0)
-  const hoverFactorB = useRef(0)
   const easedDistance = useRef(1.0)
   const easedHoverDecel = useRef(1.0)
 
@@ -1026,6 +1215,35 @@ const OrbitalRing = memo(function OrbitalRing({
   const handleHoverB = useCallback((hovered) => {
     isHoveredBRef.current = hovered
   }, [])
+
+  // Register pure 3D icon anchor groups with the shared coordinator registry
+  useEffect(() => {
+    const registry = iconsRegistryRef?.current
+    if (!registry || !ENABLE_ORBITING_ICONS) return
+
+    const registered = []
+    const pairs = [
+      [icons[0], iconWrapperARef.current, handleHoverA],
+      [icons[1], iconWrapperBRef.current, handleHoverB],
+    ]
+    for (let i = 0; i < pairs.length; i++) {
+      const [iconData, anchorObj, onHover] = pairs[i]
+      if (!iconData || !anchorObj) continue
+      const entry = getOrCreateIconEntry(registry, iconData)
+      entry.anchorObj = anchorObj
+      entry.onHoverChange = onHover
+      if (entry.hoverRef?.current) onHover(true)
+      registered.push([entry, anchorObj, onHover])
+    }
+
+    return () => {
+      for (let i = 0; i < registered.length; i++) {
+        const [entry, anchorObj, onHover] = registered[i]
+        if (entry.anchorObj === anchorObj) entry.anchorObj = null
+        if (entry.onHoverChange === onHover) entry.onHoverChange = null
+      }
+    }
+  }, [icons, iconsRegistryRef, handleHoverA, handleHoverB])
 
   const ringQuaternion = useMemo(() => {
     if (quaternion) return quaternion
@@ -1040,6 +1258,7 @@ const OrbitalRing = memo(function OrbitalRing({
   }, [quaternion, angle, myRingIndex])
 
   useFrame((state, delta) => {
+    if (shouldReduceMotion) return
     // Delta spike protection (50ms ceiling prevents teleportation on tab switch / scroll return)
     const safeDelta = Math.min(delta, 0.05)
 
@@ -1047,13 +1266,6 @@ const OrbitalRing = memo(function OrbitalRing({
     const targetDist = distanceFactor ? distanceFactor.current : 1.0
     easedDistance.current = lerpFI(easedDistance.current, targetDist, LERP.proximitySpeed, safeDelta)
     const proximitySpeedFactor = easedDistance.current
-
-    // Smooth hover factor lerping
-    const targetHoverA = isHoveredARef.current ? 1.0 : 0.0
-    hoverFactorA.current = lerpFI(hoverFactorA.current, targetHoverA, 6.0, safeDelta)
-
-    const targetHoverB = isHoveredBRef.current ? 1.0 : 0.0
-    hoverFactorB.current = lerpFI(hoverFactorB.current, targetHoverB, 6.0, safeDelta)
 
     const targetTransmit = isTransmit ? 1.0 : 0.0
     const transmitSurge = targetTransmit * (ringSpeed >= 0 ? 3.5 : -3.5)
@@ -1112,17 +1324,6 @@ const OrbitalRing = memo(function OrbitalRing({
     if (iconWrapperBRef.current) {
       iconWrapperBRef.current.position.set(currentRadiusB, 0, zOffset)
     }
-
-    // Hover scale applied to icon wrappers
-    const hoverScaleA = 1.0 + hoverFactorA.current * 0.05
-    if (iconWrapperARef.current) {
-      iconWrapperARef.current.scale.set(hoverScaleA, hoverScaleA, hoverScaleA)
-    }
-
-    const hoverScaleB = 1.0 + hoverFactorB.current * 0.05
-    if (iconWrapperBRef.current) {
-      iconWrapperBRef.current.scale.set(hoverScaleB, hoverScaleB, hoverScaleB)
-    }
   })
 
   const ringGeom = sharedRingGeometry
@@ -1146,39 +1347,17 @@ const OrbitalRing = memo(function OrbitalRing({
           renderOrder={6}
         />
 
-        {/* IconPivot A */}
+        {/* IconPivot A (pure 3D anchor) */}
         {ENABLE_ORBITING_ICONS && (
           <group ref={pivotARef}>
-            <group ref={iconWrapperARef} position={[radius, 0, zOffset]}>
-              {icons[0] && (
-                <OrbitingIcon
-                  iconData={icons[0]}
-                  onHoverChange={handleHoverA}
-                  distanceFactor={distanceFactor}
-                  hoveredCountRef={hoveredCountRef}
-                  hoveredOrbitRef={hoveredOrbitRef}
-                  iconsRegistryRef={iconsRegistryRef}
-                />
-              )}
-            </group>
+            <group ref={iconWrapperARef} position={[radius, 0, zOffset]} />
           </group>
         )}
 
-        {/* IconPivot B */}
+        {/* IconPivot B (pure 3D anchor) */}
         {ENABLE_ORBITING_ICONS && (
           <group ref={pivotBRef}>
-            <group ref={iconWrapperBRef} position={[radius, 0, zOffset]}>
-              {icons[1] && (
-                <OrbitingIcon
-                  iconData={icons[1]}
-                  onHoverChange={handleHoverB}
-                  distanceFactor={distanceFactor}
-                  hoveredCountRef={hoveredCountRef}
-                  hoveredOrbitRef={hoveredOrbitRef}
-                  iconsRegistryRef={iconsRegistryRef}
-                />
-              )}
-            </group>
+            <group ref={iconWrapperBRef} position={[radius, 0, zOffset]} />
           </group>
         )}
       </group>
@@ -1202,7 +1381,7 @@ const OrbitalRing = memo(function OrbitalRing({
 //    - Smooth perspective scaling and lighting transitions ensure stable, natural visual layering.
 // =============================================================================
 function SocialIconsCoordinator({ iconsRegistryRef, scale }) {
-  const shouldReduceMotion = useReducedMotion()
+  const shouldReduceMotion = useReactiveReducedMotion()
   const lastColorVersion = useRef(-1)
 
   useFrame((state, delta) => {
@@ -1214,26 +1393,33 @@ function SocialIconsCoordinator({ iconsRegistryRef, scale }) {
 
     // Reduced motion graceful fallback: full visibility, default stacking
     if (shouldReduceMotion) {
-      for (const entry of registry.values()) {
-        if (!entry.isInitialized && entry.containerRef.current) {
+      for (let i = 0; i < STATIC_ALL_ICONS.length; i++) {
+        const entry = registry.get(STATIC_ALL_ICONS[i].key)
+        if (entry && !entry.isInitialized && entry.containerRef?.current) {
           entry.containerRef.current.style.opacity = '1.0'
-          entry.containerRef.current.style.zIndex = '20'
           entry.containerRef.current.style.webkitMaskImage = ''
           entry.containerRef.current.style.maskImage = ''
+          if (entry.rootRef?.current) {
+            entry.rootRef.current.style.zIndex = '20'
+          }
           entry.isInitialized = true
         }
       }
       return
     }
 
-    // Collect valid active icons
-    for (const entry of registry.values()) {
-      if (entry.iconGroupRef.current && (entry.containerRef.current || entry.htmlRef.current)) {
+    // Collect valid active icons without allocating a Map iterator
+    for (let i = 0; i < STATIC_ALL_ICONS.length; i++) {
+      const entry = registry.get(STATIC_ALL_ICONS[i].key)
+      if (entry && entry.anchorObj && entry.rootRef?.current && entry.containerRef?.current) {
         _activeIcons.push(entry)
       }
     }
 
     if (_activeIcons.length === 0) return
+
+    // Update camera matrices once per frame (replaces 6x Drei Html camera updates)
+    state.camera.updateMatrixWorld()
 
     // 1. Globe center, screen projection, core radius, and outer dim atmospheric radius
     state.camera.getWorldPosition(_tempCamWorld)
@@ -1257,13 +1443,13 @@ function SocialIconsCoordinator({ iconsRegistryRef, scale }) {
     // 2. Compute 3D occlusion, screen projection, and depth for each icon independently
     for (let i = 0; i < _activeIcons.length; i++) {
       const entry = _activeIcons[i]
-      const group = entry.iconGroupRef.current
+      const anchor = entry.anchorObj
 
-      // Ensure matrixWorld is fully up to date with the latest frame's dynamic movement before sampling
-      group.updateWorldMatrix(true, false)
+      // Ensure anchor world matrix reflects frame N movement from OrbitalRing
+      anchor.updateWorldMatrix(true, false)
 
       // World position of icon
-      group.getWorldPosition(_tempIconWorld)
+      anchor.getWorldPosition(_tempIconWorld)
 
       // Unit vector from camera to icon
       _tempRayDir.subVectors(_tempIconWorld, _tempCamWorld)
@@ -1276,10 +1462,7 @@ function SocialIconsCoordinator({ iconsRegistryRef, scale }) {
       // Camera-space position of icon
       _tempIconCam.copy(_tempIconWorld).applyMatrix4(state.camera.matrixWorldInverse)
 
-      // Physical camera-space line-of-sight check:
-      // In camera view space (-Z is forward), an icon is behind the globe's atmospheric envelope
-      // whenever its camera depth is behind the globe's front atmospheric curvature (+0.55 * scale).
-      // Truly in-front foreground icons have depth forward of this threshold (ranging from +1.10 to +2.22 * scale).
+      // Physical camera-space line-of-sight check
       const zDepthFromCenter = (_tempIconCam.z - _tempGlobeCam.z) / scale
       const isBehindGlobe = zDepthFromCenter < 0.55
       entry.isBehindGlobe = isBehindGlobe
@@ -1302,39 +1485,22 @@ function SocialIconsCoordinator({ iconsRegistryRef, scale }) {
       entry.isCrossingLimb = isBehindGlobe && !entry.isDeeplyBehind && (entry.dScreen < rOuterDimScreen + ICON_HALF_SIZE)
     }
 
-    // 3. Stable Depth Ordering with Hysteresis
-    // Determines front-to-back layering using actual camera-space depth.
-    // Hysteresis prevents rapid z-index flipping / flickering when icons cross paths.
-    _activeIcons.sort((a, b) => {
-      // Hovered icon always takes topmost rendering priority
-      if (a.hoverRef.current && !b.hoverRef.current) return 1
-      if (!a.hoverRef.current && b.hoverRef.current) return -1
+    // 3. Stable Depth Ordering with Hysteresis (zero-allocation comparator & index loop)
+    _activeIcons.sort(compareIconsByDepth)
 
-      const distDiff = a.camDist - b.camDist
-      const HYSTERESIS = 0.04 // ~4cm in scene space
-
-      if (Math.abs(distDiff) < HYSTERESIS && a.prevDepthRank !== undefined && b.prevDepthRank !== undefined) {
-        return a.prevDepthRank - b.prevDepthRank
-      }
-
-      return b.camDist - a.camDist
-    })
-
-    _activeIcons.forEach((entry, rank) => {
+    for (let rank = 0; rank < _activeIcons.length; rank++) {
+      const entry = _activeIcons[rank]
       entry.depthRank = rank
       entry.prevDepthRank = rank
-      entry.stableZIndex = 10 + rank * 10
-      if (entry.hoverRef.current) {
-        entry.stableZIndex += 1000
-      }
-    })
+      entry.stableZIndex = entry.hoverRef?.current ? 1010 + rank * 10 : 10 + rank * 10
+    }
 
-    // 4. Frame-Rate Independent Interpolation and DOM Styling Updates
+    // 4. Frame-Rate Independent Interpolation and Strictly Dirty-Checked DOM Updates
     const isThemeChanged = lastColorVersion.current !== globalTheme.version
 
     for (let i = 0; i < _activeIcons.length; i++) {
       const entry = _activeIcons[i]
-      const hovered = entry.hoverRef.current
+      const hovered = Boolean(entry.hoverRef?.current)
 
       // Hover glow factor
       const targetGlow = hovered ? 1.0 : 0.0
@@ -1345,7 +1511,6 @@ function SocialIconsCoordinator({ iconsRegistryRef, scale }) {
       const baseScale = 0.94 + entry.normalizedDepth * 0.08
       const targetScale = baseScale * (1.0 + entry.hoverGlowFactor * 0.04)
 
-      // Smooth frame-rate independent scale interpolation
       if (!entry.isInitialized) {
         entry.currentScale = targetScale
         entry.isInitialized = true
@@ -1353,73 +1518,83 @@ function SocialIconsCoordinator({ iconsRegistryRef, scale }) {
         entry.currentScale = lerpFI(entry.currentScale, targetScale, 14.0, safeDelta)
       }
 
-      // Apply to container DOM
+      // Position & z-index on root overlay element (0.1px quantization)
+      const rootEl = entry.rootRef.current
+      if (rootEl) {
+        const qx = Math.round(entry.screenX * 10) / 10
+        const qy = Math.round(entry.screenY * 10) / 10
+        if (entry.lastPosX !== qx || entry.lastPosY !== qy) {
+          rootEl.style.transform = `translate3d(${qx.toFixed(1)}px, ${qy.toFixed(1)}px, 0) translate(-50%, -50%)`
+          entry.lastPosX = qx
+          entry.lastPosY = qy
+        }
+
+        if (entry.lastZIndex !== entry.stableZIndex) {
+          rootEl.style.zIndex = entry.stableZIndex
+          entry.lastZIndex = entry.stableZIndex
+        }
+
+        if (!entry.isRootVisible) {
+          rootEl.style.opacity = '1'
+          rootEl.style.visibility = 'visible'
+          entry.isRootVisible = true
+        }
+      }
+
+      // Apply opacity, maskImage, willChange, and pointerEvents to container DOM
       const container = entry.containerRef.current
       if (container) {
-        // Physical Silhouette Occlusion & Emergence Mask
+        let targetOpacity = '1.00'
         if (hovered) {
-          // Hovered icon: full visibility, topmost interaction
           if (entry.lastMask) {
             container.style.webkitMaskImage = ''
             container.style.maskImage = ''
             entry.lastMask = null
           }
-          container.style.opacity = '1.0'
         } else if (entry.isCrossingLimb) {
-          // Continuous depth transition factor:
-          // Maps zDepthFromCenter from +0.55 (fully in front, zero occlusion) down to -0.05 (behind globe limb, full occlusion).
-          // Smooth C1 Hermite interpolation guarantees buttery-smooth transition on going behind and coming out.
           const zFrontLimb = 0.55
           const zBackLimb = -0.05
           const depthT = Math.max(0, Math.min(1, (entry.zDepthFromCenter - zBackLimb) / (zFrontLimb - zBackLimb)))
           const smoothDepth = depthT * depthT * (3 - 2 * depthT)
-          const coreAlpha = (0.20 + 0.80 * smoothDepth).toFixed(2)
+          const coreAlpha = (Math.round((0.20 + 0.80 * smoothDepth) * 50) / 50).toFixed(2)
 
-          // Progressive spatial occlusion mask as icon approaches outer dimming atmosphere & crosses into core
-          // Relative coordinates of globe center inside the 80px x 80px icon wrapper (center is at 40px, 40px)
-          const cx = 40.0 + (globeScreenX - entry.screenX)
-          const cy = 40.0 + (globeScreenY - entry.screenY)
+          const cx = Math.round(40.0 + (globeScreenX - entry.screenX))
+          const cy = Math.round(40.0 + (globeScreenY - entry.screenY))
           const rInner = rCoreScreen.toFixed(1)
           const rOuter = rOuterDimScreen.toFixed(1)
-          const mask = `radial-gradient(circle at ${cx.toFixed(1)}px ${cy.toFixed(1)}px, rgba(0,0,0,${coreAlpha}) 0px, rgba(0,0,0,${coreAlpha}) ${rInner}px, rgba(0,0,0,1.0) ${rOuter}px)`
+          const mask = `radial-gradient(circle at ${cx}px ${cy}px, rgba(0,0,0,${coreAlpha}) 0px, rgba(0,0,0,${coreAlpha}) ${rInner}px, rgba(0,0,0,1.0) ${rOuter}px)`
 
           if (entry.lastMask !== mask) {
             container.style.webkitMaskImage = mask
             container.style.maskImage = mask
             entry.lastMask = mask
           }
-          // Full opacity so mask alpha directly modulates spatial visibility
-          container.style.opacity = '1.0'
         } else if (entry.isDeeplyBehind) {
-          // Completely occluded behind the globe body: convert cleanly to 20% opacity
           if (entry.lastMask) {
             container.style.webkitMaskImage = ''
             container.style.maskImage = ''
             entry.lastMask = null
           }
-          container.style.opacity = '0.20'
+          targetOpacity = '0.20'
         } else {
-          // In front of the globe or in open space outside outer dim: 100% full visibility, no premature fading
           if (entry.lastMask) {
             container.style.webkitMaskImage = ''
             container.style.maskImage = ''
             entry.lastMask = null
           }
-          container.style.opacity = '1.0'
         }
 
-        // Stable z-index on inner container
-        container.style.zIndex = entry.stableZIndex
-
-        // Locate Drei HTML wrapper element once and synchronize z-index
-        if (!entry.htmlRootEl) {
-          entry.htmlRootEl = container.closest('.social-icon-html-root') || container.parentElement?.parentElement
-        }
-        if (entry.htmlRootEl) {
-          entry.htmlRootEl.style.zIndex = entry.stableZIndex
+        if (entry.lastOpacity !== targetOpacity) {
+          container.style.opacity = targetOpacity
+          entry.lastOpacity = targetOpacity
         }
 
-        // Pointer events: only disable on interactive button when deeply occluded behind globe body
+        const targetWillChange = (!hovered && entry.isCrossingLimb) ? 'opacity, mask-image' : 'opacity'
+        if (entry.lastWillChange !== targetWillChange) {
+          container.style.willChange = targetWillChange
+          entry.lastWillChange = targetWillChange
+        }
+
         const targetPointer = entry.isDeeplyBehind ? 'none' : 'auto'
         if (entry.htmlRef?.current && entry.currentPointerEvents !== targetPointer) {
           entry.htmlRef.current.style.pointerEvents = targetPointer
@@ -1427,19 +1602,24 @@ function SocialIconsCoordinator({ iconsRegistryRef, scale }) {
         }
       }
 
-      // Apply to inner button / link element
-      // Perspective scale applied smoothly without modifying brightness/contrast between card and logo
-      const htmlEl = entry.htmlRef.current
+      // Apply perspective + hover scale to inner button / link element (0.002 quantization)
+      const htmlEl = entry.htmlRef?.current
       if (htmlEl) {
-        htmlEl.style.transform = `scale(${entry.currentScale.toFixed(3)})`
+        const qScale = Math.round(entry.currentScale * 500) / 500
+        if (entry.lastScale !== qScale) {
+          htmlEl.style.transform = `scale(${qScale.toFixed(3)})`
+          entry.lastScale = qScale
+        }
       }
 
-      // Apply to glow element
-      const glow = entry.glowRef.current
+      // Apply to glow element (0.01 quantization)
+      const glow = entry.glowRef?.current
       if (glow) {
-        const reactionGlow = entry.reactionGlowRef ? entry.reactionGlowRef.current : 0.0
-        const glowOpacity = Math.max(entry.hoverGlowFactor, reactionGlow) * (entry.isBehindGlobe ? 0.30 : 1.0)
-        glow.style.opacity = glowOpacity.toFixed(2)
+        const qGlow = Math.round(entry.hoverGlowFactor * (entry.isBehindGlobe ? 0.30 : 1.0) * 100) / 100
+        if (entry.lastGlowOpacity !== qGlow) {
+          glow.style.opacity = qGlow.toFixed(2)
+          entry.lastGlowOpacity = qGlow
+        }
         if (isThemeChanged) {
           glow.style.boxShadow = `0 0 16px ${globalTheme.primary}`
         }
@@ -1454,10 +1634,86 @@ function SocialIconsCoordinator({ iconsRegistryRef, scale }) {
   return null
 }
 
-function Scene({ theme, distanceFactor, hoveredCountRef, hoveredOrbitRef, contactSystemState = 'dormant' }) {
+function syncSceneThemeMaterials() {
+  const primaryCol = new THREE.Color(globalTheme.primary)
+  const secondaryCol = new THREE.Color(globalTheme.secondary)
+  const isViolet = globalTheme.key === 'midnight-violet'
+
+  // 1. Cosmic Obsidian Glass Core - theme undertone on dark obsidian with luminance compensation
+  staticMatGlassCore.color
+    .copy(primaryCol)
+    .multiplyScalar(0.10 * globalTheme.lumComp)
+    .add(new THREE.Color('#05060a'))
+  staticMatGlassCore.emissive.setHex(0x000000)
+
+  // 2. Secondary Depth Network
+  staticMatInnerWire.color
+    .copy(secondaryCol)
+    .multiplyScalar(0.70)
+    .lerp(primaryCol, 0.30)
+  if (isViolet) {
+    staticMatInnerWire.color.lerp(new THREE.Color('#a5b4fc'), 0.18)
+  }
+
+  // 3. Primary Outer Geodesic Network (crisp cool-lavender lift on violet only)
+  staticMatOuterWire.color.copy(primaryCol)
+  if (isViolet) {
+    staticMatOuterWire.color.lerp(new THREE.Color('#ddd6fe'), 0.28)
+  }
+  staticMatOuterWire.opacity = isViolet
+    ? SCENE_CONFIG.globe.wireframeOpacity * 1.15
+    : SCENE_CONFIG.globe.wireframeOpacity * Math.min(1.2, Math.max(0.85, globalTheme.lumComp))
+
+  // 4. Constellation Stars (delicate nodes with restrained luminous theme tint)
+  staticMatOuterPoints.color
+    .copy(primaryCol)
+    .lerp(new THREE.Color(isViolet ? '#eef2ff' : '#ffffff'), isViolet ? 0.38 : 0.22)
+  staticMatOuterPoints.opacity = SCENE_CONFIG.globe.pointsOpacity
+
+  // 5. Atmospheric Rim Halo (prevent muddy suppression on violet only)
+  const haloCol = isViolet ? primaryCol.clone().lerp(new THREE.Color('#c7d2fe'), 0.22) : primaryCol
+  staticMatAtmosphericHalo.uniforms.color.value.copy(haloCol)
+  if (staticMatAtmosphericHalo.color) {
+    staticMatAtmosphericHalo.color.copy(haloCol)
+  }
+  staticMatAtmosphericHalo.uniforms.glowIntensity.value = isViolet
+    ? SCENE_CONFIG.globe.glowIntensity * 1.04
+    : SCENE_CONFIG.globe.glowIntensity * globalTheme.lumComp
+
+  // 6. Orbital Rings (100% consistent theme accent across all 3 rings in both depth passes)
+  const ringUniforms = computeRingThemeUniforms(primaryCol)
+  applyRingThemeUniforms(sharedRingMaterialBg, ringUniforms)
+  applyRingThemeUniforms(sharedRingMaterialFg, ringUniforms)
+
+  // 7. Floating MicroParticles
+  staticMatMicroParticles.color
+    .copy(secondaryCol)
+    .lerp(new THREE.Color('#ffffff'), 0.15)
+}
+
+function Scene({ theme, distanceFactor, hoveredCountRef, iconsRegistryRef, contactSystemState = 'dormant', isActive = true, onContextLost }) {
   const isTransmit = contactSystemState === 'transmit'
-  const { width } = useThree((state) => state.size)
-  const iconsRegistryRef = useRef(new Map())
+  const { gl, size } = useThree()
+  const width = size.width
+  const store = useStore()
+
+  useLayoutEffect(() => {
+    if (!isActive) {
+      store.getState().internal.frames = 0
+    }
+  }, [isActive, store])
+
+  useEffect(() => {
+    const canvasEl = gl.domElement
+    const handleContextLost = (e) => {
+      e.preventDefault()
+      onContextLost?.()
+    }
+    canvasEl.addEventListener('webglcontextlost', handleContextLost)
+    return () => {
+      canvasEl.removeEventListener('webglcontextlost', handleContextLost)
+    }
+  }, [gl, onContextLost])
 
   const scale = useMemo(() => {
     if (width < 300) return 0.55
@@ -1465,80 +1721,12 @@ function Scene({ theme, distanceFactor, hoveredCountRef, hoveredOrbitRef, contac
     return 0.55 + ((width - 300) / 80) * 0.23
   }, [width])
 
-  // Synchronous material color update on theme state transitions
-  const lastColorVersion = useRef(-1)
-
-  useEffect(() => {
-    lastColorVersion.current = -1
+  // Event-driven material color update on theme state transitions
+  useLayoutEffect(() => {
+    applyThemeColors(theme)
+    syncSceneThemeMaterials()
+    return subscribeGlobalTheme(syncSceneThemeMaterials)
   }, [theme])
-
-  useFrame(() => {
-    if (lastColorVersion.current !== globalTheme.version) {
-      const primaryCol = new THREE.Color(globalTheme.primary)
-      const secondaryCol = new THREE.Color(globalTheme.secondary)
-      const isViolet = globalTheme.key === 'midnight-violet'
-
-      // 1. Cosmic Obsidian Glass Core - theme undertone on dark obsidian with luminance compensation
-      staticMatGlassCore.color
-        .copy(primaryCol)
-        .multiplyScalar(0.10 * globalTheme.lumComp)
-        .add(new THREE.Color('#05060a'))
-      staticMatGlassCore.emissive.setHex(0x000000)
-
-      // 2. Secondary Depth Network
-      staticMatInnerWire.color
-        .copy(secondaryCol)
-        .multiplyScalar(0.70)
-        .lerp(primaryCol, 0.30)
-      if (isViolet) {
-        staticMatInnerWire.color.lerp(new THREE.Color('#a5b4fc'), 0.18)
-      }
-
-      // 3. Primary Outer Geodesic Network (crisp cool-lavender lift on violet only)
-      staticMatOuterWire.color.copy(primaryCol)
-      if (isViolet) {
-        staticMatOuterWire.color.lerp(new THREE.Color('#ddd6fe'), 0.28)
-      }
-      staticMatOuterWire.opacity = isViolet
-        ? SCENE_CONFIG.globe.wireframeOpacity * 1.15
-        : SCENE_CONFIG.globe.wireframeOpacity * Math.min(1.2, Math.max(0.85, globalTheme.lumComp))
-
-      // 4. Constellation Stars (delicate nodes with restrained luminous theme tint)
-      staticMatOuterPoints.color
-        .copy(primaryCol)
-        .lerp(new THREE.Color(isViolet ? '#eef2ff' : '#ffffff'), isViolet ? 0.38 : 0.22)
-      staticMatOuterPoints.opacity = isViolet
-        ? SCENE_CONFIG.globe.pointsOpacity * 1.06
-        : SCENE_CONFIG.globe.pointsOpacity * Math.min(1.15, Math.max(0.88, globalTheme.lumComp))
-
-      // 5. Atmospheric Rim Halo (prevent muddy suppression on violet only)
-      const haloCol = isViolet ? primaryCol.clone().lerp(new THREE.Color('#c7d2fe'), 0.22) : primaryCol
-      staticMatAtmosphericHalo.uniforms.color.value.copy(haloCol)
-      if (staticMatAtmosphericHalo.color) {
-        staticMatAtmosphericHalo.color.copy(haloCol)
-      }
-      staticMatAtmosphericHalo.uniforms.glowIntensity.value = isViolet
-        ? SCENE_CONFIG.globe.glowIntensity * 1.04
-        : SCENE_CONFIG.globe.glowIntensity * globalTheme.lumComp
-
-      // 6. Orbital Rings (100% consistent theme accent across all 3 rings in both depth passes)
-      sharedRingMaterialBg.uniforms.color.value.copy(primaryCol)
-      if (sharedRingMaterialBg.color) {
-        sharedRingMaterialBg.color.copy(primaryCol)
-      }
-      sharedRingMaterialFg.uniforms.color.value.copy(primaryCol)
-      if (sharedRingMaterialFg.color) {
-        sharedRingMaterialFg.color.copy(primaryCol)
-      }
-
-      // 7. Floating MicroParticles
-      staticMatMicroParticles.color
-        .copy(secondaryCol)
-        .lerp(new THREE.Color('#ffffff'), 0.15)
-
-      lastColorVersion.current = globalTheme.version
-    }
-  })
 
   return (
     <group scale={scale}>
@@ -1558,7 +1746,6 @@ function Scene({ theme, distanceFactor, hoveredCountRef, hoveredOrbitRef, contac
         zOffset={0.00}
         distanceFactor={distanceFactor}
         hoveredCountRef={hoveredCountRef}
-        hoveredOrbitRef={hoveredOrbitRef}
         isTransmit={isTransmit}
         iconsRegistryRef={iconsRegistryRef}
       />
@@ -1572,7 +1759,6 @@ function Scene({ theme, distanceFactor, hoveredCountRef, hoveredOrbitRef, contac
         zOffset={0.00}
         distanceFactor={distanceFactor}
         hoveredCountRef={hoveredCountRef}
-        hoveredOrbitRef={hoveredOrbitRef}
         isTransmit={isTransmit}
         iconsRegistryRef={iconsRegistryRef}
       />
@@ -1586,7 +1772,6 @@ function Scene({ theme, distanceFactor, hoveredCountRef, hoveredOrbitRef, contac
         zOffset={0.00}
         distanceFactor={distanceFactor}
         hoveredCountRef={hoveredCountRef}
-        hoveredOrbitRef={hoveredOrbitRef}
         isTransmit={isTransmit}
         iconsRegistryRef={iconsRegistryRef}
       />
@@ -1600,21 +1785,27 @@ function Scene({ theme, distanceFactor, hoveredCountRef, hoveredOrbitRef, contac
 }
 
 const Contact3DObject = memo(function Contact3DObject({ isInView, contactSystemState = 'dormant' }) {
-  const shouldReduceMotion = useReducedMotion()
+  const isDocumentHidden = useDocumentHidden()
+  const shouldReduceMotion = useReactiveReducedMotion()
   const containerRef = useRef(null)
   const distanceFactor = useRef(1.0)
   const hoveredCountRef = useRef(0)
-  const hoveredOrbitRef = useRef(null)
+  const iconsRegistryRef = useRef(new Map())
   const cachedRect = useRef(null)
 
   // WebGL Context Loss graceful UI recovery handler
   const [webglSupported, setWebglSupported] = useState(true)
+  const isCanvasActive = isInView && !isDocumentHidden && !shouldReduceMotion && webglSupported
+
+  const handleContextLost = useCallback(() => {
+    setWebglSupported(false)
+  }, [])
 
   // React ThemeContext synchronization
   const themeCtx = useThemeContext()
   const currentThemeKey = themeCtx?.theme || (typeof document !== 'undefined' ? document.documentElement.getAttribute('data-theme') : null) || 'obsidian'
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     applyThemeColors(currentThemeKey)
   }, [currentThemeKey])
 
@@ -1631,8 +1822,10 @@ const Contact3DObject = memo(function Contact3DObject({ isInView, contactSystemS
     return () => observer.disconnect()
   }, [])
 
-  // Cache rect, update on resize/scroll/mutation using ResizeObserver to prevent layout thrashing
+  // Cache rect only while visible and animated; refresh immediately when returning to view
   useEffect(() => {
+    if (!isInView || shouldReduceMotion) return
+
     const update = () => {
       if (containerRef.current) {
         cachedRect.current = containerRef.current.getBoundingClientRect()
@@ -1654,7 +1847,7 @@ const Contact3DObject = memo(function Contact3DObject({ isInView, contactSystemS
       window.removeEventListener("resize", update)
       window.removeEventListener("scroll", update)
     }
-  }, [])
+  }, [isInView, shouldReduceMotion])
 
   useEffect(() => {
     if (!isInView || shouldReduceMotion || !webglSupported) return
@@ -1726,36 +1919,44 @@ const Contact3DObject = memo(function Contact3DObject({ isInView, contactSystemS
 
         <div className="absolute inset-0 pointer-events-none">
           {webglSupported ? (
-            <Canvas
-              frameloop={isInView ? "always" : "never"}
-              dpr={[1, 1.5]}
-              gl={{
-                powerPreference: "high-performance",
-                antialias: true,
-                alpha: true
-              }}
-              camera={SCENE_CONFIG.camera}
-              onCreated={({ gl }) => {
-                const canvasEl = gl.domElement
-                const handleContextLost = (e) => {
-                  e.preventDefault()
-                  setWebglSupported(false)
-                }
-                canvasEl.addEventListener('webglcontextlost', handleContextLost)
-                return () => {
-                  canvasEl.removeEventListener('webglcontextlost', handleContextLost)
-                }
-              }}
-              style={{ pointerEvents: 'auto', opacity: 1 }}
-            >
-              <Scene
-                theme={currentThemeKey}
-                distanceFactor={distanceFactor}
-                hoveredCountRef={hoveredCountRef}
-                hoveredOrbitRef={hoveredOrbitRef}
-                contactSystemState={contactSystemState}
-              />
-            </Canvas>
+            <>
+              <Canvas
+                frameloop={isInView && !isDocumentHidden && !shouldReduceMotion ? "always" : "never"}
+                events={NOOP_EVENTS}
+                dpr={[1, 1.5]}
+                gl={{
+                  depth: false,
+                  stencil: false,
+                  powerPreference: "high-performance",
+                  antialias: true,
+                  alpha: true
+                }}
+                camera={SCENE_CONFIG.camera}
+                style={{ pointerEvents: 'none', opacity: 1 }}
+              >
+                <Scene
+                  theme={currentThemeKey}
+                  distanceFactor={distanceFactor}
+                  hoveredCountRef={hoveredCountRef}
+                  iconsRegistryRef={iconsRegistryRef}
+                  contactSystemState={contactSystemState}
+                  isActive={isCanvasActive}
+                  onContextLost={handleContextLost}
+                />
+              </Canvas>
+              {ENABLE_ORBITING_ICONS && (
+                <div className="absolute inset-0 pointer-events-none overflow-visible">
+                  {STATIC_ALL_ICONS.map((icon) => (
+                    <OrbitingIconBadge
+                      key={icon.key}
+                      iconData={icon}
+                      hoveredCountRef={hoveredCountRef}
+                      iconsRegistryRef={iconsRegistryRef}
+                    />
+                  ))}
+                </div>
+              )}
+            </>
           ) : (
             // Robust 2D recovery fallback: elegant animated list in place of crashed WebGL canvas
             <div className="flex items-center justify-center w-full h-full pointer-events-auto">
