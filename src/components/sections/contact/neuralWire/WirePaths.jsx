@@ -13,9 +13,11 @@ const LineFeatherShader = {
   vertexShader: `
     attribute float aU;
     attribute float aAlpha;
+    attribute float aUseGlow;
     attribute vec3 color;
     uniform vec3 uColor;
     uniform float uOpacity;
+    uniform float uGlowIntensity;
     uniform float uDepthDimMin;
     uniform float uDepthDimMax;
     varying float vAlpha;
@@ -27,7 +29,8 @@ const LineFeatherShader = {
       float depthFactor = flowDepthFactor(uDepthDimMin, uDepthDimMax);
       float rgbScale = min(sqrt(depthFactor), 1.0);
       float alphaScale = depthFactor / rgbScale;
-      vAlpha = (aAlpha * uOpacity) * alphaScale;
+      float glowFactor = mix(1.0, uGlowIntensity, aUseGlow);
+      vAlpha = (aAlpha * uOpacity * glowFactor) * alphaScale;
       vU = aU;
       vColor = (dot(color, color) > 0.0001 ? color : uColor) * rgbScale;
       gl_Position = flowClipPosition(position);
@@ -76,6 +79,7 @@ function mergeWirePathLayers(layers) {
   const posArr = new Float32Array(totalVerts * 3)
   const uArr = new Float32Array(totalVerts)
   const alphaArr = new Float32Array(totalVerts)
+  const useGlowArr = new Float32Array(totalVerts)
   const colArr = new Float32Array(totalVerts * 3)
   const flowCosArr = new Float32Array(totalVerts * 3)
   const flowSinArr = new Float32Array(totalVerts * 3)
@@ -83,12 +87,13 @@ function mergeWirePathLayers(layers) {
   const IndexArray = totalVerts > 65535 ? Uint32Array : Uint16Array
   const indexArr = new IndexArray(totalIndices)
 
-  let tipEnergy = 0
+  let tipEnergyBase = 0
+  let tipEnergyGlow = 0
   let offset = 0
   let indexOffset = 0
 
   for (let l = 0; l < layers.length; l++) {
-    const { geo, defaultColor, alphaMultiplier, silkPalette } = layers[l]
+    const { geo, defaultColor, alphaMultiplier, silkPalette, scaleByGlow = false } = layers[l]
     if (!geo || !geo.attributes.position) continue
 
     const count = geo.attributes.position.count
@@ -125,6 +130,7 @@ function mergeWirePathLayers(layers) {
 
       const aVal = (alpha ? alpha[i] : 1) * alphaMultiplier
       alphaArr[idx] = aVal
+      useGlowArr[idx] = scaleByGlow ? 1.0 : 0.0
 
       let outR = cr
       let outG = cg
@@ -150,7 +156,9 @@ function mergeWirePathLayers(layers) {
       colArr[idx3 + 2] = outB
 
       if (u && u[i] === 0 && (isIndexed || i % 2 === 0)) {
-        tipEnergy += aVal * Math.max(outR, outG, outB)
+        const energy = aVal * Math.max(outR, outG, outB)
+        if (scaleByGlow) tipEnergyGlow += energy
+        else tipEnergyBase += energy
       }
     }
 
@@ -171,10 +179,12 @@ function mergeWirePathLayers(layers) {
   }
 
   const merged = new THREE.BufferGeometry()
-  merged.userData.tipEnergy = tipEnergy
+  merged.userData.tipEnergyBase = tipEnergyBase
+  merged.userData.tipEnergyGlow = tipEnergyGlow
   merged.setAttribute('position', new THREE.BufferAttribute(posArr, 3))
   merged.setAttribute('aU', new THREE.BufferAttribute(uArr, 1))
   merged.setAttribute('aAlpha', new THREE.BufferAttribute(alphaArr, 1))
+  merged.setAttribute('aUseGlow', new THREE.BufferAttribute(useGlowArr, 1))
   merged.setAttribute('color', new THREE.BufferAttribute(colArr, 3))
   merged.setAttribute('aFlowCos', new THREE.BufferAttribute(flowCosArr, 3))
   merged.setAttribute('aFlowSin', new THREE.BufferAttribute(flowSinArr, 3))
@@ -262,18 +272,18 @@ export const WirePaths = memo(function WirePaths({
   // Merge the 5 static additive line layers into 1 single LineSegments BufferGeometry per wing
   const mergedLineGeo = useMemo(() => {
     return mergeWirePathLayers([
-      // 1. 44 Companion Silk Strands (alpha mult: 1.0 * glow)
-      { geo: sfGeo, defaultColor: sfColor, alphaMultiplier: 1.0 * glow, silkPalette },
-      // 2. Hero 0, 1, 3: 6-Pass Primary Aura (alpha mult: 0.32 * glow * auraScale)
-      { geo: pHaloGeo, defaultColor: haloColor, alphaMultiplier: 0.32 * glow * auraScale },
-      // 3. Hero 2: 6-Pass Secondary Accent Aura (alpha mult: 0.42 * glow * auraScale)
-      { geo: dGeo, defaultColor: secondaryAuraColor, alphaMultiplier: 0.42 * glow * auraScale },
+      // 1. 44 Companion Silk Strands (alpha mult: 1.0 * glow via uGlowIntensity)
+      { geo: sfGeo, defaultColor: sfColor, alphaMultiplier: 1.0, silkPalette, scaleByGlow: true },
+      // 2. Hero 0, 1, 3: 6-Pass Primary Aura (alpha mult: 0.32 * auraScale * glow via uGlowIntensity)
+      { geo: pHaloGeo, defaultColor: haloColor, alphaMultiplier: 0.32 * auraScale, scaleByGlow: true },
+      // 3. Hero 2: 6-Pass Secondary Accent Aura (alpha mult: 0.42 * auraScale * glow via uGlowIntensity)
+      { geo: dGeo, defaultColor: secondaryAuraColor, alphaMultiplier: 0.42 * auraScale, scaleByGlow: true },
       // 4. Hero 2: Secondary Accent Energy Core (alpha mult: 0.95)
-      { geo: sGeo, defaultColor: secondaryCoreColor, alphaMultiplier: 0.95 },
+      { geo: sGeo, defaultColor: secondaryCoreColor, alphaMultiplier: 0.95, scaleByGlow: false },
       // 5. Hero 0, 1, 3: Crisp Energy Core (alpha mult: 0.95)
-      { geo: pCoreGeo, defaultColor: coreColor, alphaMultiplier: 0.95 },
+      { geo: pCoreGeo, defaultColor: coreColor, alphaMultiplier: 0.95, scaleByGlow: false },
     ])
-  }, [sfGeo, pHaloGeo, dGeo, sGeo, pCoreGeo, glow, auraScale, sfColor, haloColor, coreColor, secondaryAuraColor, secondaryCoreColor, silkPalette])
+  }, [sfGeo, pHaloGeo, dGeo, sGeo, pCoreGeo, auraScale, sfColor, haloColor, coreColor, secondaryAuraColor, secondaryCoreColor, silkPalette])
 
   // Single unified ShaderMaterial for all 5 line layers (uniforms updated in-place)
   const mergedMat = useMemo(() => {
@@ -281,6 +291,7 @@ export const WirePaths = memo(function WirePaths({
       uniforms: {
         uColor: { value: new THREE.Color() },
         uOpacity: { value: 1.0 },
+        uGlowIntensity: { value: 1.0 },
         uInvFadeDist: { value: 1.0 / 0.06 },
         uInvEDist: { value: 1.0 / 0.17 },
         uInvTipEnergy: { value: 1.0 },
@@ -300,17 +311,21 @@ export const WirePaths = memo(function WirePaths({
   }, [timeUniform, flowTrigUniform])
 
   useLayoutEffect(() => {
-    const clampedOpacity = Math.max(0.0, Math.min(1.0, opacity))
+    const effectiveOpacity = Math.max(0.0, Math.min(2.0, opacity))
     const fadeDist = Math.max(0.06, innerFade)
     const eDist = Math.min(0.22, Math.max(0.17, fadeDist * 0.78))
-    const tipEnergy = (mergedLineGeo?.userData.tipEnergy ?? 1) * clampedOpacity
+    const tipEnergy =
+      ((mergedLineGeo?.userData.tipEnergyBase ?? 0) +
+        (mergedLineGeo?.userData.tipEnergyGlow ?? 1) * glow) *
+      effectiveOpacity
     mergedMat.uniforms.uColor.value.copy(haloColor)
-    mergedMat.uniforms.uOpacity.value = clampedOpacity
+    mergedMat.uniforms.uOpacity.value = effectiveOpacity
+    mergedMat.uniforms.uGlowIntensity.value = glow
     mergedMat.uniforms.uInvFadeDist.value = 1.0 / fadeDist
     mergedMat.uniforms.uInvEDist.value = 1.0 / eDist
     mergedMat.uniforms.uInvTipEnergy.value = 1.0 / Math.max(1.0, tipEnergy)
     mergedMat.uniforms.uMaxAlpha.value = maxAlpha
-  }, [mergedMat, opacity, maxAlpha, innerFade, mergedLineGeo, haloColor])
+  }, [mergedMat, opacity, glow, maxAlpha, innerFade, mergedLineGeo, haloColor])
 
   useEffect(() => {
     return () => {

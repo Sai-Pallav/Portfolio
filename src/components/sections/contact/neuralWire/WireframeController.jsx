@@ -1,4 +1,5 @@
 import { useState, useCallback, useRef, useEffect, useMemo, memo } from 'react'
+import { createPortal } from 'react-dom'
 import {
   ArrowUpRight,
   Check,
@@ -31,25 +32,50 @@ import {
   SIGNAL_CYCLE_SECONDS,
 } from './animationContract'
 
-/* ─── Thin scrollbar style injected once ──────────────────────────────── */
+/* ─── Thin scrollbar & theme accent helpers injected once ─────────────── */
 const SCROLLBAR_STYLE = `
   .wf-scroll::-webkit-scrollbar { width: 5px; }
   .wf-scroll::-webkit-scrollbar-track { background: transparent; }
   .wf-scroll::-webkit-scrollbar-thumb {
-    background: rgba(0,210,255,0.28);
+    background: color-mix(in srgb, var(--accent, #22d3ee) 32%, transparent);
     border-radius: 10px;
   }
-  .wf-scroll::-webkit-scrollbar-thumb:hover { background: rgba(0,210,255,0.55); }
-  .wf-scroll { scrollbar-width: thin; scrollbar-color: rgba(0,210,255,0.28) transparent; }
+  .wf-scroll::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in srgb, var(--accent-hover, #38bdf8) 62%, transparent);
+  }
+  .wf-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--accent, #22d3ee) 32%, transparent) transparent;
+  }
 
   .wf-scroll-x::-webkit-scrollbar { height: 4px; width: 4px; }
   .wf-scroll-x::-webkit-scrollbar-track { background: rgba(255,255,255,0.02); border-radius: 4px; }
   .wf-scroll-x::-webkit-scrollbar-thumb {
-    background: rgba(0,210,255,0.32);
+    background: color-mix(in srgb, var(--accent, #22d3ee) 36%, transparent);
     border-radius: 4px;
   }
-  .wf-scroll-x::-webkit-scrollbar-thumb:hover { background: rgba(0,210,255,0.65); }
-  .wf-scroll-x { scrollbar-width: thin; scrollbar-color: rgba(0,210,255,0.32) transparent; }
+  .wf-scroll-x::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in srgb, var(--accent-hover, #38bdf8) 68%, transparent);
+  }
+  .wf-scroll-x {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--accent, #22d3ee) 36%, transparent) transparent;
+  }
+
+  .wf-accent-text { color: var(--accent-hover, #67e8f9); }
+  .wf-accent-bg-soft { background: color-mix(in srgb, var(--accent, #06b6d4) 14%, transparent); }
+  .wf-accent-border-soft { border-color: color-mix(in srgb, var(--accent, #06b6d4) 32%, transparent); }
+  .wf-accent-pill-active {
+    background: color-mix(in srgb, var(--accent, #06b6d4) 22%, transparent);
+    border-color: color-mix(in srgb, var(--accent-hover, #22d3ee) 58%, transparent);
+    color: var(--accent-hover, #a5f3fc);
+  }
+  .wf-accent-tab-active {
+    border-color: var(--accent-hover, #22d3ee);
+    color: var(--accent-hover, #67e8f9);
+    background: rgba(255,255,255,0.04);
+  }
+  .wf-range { accent-color: var(--accent-hover, #22d3ee); }
 `
 let _styleInjected = false
 function injectScrollbarStyle() {
@@ -238,7 +264,7 @@ const CONTROLLER_TABS = [
       {
         id: 'ribbon1',
         title: 'Ribbon 1 · Upper Arch',
-        right: 'Cyan-White Core',
+        right: 'Primary Arch',
         controls: [
           {
             paramKey: 'ribbon1Amp',
@@ -272,7 +298,7 @@ const CONTROLLER_TABS = [
       {
         id: 'ribbon2',
         title: 'Ribbon 2 · Lower Arch',
-        right: 'Cyan-White Core',
+        right: 'Primary Arch',
         controls: [
           {
             paramKey: 'ribbon2Amp',
@@ -305,8 +331,8 @@ const CONTROLLER_TABS = [
       },
       {
         id: 'ribbon3',
-        title: 'Ribbon 3 · Violet Accent',
-        right: '#b83dff Accent',
+        title: 'Ribbon 3 · Secondary Wave',
+        right: 'Secondary Accent',
         controls: [
           {
             paramKey: 'ribbon3Amp',
@@ -340,7 +366,7 @@ const CONTROLLER_TABS = [
       {
         id: 'ribbon4',
         title: 'Ribbon 4 · Counter-Braid',
-        right: 'Electric Blue-Cyan',
+        right: 'Counter-Braid',
         controls: [
           {
             paramKey: 'ribbon4Amp',
@@ -686,21 +712,21 @@ function ControlSection({
 }) {
   return (
     <div className="rounded-xl border border-white/[0.06] bg-white/[0.015] overflow-hidden">
-      <div className="flex items-center justify-between px-2.5 py-1.5 bg-cyan-950/25 border-b border-cyan-800/20">
+      <div className="flex items-center justify-between px-2.5 py-1.5 wf-accent-bg-soft border-b wf-accent-border-soft">
         <button
           type="button"
           onClick={onToggleCollapse}
           className="flex items-center gap-1.5 text-left flex-1 min-w-0 group"
           aria-expanded={!isCollapsed}
         >
-          <span className="text-cyan-400/80 group-hover:text-cyan-300 transition-transform duration-150 inline-flex items-center justify-center w-3">
+          <span className="wf-accent-text opacity-80 group-hover:opacity-100 transition-transform duration-150 inline-flex items-center justify-center w-3">
             {isCollapsed ? <ChevronRight className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
           </span>
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-cyan-300 truncate">
+          <span className="text-[10px] font-semibold uppercase tracking-wider wf-accent-text truncate">
             {title}
           </span>
           {modifiedCount > 0 && (
-            <span className="px-1.5 py-0.2 rounded-full bg-cyan-500/20 border border-cyan-400/30 text-[9px] font-mono text-cyan-200 shrink-0">
+            <span className="px-1.5 py-0.2 rounded-full wf-accent-pill-active border text-[9px] font-mono shrink-0">
               {modifiedCount}
             </span>
           )}
@@ -712,7 +738,7 @@ function ControlSection({
               type="button"
               onClick={onResetSection}
               title={`Reset ${title} to defaults`}
-              className="p-1 rounded bg-white/5 hover:bg-cyan-500/20 text-neutral-400 hover:text-cyan-200 transition-colors"
+              className="p-1 rounded bg-white/5 hover:bg-white/15 text-neutral-400 hover:text-white transition-colors"
             >
               <RotateCcw className="w-2.5 h-2.5" />
             </button>
@@ -838,7 +864,7 @@ function HorizontalScrollContainer({ children, className = '' }) {
         <button
           type="button"
           onClick={() => scrollByDelta(-140)}
-          className="absolute left-0 top-0 bottom-0 z-20 w-6 flex items-center justify-center bg-gradient-to-r from-neutral-950 via-neutral-950/90 to-transparent text-cyan-400 hover:text-white font-bold text-sm transition-all"
+          className="absolute left-0 top-0 bottom-0 z-20 w-6 flex items-center justify-center bg-gradient-to-r from-neutral-950 via-neutral-950/90 to-transparent wf-accent-text hover:text-white font-bold text-sm transition-all"
           title="Scroll left"
         >
           ‹
@@ -859,7 +885,7 @@ function HorizontalScrollContainer({ children, className = '' }) {
         <button
           type="button"
           onClick={() => scrollByDelta(140)}
-          className="absolute right-0 top-0 bottom-0 z-20 w-6 flex items-center justify-center bg-gradient-to-l from-neutral-950 via-neutral-950/90 to-transparent text-cyan-400 hover:text-white font-bold text-sm transition-all"
+          className="absolute right-0 top-0 bottom-0 z-20 w-6 flex items-center justify-center bg-gradient-to-l from-neutral-950 via-neutral-950/90 to-transparent wf-accent-text hover:text-white font-bold text-sm transition-all"
           title="Scroll right"
         >
           ›
@@ -918,12 +944,18 @@ function ControlSlider({
         <div className="flex items-center gap-1.5 min-w-0">
           <span className="font-medium text-neutral-200 truncate">{label}</span>
           {isChanged && (
-            <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 shrink-0" title="Modified from default" />
+            <span
+              className="w-1.5 h-1.5 rounded-full shrink-0"
+              style={{ backgroundColor: 'var(--accent-hover, #22d3ee)' }}
+              title="Modified from default"
+            />
           )}
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
           {isEditing ? (
             <input
+              id={`wf-num-${paramKey}`}
+              name={`${paramKey}-num`}
               type="number"
               value={tempVal}
               onChange={(e) => setTempVal(e.target.value)}
@@ -933,14 +965,14 @@ function ControlSlider({
               min={min}
               max={max}
               step={step}
-              className="w-16 px-1 py-0.5 text-[11px] font-mono rounded bg-black/80 border border-cyan-400 text-cyan-300 text-right focus:outline-none"
+              className="w-16 px-1 py-0.5 text-[11px] font-mono rounded bg-black/80 border wf-accent-border-soft wf-accent-text text-right focus:outline-none"
             />
           ) : (
             <button
               type="button"
               onClick={handleStartEdit}
               title="Click to type exact value"
-              className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-white/5 hover:bg-cyan-950/40 border border-white/10 hover:border-cyan-500/40 text-cyan-300 min-w-[48px] text-right tabular-nums transition-colors cursor-text"
+              className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/10 border border-white/10 wf-accent-text min-w-[48px] text-right tabular-nums transition-colors cursor-text"
             >
               {formatSliderValue(displayVal, step)}
               {unit}
@@ -951,7 +983,7 @@ function ControlSlider({
               type="button"
               onClick={() => onReset(paramKey, defaultValue)}
               title="Reset parameter to default"
-              className="text-neutral-500 hover:text-cyan-400 p-1 rounded transition-colors"
+              className="text-neutral-500 hover:text-white p-1 rounded transition-colors"
             >
               <RotateCcw className="w-2.5 h-2.5" />
             </button>
@@ -962,13 +994,16 @@ function ControlSlider({
         <span className="text-[10px] text-neutral-500 leading-tight">{description}</span>
       )}
       <input
+        id={`wf-range-${paramKey}`}
+        name={paramKey}
+        aria-label={label}
         type="range"
         min={min}
         max={max}
         step={step}
         value={displayVal}
         onChange={(e) => onChange(paramKey, parseFloat(e.target.value))}
-        className="w-full h-1.5 bg-neutral-800 rounded-lg appearance-none cursor-pointer accent-cyan-400 hover:accent-cyan-300 focus:outline-none mt-0.5"
+        className="wf-range w-full h-1.5 bg-neutral-800 rounded-lg appearance-none cursor-pointer focus:outline-none mt-0.5"
       />
       <div className="flex justify-between text-[9px] text-neutral-600 px-0.5">
         <span>{min}{unit}</span>
@@ -1021,12 +1056,12 @@ export default memo(function WireframeController({ isInView = true }) {
 
   // ── SEPARATE PAUSE / FREEZE ANIMATION STATES (Waves vs Neural Network) ──
   const [isWavePaused, setIsWavePaused] = useState(() => isWaveAnimationPaused)
-  const [waveFreezeTime, setWaveFreezeTime] = useState(
-    () => currentWaveAnimationTime % (FLOW_PERIOD || 4.0)
+  const [waveFreezeTime, setWaveFreezeTime] = useState(() =>
+    snapToStep(currentWaveAnimationTime % (FLOW_PERIOD || 4.0), 0, FLOW_PERIOD || 4.0, 0.05)
   )
   const [isNeuralPaused, setIsNeuralPaused] = useState(() => isNeuralAnimationPaused)
-  const [neuralFreezeTime, setNeuralFreezeTime] = useState(
-    () => currentNeuralAnimationTime % (SIGNAL_CYCLE_SECONDS || 24.0)
+  const [neuralFreezeTime, setNeuralFreezeTime] = useState(() =>
+    snapToStep(currentNeuralAnimationTime % (SIGNAL_CYCLE_SECONDS || 24.0), 0, SIGNAL_CYCLE_SECONDS || 24.0, 0.2)
   )
 
   useEffect(() => {
@@ -1037,24 +1072,24 @@ export default memo(function WireframeController({ isInView = true }) {
       const paused = Boolean(e.detail?.paused)
       setIsWavePaused(paused)
       if (paused && typeof e.detail?.time === 'number') {
-        setWaveFreezeTime(e.detail.time % wavePeriod)
+        setWaveFreezeTime(snapToStep(e.detail.time % wavePeriod, 0, wavePeriod, 0.05))
       }
     }
     const handleWaveSeekChange = (e) => {
       if (typeof e.detail?.time === 'number') {
-        setWaveFreezeTime(e.detail.time % wavePeriod)
+        setWaveFreezeTime(snapToStep(e.detail.time % wavePeriod, 0, wavePeriod, 0.05))
       }
     }
     const handleNeuralPauseChange = (e) => {
       const paused = Boolean(e.detail?.paused)
       setIsNeuralPaused(paused)
       if (paused && typeof e.detail?.time === 'number') {
-        setNeuralFreezeTime(e.detail.time % neuralPeriod)
+        setNeuralFreezeTime(snapToStep(e.detail.time % neuralPeriod, 0, neuralPeriod, 0.2))
       }
     }
     const handleNeuralSeekChange = (e) => {
       if (typeof e.detail?.time === 'number') {
-        setNeuralFreezeTime(e.detail.time % neuralPeriod)
+        setNeuralFreezeTime(snapToStep(e.detail.time % neuralPeriod, 0, neuralPeriod, 0.2))
       }
     }
 
@@ -1182,30 +1217,12 @@ export default memo(function WireframeController({ isInView = true }) {
     return () => window.removeEventListener('resize', handleViewportResize)
   }, [panelPos, isOpen, panelWidth, panelHeight])
 
-  // ── MOUSE WHEEL & LENIS SCROLL CONTROL ──
-  // Re-binds cleanly whenever expanded state or section visibility changes.
+  // ── MOUSE WHEEL SCROLL ISOLATION (relies on data-lenis-prevent without mutating global Lenis) ──
   useEffect(() => {
-    if (!isOpen || !isInView) {
-      if (window.lenis && typeof window.lenis.start === 'function') {
-        window.lenis.start()
-      }
-      return
-    }
+    if (!isOpen || !isInView) return
 
     const panel = panelRef.current
     if (!panel) return
-
-    const handleMouseEnter = () => {
-      if (window.lenis && typeof window.lenis.stop === 'function') {
-        window.lenis.stop()
-      }
-    }
-
-    const handleMouseLeave = () => {
-      if (window.lenis && typeof window.lenis.start === 'function') {
-        window.lenis.start()
-      }
-    }
 
     const handleWheel = (e) => {
       if (e.target.closest('[data-scroll-x="true"]')) {
@@ -1233,17 +1250,10 @@ export default memo(function WireframeController({ isInView = true }) {
       }
     }
 
-    panel.addEventListener('mouseenter', handleMouseEnter)
-    panel.addEventListener('mouseleave', handleMouseLeave)
     panel.addEventListener('wheel', handleWheel, { passive: false })
 
     return () => {
-      panel.removeEventListener('mouseenter', handleMouseEnter)
-      panel.removeEventListener('mouseleave', handleMouseLeave)
       panel.removeEventListener('wheel', handleWheel)
-      if (window.lenis && typeof window.lenis.start === 'function') {
-        window.lenis.start()
-      }
     }
   }, [isOpen, isInView])
 
@@ -1270,14 +1280,7 @@ export default memo(function WireframeController({ isInView = true }) {
     return wingEdits + speedModifiedCount
   }, [leftConfig, rightConfig, linkSides, speedModifiedCount])
 
-  // Live modification counts across all params + speeds and per tab
-  const modifiedCount = useMemo(
-    () =>
-      ALL_PARAM_KEYS.reduce((acc, k) => acc + (isParamModified(currentConfig, k) ? 1 : 0), 0) +
-      speedModifiedCount,
-    [currentConfig, speedModifiedCount]
-  )
-
+  // Live modification counts per tab for active wing + speeds
   const tabModifiedCounts = useMemo(() => {
     const counts = {}
     for (const [tabId, keys] of Object.entries(TAB_KEYS_MAP)) {
@@ -1459,9 +1462,12 @@ export default memo(function WireframeController({ isInView = true }) {
           ? 'Neural Paused'
           : null
 
+  const renderWithPortal = (node) =>
+    typeof document !== 'undefined' ? createPortal(node, document.body) : node
+
   // ── MINIMIZED MODE (Sleek floating pill docked bottom-left, clear of right FABs) ──
   if (!isOpen) {
-    return (
+    return renderWithPortal(
       <div
         ref={pillRef}
         onPointerDown={handlePillPointerDown}
@@ -1476,7 +1482,7 @@ export default memo(function WireframeController({ isInView = true }) {
             }
             : {}),
         }}
-        className={`fixed ${!panelPos ? 'bottom-6 left-4 md:bottom-8 md:left-8' : ''} z-50 max-w-[92vw] select-none transition-[opacity,transform] duration-200 ${visibilityClass}`}
+        className={`fixed ${!panelPos ? 'bottom-6 left-4 md:bottom-8 md:left-8' : ''} z-[60] max-w-[92vw] select-none transition-[opacity,transform] duration-200 ${visibilityClass}`}
       >
         <div
           style={{
@@ -1514,12 +1520,12 @@ export default memo(function WireframeController({ isInView = true }) {
                 {pausedStatusLabel}
               </span>
             )}
-            {modifiedCount > 0 && (
-              <span className="px-1.5 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-500/35 text-[9px] font-mono text-cyan-300 shrink-0">
-                {modifiedCount}
+            {totalModifiedCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full wf-accent-pill-active border text-[9px] font-mono shrink-0">
+                {totalModifiedCount}
               </span>
             )}
-            <ArrowUpRight className="w-3.5 h-3.5 text-neutral-400 group-hover:text-cyan-300 transition-colors shrink-0" />
+            <ArrowUpRight className="w-3.5 h-3.5 text-neutral-400 group-hover:text-white transition-colors shrink-0" />
           </button>
 
           {/* Separate inline Pause/Resume buttons for Waves and Neural Network */}
@@ -1560,13 +1566,13 @@ export default memo(function WireframeController({ isInView = true }) {
   // ── EXPANDED MODE ──
   const activeTabSchema = CONTROLLER_TABS.find((t) => t.id === activeCategory)
 
-  return (
+  return renderWithPortal(
     <div
       ref={panelRef}
       data-lenis-prevent="true"
       data-lenis-prevent
-      style={
-        panelPos
+      style={{
+        ...(panelPos
           ? {
             left: `${panelPos.x}px`,
             top: `${panelPos.y}px`,
@@ -1580,10 +1586,15 @@ export default memo(function WireframeController({ isInView = true }) {
             width: `${panelWidth}px`,
             maxHeight: panelHeight ? `${panelHeight}px` : 'min(620px, calc(100vh - 48px))',
             ...(panelHeight ? { height: `${panelHeight}px` } : {}),
+          }),
+        ...(isDraggingPanel
+          ? {
+            borderColor: 'var(--border-glow)',
+            boxShadow: '0 20px 60px var(--accent-glow)',
           }
-      }
-      className={`fixed ${!panelPos ? 'bottom-6 left-4 md:bottom-8 md:left-8' : ''} z-50 max-w-[92vw] flex flex-col bg-neutral-950/92 backdrop-blur-2xl border border-white/10 rounded-2xl shadow-[0_12px_48px_rgba(0,0,0,0.85)] text-white overflow-hidden select-none font-sans transition-[opacity,transform,box-shadow] duration-200 ${visibilityClass} ${isDraggingPanel ? 'shadow-[0_20px_60px_rgba(0,200,255,0.25)] border-cyan-500/40' : ''
-        }`}
+          : {}),
+      }}
+      className={`fixed ${!panelPos ? 'bottom-6 left-4 md:bottom-8 md:left-8' : ''} z-[60] max-w-[92vw] flex flex-col bg-neutral-950/92 backdrop-blur-2xl border border-white/10 rounded-2xl shadow-[0_12px_48px_rgba(0,0,0,0.85)] text-white overflow-hidden select-none font-sans transition-[opacity,transform,box-shadow] duration-200 ${visibilityClass}`}
     >
       {/* ── DRAGGABLE HEADER ── */}
       <div
@@ -1592,7 +1603,7 @@ export default memo(function WireframeController({ isInView = true }) {
           if (!e.target.closest('button') && !e.target.closest('input')) handleMinimize()
         }}
         style={{ touchAction: 'none' }}
-        className={`flex items-center justify-between px-3.5 py-2.5 border-b border-white/10 bg-white/[0.03] cursor-grab active:cursor-grabbing select-none shrink-0 ${isDraggingPanel ? 'bg-cyan-500/10' : ''
+        className={`flex items-center justify-between px-3.5 py-2.5 border-b border-white/10 bg-white/[0.03] cursor-grab active:cursor-grabbing select-none shrink-0 ${isDraggingPanel ? 'wf-accent-bg-soft' : ''
           }`}
         title="Drag header to move · Double-click to minimize"
       >
@@ -1602,7 +1613,7 @@ export default memo(function WireframeController({ isInView = true }) {
             <h3 className="text-xs font-semibold tracking-wide text-white flex items-center gap-1.5 truncate">
               <span>Side Ribbon Controls</span>
               {panelPos && (
-                <span className="text-[9px] text-cyan-400 font-normal px-1.5 py-0.2 rounded bg-cyan-950 border border-cyan-800/40">
+                <span className="text-[9px] wf-accent-text font-normal px-1.5 py-0.2 rounded wf-accent-bg-soft border wf-accent-border-soft">
                   Floating
                 </span>
               )}
@@ -1696,6 +1707,9 @@ export default memo(function WireframeController({ isInView = true }) {
           </div>
           <div className="flex items-center flex-1 max-w-[160px]">
             <input
+              id="wf-wave-scrubber"
+              name="waveFreezeTime"
+              aria-label="Wave freeze time"
               type="range"
               min={0}
               max={FLOW_PERIOD || 4.0}
@@ -1737,6 +1751,9 @@ export default memo(function WireframeController({ isInView = true }) {
           </div>
           <div className="flex items-center flex-1 max-w-[155px]">
             <input
+              id="wf-neural-scrubber"
+              name="neuralFreezeTime"
+              aria-label="Neural freeze time"
               type="range"
               min={0}
               max={SIGNAL_CYCLE_SECONDS || 24.0}
@@ -1772,7 +1789,7 @@ export default memo(function WireframeController({ isInView = true }) {
           <span className="text-[10px] font-medium uppercase tracking-wider text-neutral-400">
             Quick Presets
           </span>
-          <span className="text-[10px] text-cyan-300/80 font-mono">
+          <span className="text-[10px] wf-accent-text opacity-85 font-mono">
             {activePresetKey ? PRESETS[activePresetKey].name : 'Custom'}
           </span>
         </div>
@@ -1785,9 +1802,9 @@ export default memo(function WireframeController({ isInView = true }) {
                 type="button"
                 onClick={() => applyPreset(key)}
                 title={item.description}
-                className={`shrink-0 px-2.5 py-1 text-[11px] rounded-full whitespace-nowrap border transition-all duration-200 ${isActive
-                  ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-200 font-medium'
-                  : 'bg-white/5 hover:bg-cyan-500/15 hover:border-cyan-500/40 border-white/10 text-neutral-300 hover:text-cyan-200'
+                className={`shrink-0 px-2 py-1 text-[10.5px] rounded-full whitespace-nowrap border transition-all duration-200 ${isActive
+                  ? 'wf-accent-pill-active font-medium'
+                  : 'bg-white/5 hover:bg-white/10 border-white/10 text-neutral-300 hover:text-white'
                   }`}
               >
                 {item.name}
@@ -1798,8 +1815,8 @@ export default memo(function WireframeController({ isInView = true }) {
       </div>
 
       {/* ── SIDE TARGET & SYMMETRY CONTROL ── */}
-      <div className="flex items-center justify-between px-3 py-1.5 border-b border-white/5 bg-cyan-950/20 text-[11px] shrink-0 gap-2">
-        <span className="text-[10px] text-cyan-300 font-medium truncate">
+      <div className="flex items-center justify-between px-3 py-1.5 border-b border-white/5 wf-accent-bg-soft text-[11px] shrink-0 gap-2">
+        <span className="text-[10px] wf-accent-text font-medium truncate">
           {linkSides
             ? 'Symmetrical (Left & Right Mirrored)'
             : `Independent (${activeSideTab === 'right' ? 'Right' : 'Left'} Wing)`}
@@ -1822,7 +1839,7 @@ export default memo(function WireframeController({ isInView = true }) {
                     : `Edit ${mode.label} wing independently`
                 }
                 className={`px-2 py-0.5 rounded text-[10px] font-medium transition-colors ${isSelected
-                  ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/40'
+                  ? 'wf-accent-pill-active border'
                   : 'text-neutral-400 hover:text-white border border-transparent'
                   }`}
               >
@@ -1847,13 +1864,13 @@ export default memo(function WireframeController({ isInView = true }) {
               data-tab-id={tab.id}
               onClick={() => setActiveCategory(tab.id)}
               className={`shrink-0 px-2.5 py-2 flex items-center gap-1 whitespace-nowrap border-b-2 text-xs font-medium transition-all duration-200 ${activeCategory === tab.id
-                ? 'border-cyan-400 text-cyan-300 font-semibold bg-white/[0.04]'
+                ? 'wf-accent-tab-active font-semibold'
                 : 'border-transparent text-neutral-400 hover:text-neutral-200 hover:bg-white/[0.02]'
                 }`}
             >
               <span>{tab.label}</span>
               {tab.count > 0 && (
-                <span className="px-1 rounded-full bg-cyan-500/20 text-cyan-300 text-[9px] font-mono">
+                <span className="px-1 rounded-full wf-accent-pill-active text-[9px] font-mono">
                   {tab.count}
                 </span>
               )}
@@ -1908,9 +1925,9 @@ export default memo(function WireframeController({ isInView = true }) {
 
         {activeCategory === 'speed' && (
           <div data-section-group="animation-speeds" className="space-y-2">
-            <div className="px-2.5 py-1.5 rounded-lg bg-cyan-950/20 border border-cyan-500/15 text-[10px] text-neutral-300 flex items-center justify-between gap-2">
+            <div className="px-2.5 py-1.5 rounded-lg wf-accent-bg-soft border wf-accent-border-soft text-[10px] text-neutral-300 flex items-center justify-between gap-2">
               <span>Controls temporal speed across both wings</span>
-              <span className="font-mono text-cyan-300 shrink-0">2 animations</span>
+              <span className="font-mono wf-accent-text shrink-0">2 animations</span>
             </div>
             {ANIMATION_SPEED_SPECS.map((spec) => {
               const currentSpeed = animationSpeeds?.[spec.paramKey] ?? DEFAULT_ANIMATION_SPEEDS[spec.paramKey]
@@ -1955,7 +1972,7 @@ export default memo(function WireframeController({ isInView = true }) {
                             data-speed-preset={`${spec.paramKey}:${rate}`}
                             onClick={() => updateAnimationSpeed(spec.paramKey, rate)}
                             className={`px-1.5 py-0.5 rounded text-[10px] font-mono transition-colors border ${isRateActive
-                              ? 'bg-cyan-500/25 border-cyan-400/50 text-cyan-200'
+                              ? 'wf-accent-pill-active'
                               : 'bg-white/5 hover:bg-white/10 border-white/10 text-neutral-300 hover:text-white'
                               }`}
                             title={`Set ${spec.title} to ${rate}x`}
@@ -1976,7 +1993,7 @@ export default memo(function WireframeController({ isInView = true }) {
           <div className="space-y-2.5 px-0.5 py-0.5">
             <div className="p-2.5 rounded-xl bg-black/60 border border-white/10 text-xs">
               <div className="flex items-center justify-between mb-1">
-                <span className="text-[11px] font-semibold text-cyan-300">
+                <span className="text-[11px] font-semibold wf-accent-text">
                   Active Parameters JSON
                 </span>
                 <span className="text-[10px] font-mono text-neutral-400">
@@ -2008,17 +2025,22 @@ export default memo(function WireframeController({ isInView = true }) {
             </button>
 
             <div className="pt-2 border-t border-white/10">
-              <span className="text-[10px] uppercase font-semibold tracking-wider text-neutral-400 block mb-1">
+              <label
+                htmlFor="wf-json-import"
+                className="text-[10px] uppercase font-semibold tracking-wider text-neutral-400 block mb-1"
+              >
                 Load Custom Config JSON
-              </span>
+              </label>
               <textarea
+                id="wf-json-import"
+                name="customJson"
                 value={pasteInput}
                 onChange={(e) => {
                   setPasteInput(e.target.value)
                   if (pasteStatus) setPasteStatus(null)
                 }}
                 placeholder='Paste JSON here e.g. {"innerExtension": 1.2, "outerExtension": 2.0, ...}'
-                className="w-full h-20 p-2 rounded-lg bg-black/50 border border-white/10 text-[11px] font-mono text-neutral-300 focus:outline-none focus:border-cyan-400 select-text"
+                className="w-full h-20 p-2 rounded-lg bg-black/50 border border-white/10 text-[11px] font-mono text-neutral-300 focus:outline-none wf-accent-border-soft select-text"
               />
               {pasteStatus && (
                 <span
@@ -2032,7 +2054,7 @@ export default memo(function WireframeController({ isInView = true }) {
                 type="button"
                 onClick={handleLoadJson}
                 disabled={!pasteInput.trim()}
-                className="mt-1.5 w-full py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-200 disabled:opacity-40 text-xs font-medium transition-colors"
+                className="mt-1.5 w-full py-1.5 rounded-lg wf-accent-pill-active border disabled:opacity-40 text-xs font-medium transition-colors hover:brightness-110"
               >
                 Apply Pasted JSON
               </button>
@@ -2050,7 +2072,7 @@ export default memo(function WireframeController({ isInView = true }) {
             ? 'text-red-400'
             : copyStatus === 'copied'
               ? 'text-emerald-400'
-              : 'text-cyan-400 hover:text-cyan-300'
+              : 'wf-accent-text hover:brightness-125'
             }`}
         >
           {copyStatus === 'copied' ? (
@@ -2068,7 +2090,7 @@ export default memo(function WireframeController({ isInView = true }) {
           )}
         </button>
         <div className="flex items-center gap-2 text-neutral-500 text-[10px] font-mono">
-          <span>{modifiedCount > 0 ? `${modifiedCount} edited` : 'Default'}</span>
+          <span>{totalModifiedCount > 0 ? `${totalModifiedCount} edited` : 'Default'}</span>
           <span>·</span>
           <span>W:{Math.round(panelWidth)}px</span>
           {panelHeight && <span>H:{Math.round(panelHeight)}px</span>}
@@ -2076,7 +2098,7 @@ export default memo(function WireframeController({ isInView = true }) {
         <button
           type="button"
           onClick={resetToDefaults}
-          disabled={totalModifiedCount === 0 && linkSides}
+          disabled={totalModifiedCount === 0 && linkSides && !anyPaused}
           className="text-neutral-400 hover:text-white disabled:opacity-40 disabled:pointer-events-none transition-colors"
         >
           Reset All
@@ -2087,11 +2109,11 @@ export default memo(function WireframeController({ isInView = true }) {
       <div
         onPointerDown={handleResizePointerDown}
         title="Drag to resize panel"
-        className="absolute bottom-0 right-0 w-6 h-6 cursor-se-resize flex items-end justify-end pb-1 pr-1 opacity-45 hover:opacity-100 transition-opacity z-10"
+        className="absolute bottom-0 right-0 w-6 h-6 cursor-se-resize flex items-end justify-end pb-1 pr-1 opacity-55 hover:opacity-100 transition-opacity z-10"
         style={{ touchAction: 'none' }}
       >
         <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
-          <path d="M9 1L1 9M9 5L5 9M9 9" stroke="rgb(0,210,255)" strokeWidth="1.5" strokeLinecap="round" />
+          <path d="M9 1L1 9M9 5L5 9M9 9" stroke="var(--accent, #22d3ee)" strokeWidth="1.5" strokeLinecap="round" />
         </svg>
       </div>
     </div>

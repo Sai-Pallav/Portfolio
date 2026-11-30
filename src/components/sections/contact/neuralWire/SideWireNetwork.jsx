@@ -390,6 +390,7 @@ function NeuralScene({ themeKey, isInView, isDocumentHidden, reducedMotion, onCo
                       hazeGeo={wireData.neuralHazeGeo}
                       focalFlaresGeo={wireData.focalFlaresGeo}
                       themeConfig={themeConfig}
+                      baseGlowIntensity={baseThemeConfig.glowIntensity ?? 1.0}
                       nodeScale={layout.nodeScale}
                       innerFade={ribbon.innerFade ?? 0.04}
                       side={ribbon.side}
@@ -416,6 +417,9 @@ function NeuralScene({ themeKey, isInView, isDocumentHidden, reducedMotion, onCo
  */
 export default memo(function SideWireNetwork({ isInView = true }) {
   const [webglSupported, setWebglSupported] = useState(true)
+  const { animationSpeeds } = useWireframeConfig()
+  const [isWavePaused, setIsWavePaused] = useState(() => isWaveAnimationPaused)
+  const [isNeuralPaused, setIsNeuralPaused] = useState(() => isNeuralAnimationPaused)
   const isDocumentHidden = useSyncExternalStore(
     subscribeDocumentVisibility,
     getDocumentHidden,
@@ -429,6 +433,21 @@ export default memo(function SideWireNetwork({ isInView = true }) {
   const reducedMotion = TEMPORARILY_STATIC || prefersReducedMotion
   const themeCtx = useThemeContext()
   const sceneStoreRef = useRef(null)
+
+  useEffect(() => {
+    const handleWavePause = (e) => setIsWavePaused(Boolean(e.detail?.paused))
+    const handleNeuralPause = (e) => setIsNeuralPaused(Boolean(e.detail?.paused))
+    window.addEventListener('wave-animation-pause-change', handleWavePause)
+    window.addEventListener('neural-animation-pause-change', handleNeuralPause)
+    return () => {
+      window.removeEventListener('wave-animation-pause-change', handleWavePause)
+      window.removeEventListener('neural-animation-pause-change', handleNeuralPause)
+    }
+  }, [])
+
+  const waveActive = !isWavePaused && (animationSpeeds?.waveSpeed ?? 1) > 0
+  const neuralActive = !isNeuralPaused && (animationSpeeds?.neuralSpeed ?? 1) > 0
+  const needsContinuousFrames = !reducedMotion && (waveActive || neuralActive)
 
   const handleContextLost = useCallback(() => {
     setWebglSupported(false)
@@ -456,6 +475,7 @@ export default memo(function SideWireNetwork({ isInView = true }) {
       <CanvasErrorBoundary>
         <Canvas
           frameloop={isInView && !isDocumentHidden ? (reducedMotion ? 'demand' : 'always') : 'never'}
+          frameloop={isInView && !isDocumentHidden ? (needsContinuousFrames ? 'always' : 'demand') : 'never'}
           dpr={[1, 1.5]}
           gl={CANVAS_GL_CONFIG}
           camera={CANVAS_CAMERA_CONFIG}

@@ -1627,15 +1627,15 @@ export function generateSideWireData(side, config = {}) {
   const subFilamentsGeo = generateCompanionSilkStrands(side, H, config)
 
   // 4. Volumetric 3-Layer Neural Network Field (handled independently by MergedNeuralNetworkField)
-  const neuralLinesGeo = new THREE.BufferGeometry()
-  const neuralPointsGeo = new THREE.BufferGeometry()
-  const neuralHazeGeo = new THREE.BufferGeometry()
+  const neuralLinesGeo = null
+  const neuralPointsGeo = null
+  const neuralHazeGeo = null
 
   // 5. 5 Sweeping Outer Beaded Dot-Streams floating well outside the main waves
   const beadedStreamsGeo = generate5SweepingOuterBeadedStreams(side, H, config)
 
   // 6. 6 Exact Curve-Crossing Flares (obsolete / unused by active render tree)
-  const focalFlaresGeo = new THREE.BufferGeometry()
+  const focalFlaresGeo = null
 
   // 7. Skip dead bokehGeo build while advancing PRNG by 25 * 5 = 125 calls
   // so stardustGeo positions & attributes stay bit-identical to baseline.
@@ -1648,7 +1648,6 @@ export function generateSideWireData(side, config = {}) {
   // Canonical graph exports
   const canonicalModel = graph.exportCanonicalModel()
   primaryCoreGeo.userData.graphModel = canonicalModel
-  neuralLinesGeo.userData.graphModel = canonicalModel
 
   return {
     primaryCoreGeo,

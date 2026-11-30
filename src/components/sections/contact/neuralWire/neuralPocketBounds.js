@@ -1245,7 +1245,8 @@ function sampleStratifiedNodes(sign, isoXScale, isoYScale, lut, samplePrng, envS
       const volumeScale = tier === 2 ? 1.18 : (isWeb ? 1.15 : 1.08)
       const lambda = ((10.0 * isoXScale * stripDu * activeIsoH) / (effCellIso * effCellIso)) * densityMod * volumeScale
       const baseCount = Math.floor(lambda)
-      const count = outer?.count ?? (baseCount + (prng() < (lambda - baseCount) ? 1 : 0))
+      const rawCount = outer?.count ?? (baseCount + (prng() < (lambda - baseCount) ? 1 : 0))
+      const count = Math.min(160, rawCount)
       if (count <= 0) continue
 
       const thetaShift = prng() * Math.PI * 2.0
@@ -2798,7 +2799,7 @@ export function generateRefinedNeuralField(side, H = H_VAL, config = {}, project
     const activeIsoH = isoYScale * bMid.funnelHeight * vMaxHaze
     const lambda = (10.0 * safeXScale * stripDu * activeIsoH) / (hazeCellIso * hazeCellIso)
     const baseCount = Math.floor(lambda)
-    const count = baseCount + (prng() < (lambda - baseCount) ? 1 : 0)
+    const count = Math.min(96, baseCount + (prng() < (lambda - baseCount) ? 1 : 0))
     if (count <= 0) continue
 
     for (let k = 0; k < count; k++) {

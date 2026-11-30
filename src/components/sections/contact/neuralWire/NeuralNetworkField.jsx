@@ -1294,6 +1294,7 @@ const NeuralHazeShader = {
  */
 export const NeuralNetworkField = memo(function NeuralNetworkField({
   themeConfig = {},
+  baseGlowIntensity,
   nodeScale = 1.0,
   innerFade = 0.04,
   side = 'left',
@@ -1305,13 +1306,41 @@ export const NeuralNetworkField = memo(function NeuralNetworkField({
   return (
     <MergedNeuralNetworkField
       themeConfig={themeConfig}
+      baseGlowIntensity={baseGlowIntensity}
       nodeScale={nodeScale}
       innerFade={innerFade}
     />
   )
 })
 
-const GEOMETRY_EXCLUDED_KEYS = new Set(['glowIntensity', 'wireOpacity', 'nodeScale', 'innerFade'])
+// Uniform-only and rigid-transform keys never alter local-space neural geometry
+const GEOMETRY_EXCLUDED_KEYS = new Set([
+  'glowIntensity',
+  'wireOpacity',
+  'nodeScale',
+  'innerFade',
+  'xOffset',
+  'yOffset',
+  'zOffset',
+  'tiltZ',
+  'pitchX',
+])
+
+const TRANSFORM_KEYS = [
+  'xOffset',
+  'yOffset',
+  'zOffset',
+  'tiltZ',
+  'pitchX',
+  'yawY',
+  'lengthMultiplier',
+  'breadthMultiplier',
+  'depthMultiplier',
+  'innerExtension',
+  'innerGap',
+  'outerExtension',
+  'outerXOffset',
+]
 
 function buildGeometryKey(config) {
   return JSON.stringify(
@@ -1321,8 +1350,13 @@ function buildGeometryKey(config) {
   )
 }
 
+function buildTransformKey(config) {
+  return TRANSFORM_KEYS.map((k) => config[k] ?? '').join(':')
+}
+
 const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
   themeConfig = {},
+  baseGlowIntensity,
   nodeScale = 1.0,
   innerFade = 0.04,
 }) {
@@ -1366,6 +1400,8 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
 
   const leftKey = buildGeometryKey(leftConfig)
   const rightKey = buildGeometryKey(rightConfig)
+  const leftTransformKey = buildTransformKey(leftConfig)
+  const rightTransformKey = buildTransformKey(rightConfig)
   const vpWidth = viewport.width
 
   // 1. Generate left wing independently (nodeScale & innerFade are uniform-only!)
@@ -1443,7 +1479,7 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
       },
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [leftFieldData, rightFieldData, vpWidth, leftKey, rightKey])
+  }, [leftFieldData, rightFieldData, vpWidth, leftKey, rightKey, leftTransformKey, rightTransformKey])
 
   useEffect(() => () => disposeNeuralField(mergedGeometries), [mergedGeometries])
 
@@ -1579,10 +1615,10 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
 
     // Derive independent left/right wing glow, nodeScale, and innerFade
     // while keeping symmetric prop overrides working seamlessly.
-    let baseGlow = 1.0
+    let baseGlow = baseGlowIntensity ?? 1.0
     if (leftGlowMult > 1e-4) {
       baseGlow = glow / leftGlowMult
-    } else if (typeof document !== 'undefined') {
+    } else if (baseGlowIntensity === undefined && typeof document !== 'undefined') {
       const docTheme = document.documentElement.getAttribute('data-theme')
       baseGlow = getWireThemeConfig(docTheme)?.glowIntensity || 1.0
     }
@@ -1664,6 +1700,7 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
     timeUniform,
     prefersReducedMotion,
     glow,
+    baseGlowIntensity,
     innerFade,
     nodeScale,
     vpWidth,
