@@ -2,13 +2,16 @@ import { memo, useMemo, useEffect, useLayoutEffect, useContext, useSyncExternalS
 import * as THREE from 'three'
 import { useThree, createPortal } from '@react-three/fiber'
 import { H_VAL } from './generateWireGeometry'
-import { generateRefinedNeuralField } from './neuralPocketBounds'
+import { generateRefinedNeuralField, NEURAL_DEPTH_CONTRAST } from './neuralPocketBounds'
 import { useWireframeConfig } from './WireframeConfigContext'
 import { NeuralTimeContext, FlowTrigContext, SIGNAL_CYCLE_SECONDS } from './animationContract'
 import { getWireThemeConfig } from './wireThemeConfig'
 
 // Largest distance a node wanders from its rest position, in CSS pixels.
-const NEURAL_WANDER_PX = 13.0
+const NEURAL_WANDER_PX = 17.0
+// On-screen size of one layout unit at the reference 1920 px layout; the wander scales with it so stars
+// keep the same relative freedom on narrower screens, where the wings are packed into fewer pixels.
+const NEURAL_WANDER_REF_PX_PER_ISO = 72.4
 const VIOLET_WIRE_CONFIG = getWireThemeConfig('midnight-violet')
 
 function subscribeReducedMotion(callback) {
@@ -53,6 +56,17 @@ function calculateRibbonLayout(viewportWidth, ribbonConfig) {
   const nodeScale = Math.max(0.65, Math.min(1.35, scaleY)) * (ribbonConfig.nodeScale ?? 1.0)
 
   return { xStart: xInner, xEnd: xOuter, span, scaleX, scaleY, scaleZ, nodeScale }
+}
+
+// How a wing's layout units map to world space; also what the field builders sample in.
+function wingProjection(viewportWidth, ribbonConfig) {
+  const layout = calculateRibbonLayout(viewportWidth, ribbonConfig)
+  const worldX = layout.scaleX * Math.max(0.25, Math.abs(Math.cos(((ribbonConfig.yawY ?? 0) * Math.PI) / 180)))
+  return {
+    worldX,
+    aspect: layout.scaleY / worldX,
+    xScale: Math.max(0.85, Math.min(2.2, worldX / 0.591)),
+  }
 }
 
 // Helper to compute ribbon transformation matrix matching RibbonGroup
@@ -268,13 +282,18 @@ const SIGNAL_TIMING_GLSL = `
     return mod(clock - eventTime + SIGNAL_CYCLE, SIGNAL_CYCLE);
   }
 
-  float nodeFlash(float clock, vec2 arrivals) {
+  // Four slots per node: signal arrivals (a time in the cycle) and ripples (time + 32), which are fainter
+  // and fade more slowly as the glow spreads to neighbours.
+  float nodeFlash(float clock, vec4 arrivals) {
     float flash = 0.0;
-    for (int i = 0; i < 2; i++) {
-      float arrival = i == 0 ? arrivals.x : arrivals.y;
+    for (int i = 0; i < 4; i++) {
+      float arrival = i == 0 ? arrivals.x : (i == 1 ? arrivals.y : (i == 2 ? arrivals.z : arrivals.w));
       if (arrival < 0.0) continue;
-      float since = signalSince(clock, arrival);
-      flash = max(flash, smoothstep(0.0, 0.12, since) * exp(-since / 0.8) * step(since, 3.0));
+      bool ripple = arrival >= 30.0;
+      float since = signalSince(clock, ripple ? arrival - 32.0 : arrival);
+      float strength = ripple ? 0.38 : 1.0;
+      float decay = ripple ? 1.1 : 0.8;
+      flash = max(flash, strength * smoothstep(0.0, ripple ? 0.2 : 0.12, since) * exp(-since / decay) * step(since, 3.5));
     }
     return flash;
   }
@@ -416,6 +435,7 @@ const POCKET_MASK_GLSL = `
 
 
 const NEURAL_3D_TRANSFORM_GLSL = `
+  uniform float uWanderPx;
   // Deterministic per-node random numbers from the REST world position. Every caller (the star, both
   // ends of each edge, a signal riding the edge) passes the same rest position, so all agree exactly.
   vec4 nodeHash(vec3 p) {
@@ -467,7 +487,7 @@ const NEURAL_3D_TRANSFORM_GLSL = `
     // Screen-plane motion only, so the depth cue (and brightness) never flickers.
     float worldPerPx = max(-viewZ, 1e-4) / (proj11 * 0.5 * max(vpHeight, 1.0));
     vec2 dir = nodeWanderDirection(restPos, timeVal, phaseGroup);
-    return vec3(dir * (${NEURAL_WANDER_PX.toFixed(1)} * worldPerPx * flowDamp * driftScale), 0.0);
+    return vec3(dir * (uWanderPx * worldPerPx * flowDamp * driftScale), 0.0);
   }
 
   struct NeuralTransformResult {
@@ -561,6 +581,9 @@ const NeuralLineShader = {
     varying float vDepth01;
     varying float vEdgeS;
     varying float vSignalHead;
+    varying float vSignalHeat;
+    varying float vSignalGain;
+    varying float vAfterglow;
     varying float vEdgeLenPx;
     ${POCKET_MASK_GLSL}
     ${NEURAL_3D_TRANSFORM_GLSL}
@@ -670,11 +693,21 @@ const NeuralLineShader = {
       vLineBreath = animated ? 1.0 + 0.05 * sin(loopedNeuralPhase(uTime, 6.28318530718 / 9.6)) : 1.0;
 
       // Signal comet: head position along this edge in travel coordinates (0 = entry, 1 = exit).
-      vEdgeS = aDriftParams.z;
+      // aDriftParams.z = travel coord (0 or 1) + 2 * brightness in tenths; .w = 1 + heat (0 cool, 1 hot).
+      float travelCoord = mod(aDriftParams.z, 2.0);
+      vEdgeS = travelCoord;
       vSignalHead = -1.0;
+      vSignalHeat = 0.0;
+      vSignalGain = 0.0;
+      vAfterglow = 0.0;
       if (animated && aDriftParams.w > 0.5) {
         float since = signalSince(signalClock(uTime), aDriftParams.x);
-        vSignalHead = since / max(aDriftParams.y, 1e-3);
+        float hopDur = max(aDriftParams.y, 1e-3);
+        vSignalHead = since / hopDur;
+        vSignalHeat = clamp(aDriftParams.w - 1.0, 0.0, 1.0);
+        vSignalGain = (aDriftParams.z - travelCoord) * 0.05;
+        // Faint glow that lingers on the whole edge for a moment after the signal has left it.
+        vAfterglow = since > hopDur ? exp(-(since - hopDur) / 0.9) * step(since, hopDur + 3.5) : 0.0;
       }
       vec4 clipA = projectionMatrix * resA.pocket.view;
       vec4 clipB = projectionMatrix * resB.pocket.view;
@@ -682,7 +715,13 @@ const NeuralLineShader = {
       float aspect = projectionMatrix[1][1] / max(projectionMatrix[0][0], 1e-4);
       vEdgeLenPx = max(length(vec2(ndcDelta.x * aspect, ndcDelta.y)) * 0.5 * max(uViewportHeight, 1.0), 1.0);
 
-      vAlpha = aLineStyle.x * pocketMask;
+      // Edge tension: an edge that its two stars have pulled longer than at rest thins out, one they have
+      // pushed together brightens a little, so the wandering web reads as elastic rather than sliding.
+      float restLen = max(length(aPeerPos - position), 1e-4);
+      float liveLen = length(resB.worldPos - resA.worldPos);
+      float tension = animated ? clamp(1.0 - 0.45 * (liveLen / restLen - 1.0), 0.78, 1.14) : 1.0;
+
+      vAlpha = aLineStyle.x * pocketMask * tension;
       vHubAccent = aLineStyle.y;
       vStrandY = resA.pocket.strandY;
       vLocalY = resA.liveY;
@@ -715,6 +754,9 @@ const NeuralLineShader = {
     varying float vDepth01;
     varying float vEdgeS;
     varying float vSignalHead;
+    varying float vSignalHeat;
+    varying float vSignalGain;
+    varying float vAfterglow;
     varying float vEdgeLenPx;
     ${SAFE_MAX_GLSL}
 
@@ -758,6 +800,9 @@ const NeuralLineShader = {
         float behindPx = (vSignalHead - vEdgeS) * vEdgeLenPx;
         trail = step(0.0, behindPx) * exp(-behindPx / 30.0) * (1.0 - smoothstep(0.0, 1.2, vSignalHead - 1.0));
       }
+      float signalGain = clamp(vSignalGain, 0.0, 1.4);
+      trail *= signalGain;
+      float afterglow = vAfterglow * signalGain;
 
       float accent = clamp(vHubAccent, 0.0, 1.0);
       #ifdef NEURAL_VIOLET_POLISH
@@ -782,13 +827,16 @@ const NeuralLineShader = {
       #endif
 
       #ifdef NEURAL_VIOLET_POLISH
-      lineCol = mix(lineCol, mix(uHotColor, frontTint, 0.30), 0.56 * trail);
-      alphaCap = mix(alphaCap, 0.72, trail);
-      float outAlpha = clamp(alphaMask * depthOpacity * restBoost * vLineBreath * (1.0 + 1.95 * trail), 0.0, alphaCap);
+      vec3 signalHot = mix(uHotColor, frontTint, 0.30);
+      lineCol = mix(lineCol, mix(uMidColor, signalHot, vSignalHeat), 0.56 * trail);
+      lineCol = mix(lineCol, mix(uMidColor, signalHot, 0.5 * vSignalHeat), 0.35 * afterglow);
+      alphaCap = mix(mix(alphaCap, 0.56, min(afterglow, 1.0)), 0.72, min(trail, 1.0));
+      float outAlpha = clamp(alphaMask * depthOpacity * restBoost * vLineBreath * (1.0 + 1.95 * trail + 0.9 * afterglow), 0.0, alphaCap);
       #else
-      lineCol = mix(lineCol, uHotColor, 0.65 * trail);
-      alphaCap = mix(alphaCap, 0.80, trail);
-      float outAlpha = clamp(alphaMask * depthOpacity * restBoost * vLineBreath * (1.0 + 2.2 * trail), 0.0, alphaCap);
+      lineCol = mix(lineCol, mix(uMidColor, uHotColor, vSignalHeat), 0.65 * trail);
+      lineCol = mix(lineCol, mix(uMidColor, uHotColor, 0.5 * vSignalHeat), 0.35 * afterglow);
+      alphaCap = mix(mix(alphaCap, 0.62, min(afterglow, 1.0)), 0.80, min(trail, 1.0));
+      float outAlpha = clamp(alphaMask * depthOpacity * restBoost * vLineBreath * (1.0 + 2.2 * trail + 0.9 * afterglow), 0.0, alphaCap);
       #endif
       if (outAlpha <= 0.001) discard;
       gl_FragColor = vec4(lineCol, outAlpha);
@@ -817,6 +865,7 @@ const NeuralPointShader = {
     varying float vTwinkle;
     varying float vBreath;
     varying float vFlash;
+    varying float vHeat;
     varying float vDepth01;
     #ifdef NEURAL_VIOLET_POLISH
     varying vec4 vPointWall;
@@ -841,6 +890,7 @@ const NeuralPointShader = {
       vTier = aPointStyle.z;
       vBreath = 0.5;
       vFlash = 0.0;
+      vHeat = 0.0;
       #ifdef NEURAL_VIOLET_POLISH
       vPointWall = vec4(0.0, 1.0, 1e3, 1e3);
       vHubStrandDamp = 0.0;
@@ -893,10 +943,13 @@ const NeuralPointShader = {
         float fadeIn = aDriftParams.z > 0.5 ? smoothstep(0.0, 0.35, s) : 1.0;
         float fadeOut = aDriftParams.w > 0.5 ? 1.0 - smoothstep(0.65, 1.0, s) : 1.0;
         float persp = clamp(8.0 / max(-view.z, 1e-4), 0.75, 1.25);
-        float signalCss = 5.2 * nodeScale * persp * mix(0.80, 1.10, depth01);
+        // aPointStyle.x = size in quarter pixels with the heat in its fraction; .y = brightness.
+        float sizeCode = aPointStyle.x;
+        float signalCss = floor(sizeCode) * 0.25 * nodeScale * persp * mix(0.80, 1.10, depth01);
+        vHeat = clamp(fract(sizeCode) / 0.99, 0.0, 1.0);
         vDepth01 = depth01;
         vTwinkle = 1.0;
-        vAlpha = 0.95 * glowIntensity * mix(0.45, 1.0, depth01) * fadeIn * fadeOut
+        vAlpha = 0.95 * aPointStyle.y * glowIntensity * mix(0.45, 1.0, depth01) * fadeIn * fadeOut
           * smoothstep(0.0, 4.0, insidePx) * flowPocketVisibility();
         if (vAlpha <= 0.001) { hidePoint(); return; }
         gl_PointSize = min(signalCss * safeDpr, 24.0);
@@ -921,7 +974,18 @@ const NeuralPointShader = {
         : mix(0.76, 1.0, pocketEase((aRelativeCoord.x - 0.06) / 0.20));
       float persp = clamp(8.0 / max(-res.pocket.view.z, 1e-4), 0.75, 1.25);
       float minFloor = vTier < 1.5 ? 1.45 : 0.0;
-      float targetCss = max(minFloor, aPointStyle.x * nodeScale * funnel * persp * depthSize);
+      // Sky-like depth: stars on the near side of the shell are bigger and brighter, far ones small and faint.
+      // Hubs keep most of their presence and the faint dust is eased so it never disappears.
+      #ifdef NEURAL_VIOLET_POLISH
+      float depthN = clamp((depth01 - 0.28) / 0.72, 0.0, 1.0);
+      #else
+      float depthN = depth01;
+      #endif
+      float depthNear = pow(depthN, 1.5);
+      float tierContrast = ${NEURAL_DEPTH_CONTRAST.toFixed(3)} * (vTier > 1.5 ? 0.6 : (vTier < 0.0 ? 0.5 : 1.0));
+      float depthBrightX = mix(1.0 - 0.32 * tierContrast, 1.0 + 0.42 * tierContrast, depthNear);
+      float depthSizeX = mix(1.0 - 0.18 * tierContrast, 1.0 + 0.30 * tierContrast, depthNear);
+      float targetCss = max(minFloor, aPointStyle.x * nodeScale * funnel * persp * depthSize * depthSizeX);
       #ifdef NEURAL_VIOLET_POLISH
       float maxTierCss = vTier > 1.5 ? 13.8 : (vTier < 0.0 ? 2.2 : 10.5);
       #else
@@ -988,7 +1052,7 @@ const NeuralPointShader = {
 
       // One shared slow breath for the whole web, plus a flash when a signal passes through this node.
       vTwinkle = animated ? 1.0 + 0.05 * sin(loopedNeuralPhase(uTime, 6.28318530718 / 9.6)) : 1.0;
-      float flash = (animated && vTier > -0.5) ? nodeFlash(signalClock(uTime), aDriftParams.xy) : 0.0;
+      float flash = (animated && vTier > -0.5) ? nodeFlash(signalClock(uTime), aDriftParams) : 0.0;
       vFlash = flash;
       vDepth01 = depth01;
 
@@ -998,6 +1062,7 @@ const NeuralPointShader = {
       else if (vTier <= 1.5) vAlpha *= mix(1.02, 1.24, smoothstep(0.48, 0.95, depth01));
       else vAlpha *= mix(1.08, 1.54, smoothstep(0.46, 0.95, depth01));
       #endif
+      vAlpha *= depthBrightX;
       vAlpha *= 1.0 + 0.6 * flash;
 
       if (pointCss <= 0.05 || vAlpha <= 0.001) {
@@ -1024,6 +1089,7 @@ const NeuralPointShader = {
     varying float vTwinkle;
     varying float vBreath;
     varying float vFlash;
+    varying float vHeat;
     varying float vDepth01;
     #ifdef NEURAL_VIOLET_POLISH
     varying vec4 vPointWall;
@@ -1043,10 +1109,10 @@ const NeuralPointShader = {
         float halo = exp(-9.0 * r2) * 0.35 * cutoff;
         #ifdef NEURAL_VIOLET_POLISH
         vec3 sigHot = mix(uHotColor, vec3(0.78, 0.84, 1.0), 0.25);
-        vec3 col = mix(uMidColor, sigHot, clamp(0.15 + 0.85 * core, 0.0, 1.0));
+        vec3 col = mix(mix(uMidColor, sigHot, 0.8 * vHeat), sigHot, clamp(0.15 + 0.85 * core, 0.0, 1.0));
         float signalCap = 0.60;
         #else
-        vec3 col = mix(uMidColor, uHotColor, clamp(0.15 + 0.9 * core, 0.0, 1.0));
+        vec3 col = mix(mix(uMidColor, uHotColor, 0.8 * vHeat), uHotColor, clamp(0.15 + 0.9 * core, 0.0, 1.0));
         float signalCap = 0.75;
         #endif
         gl_FragColor = vec4(col, clamp(vAlpha * (0.9 * core + halo), 0.0, signalCap));
@@ -1154,6 +1220,18 @@ const NeuralPointShader = {
         gl_FragColor = vec4(col, clamp(vAlpha * light, 0.0, 0.74));
         #endif
       }
+      // Atmospheric perspective: far stars lose saturation and cool towards blue-grey, near stars warm to white.
+      #ifdef NEURAL_VIOLET_POLISH
+      float depthN = clamp((depth01 - 0.28) / 0.72, 0.0, 1.0);
+      #else
+      float depthN = depth01;
+      #endif
+      float depthContrast = ${NEURAL_DEPTH_CONTRAST.toFixed(3)};
+      float farAmt = (1.0 - smoothstep(0.0, 0.7, depthN)) * depthContrast * 0.55;
+      float starLum = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
+      gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(starLum) * vec3(0.86, 0.93, 1.16), farAmt);
+      float nearAmt = smoothstep(0.55, 1.0, depthN) * depthContrast * (vTier > 1.5 ? 0.22 : 0.13);
+      gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.97, 0.94, 1.0), nearAmt);
       #ifdef NEURAL_VIOLET_POLISH
       gl_FragColor.a *= wallMask;
       #endif
@@ -1407,10 +1485,7 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
   // 1. Generate left wing independently (nodeScale & innerFade are uniform-only!)
   const leftFieldData = useMemo(() => {
     const t0 = performance.now()
-    const layout = calculateRibbonLayout(vpWidth, leftConfig)
-    const worldX = layout.scaleX * Math.max(0.25, Math.abs(Math.cos(((leftConfig.yawY ?? 0) * Math.PI) / 180)))
-    const aspect = layout.scaleY / worldX
-    const xScale = Math.max(0.85, Math.min(2.2, worldX / 0.591))
+    const { aspect, xScale } = wingProjection(vpWidth, leftConfig)
     const field = generateRefinedNeuralField('left', H_VAL, leftConfig, aspect, xScale, isViolet)
     return {
       field,
@@ -1422,10 +1497,7 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
   // 2. Generate right wing independently
   const rightFieldData = useMemo(() => {
     const t0 = performance.now()
-    const layout = calculateRibbonLayout(vpWidth, rightConfig)
-    const worldX = layout.scaleX * Math.max(0.25, Math.abs(Math.cos(((rightConfig.yawY ?? 0) * Math.PI) / 180)))
-    const aspect = layout.scaleY / worldX
-    const xScale = Math.max(0.85, Math.min(2.2, worldX / 0.591))
+    const { aspect, xScale } = wingProjection(vpWidth, rightConfig)
     const field = generateRefinedNeuralField('right', H_VAL, rightConfig, aspect, xScale, isViolet)
     return {
       field,
@@ -1463,6 +1535,10 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
       signalRoutes: {
         left: leftField.pointsGeo.userData.signalRouteCount ?? 0,
         right: rightField.pointsGeo.userData.signalRouteCount ?? 0,
+      },
+      topology: {
+        bridges: [leftField.pointsGeo.userData.bridgeCount ?? 0, rightField.pointsGeo.userData.bridgeCount ?? 0],
+        clusters: [leftField.pointsGeo.userData.clusterCount ?? 0, rightField.pointsGeo.userData.clusterCount ?? 0],
       },
       linesGeo: mergedLinesGeo,
       pointsGeo: mergedPointsGeo,
@@ -1504,6 +1580,7 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
         uFlowTrig: flowTrigUniform,
         uTime: timeUniform,
         uDriftScale: { value: 1.0 },
+        uWanderPx: { value: NEURAL_WANDER_PX },
         uRestingLineScale: { value: 1 },
         uBaseColor: { value: new THREE.Color() },
         uMidColor: { value: new THREE.Color() },
@@ -1531,6 +1608,7 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
         uFlowTrig: flowTrigUniform,
         uTime: timeUniform,
         uDriftScale: { value: 1.0 },
+        uWanderPx: { value: NEURAL_WANDER_PX },
         uBaseColor: { value: new THREE.Color() },
         uMidColor: { value: new THREE.Color() },
         uHotColor: { value: new THREE.Color() },
@@ -1659,6 +1737,13 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
     lineMat.uniforms.uXAxisLeft.value.copy(mergedGeometries.leftXAxis)
     lineMat.uniforms.uXAxisRight.value.copy(mergedGeometries.rightXAxis)
     const driftActive = prefersReducedMotion ? 0.0 : 1.0
+    // Wander radius follows the on-screen size of a layout unit, so stars keep the same freedom relative
+    // to their spacing on narrower screens (the wings are packed into fewer pixels there).
+    const leftProjection = wingProjection(vpWidth, leftConfig)
+    const pxPerLayoutUnit = (leftProjection.worldX / leftProjection.xScale) * (canvasSize.height / Math.max(viewport.height, 1e-4))
+    const wanderPx = NEURAL_WANDER_PX * THREE.MathUtils.clamp(pxPerLayoutUnit / NEURAL_WANDER_REF_PX_PER_ISO, 0.4, 1.4)
+    lineMat.uniforms.uWanderPx.value = wanderPx
+    pointMat.uniforms.uWanderPx.value = wanderPx
     lineMat.uniforms.uDriftScale.value = driftActive
     lineMat.uniforms.uRestingLineScale.value = neuralLineScale
     pointMat.uniforms.uGlowIntensityPair.value.set(
@@ -1674,6 +1759,7 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
         peakWanderPx: NEURAL_WANDER_PX,
         signalCycleSeconds: SIGNAL_CYCLE_SECONDS,
         signalRoutes: mergedGeometries.signalRoutes,
+        topology: mergedGeometries.topology,
         timeUniform,
         pointMat,
         lineMat,
@@ -1731,6 +1817,7 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
     neuralLineScale,
     neuralPointScale,
     viewport.dpr,
+    viewport.height,
     canvasSize.height,
     mergedGeometries,
   ])

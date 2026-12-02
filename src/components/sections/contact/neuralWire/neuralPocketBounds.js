@@ -1756,8 +1756,114 @@ function sampleStratifiedNodes(sign, isoXScale, isoYScale, lut, samplePrng, envS
 }
 
 const MAX_WEB_DEGREE = 5
+// Clustered topology: stars belong to the hub they sit closest to; edges inside a cluster read stronger,
+// edges between clusters softer, and a few long bridges join neighbouring hubs. Set false for the plain mesh.
+const CLUSTER_TOPOLOGY = false
+const BRIDGES_PER_HUB = 2
+const BRIDGE_MAX_CROSSINGS = 6
+const CLUSTER_INTRA_GAIN = 1.08
+const CLUSTER_INTER_GAIN = 0.88
+const BRIDGE_GAIN = 1.0
 const MAX_FACET_DEGREE = 6
 const FACET_EDGE_BUDGET = 0.24
+
+function segmentsCross2D(a, b, c, d) {
+  const o = (p, q, r) => (q.isoX - p.isoX) * (r.isoY - p.isoY) - (q.isoY - p.isoY) * (r.isoX - p.isoX)
+  const d1 = o(a, b, c)
+  const d2 = o(a, b, d)
+  const d3 = o(c, d, a)
+  const d4 = o(c, d, b)
+  return d1 * d2 < 0 && d3 * d4 < 0
+}
+
+/**
+ * Joins each hub to up to BRIDGES_PER_HUB nearby hubs it is not already linked to. Bridges stay on the same
+ * depth layer, inside the funnel, and may cross at most a couple of local edges. Marks them in `edges.bridge`.
+ */
+function addHubBridges(rawNodes, edges, lut, violetPolish, envScale) {
+  const bridged = []
+  const hubs = rawNodes.filter(n => n.isWeb && n.tier === 2 && n.connectedCount > 0)
+  if (CLUSTER_TOPOLOGY && hubs.length > 2) {
+    const total = rawNodes.length
+    const linked = new Set()
+    const key = (a, b) => Math.min(a, b) * total + Math.max(a, b)
+    for (let e = 0; e < edges.length; e++) linked.add(key(edges.i[e], edges.j[e]))
+    const dist = (a, b) => Math.hypot(a.isoX - b.isoX, a.isoY - b.isoY, a.isoZ - b.isoZ)
+    const nearest = hubs.map(h => Math.min(...hubs.filter(o => o !== h).map(o => dist(h, o)))).sort((x, y) => x - y)
+    const maxLen = 3.0 * nearest[nearest.length >> 1]
+    const zBand = 0.4 * envScale
+    const crossings = (a, b) => {
+      let count = 0
+      const zMid = 0.5 * (a.isoZ + b.isoZ)
+      const test = (c, d) => {
+        if (c === a || c === b || d === a || d === b) return
+        if (Math.abs(zMid - 0.5 * (c.isoZ + d.isoZ)) > zBand) return
+        if (segmentsCross2D(a, b, c, d)) count++
+      }
+      for (let e = 0; e < edges.length; e++) test(rawNodes[edges.i[e]], rawNodes[edges.j[e]])
+      for (const [i, j] of bridged) test(rawNodes[i], rawNodes[j])
+      return count
+    }
+    const used = new Map()
+    for (const a of hubs) {
+      const candidates = hubs
+        .filter(b => b !== a && !linked.has(key(a.idx, b.idx)))
+        .map(b => ({ b, d: dist(a, b) }))
+        .sort((p, q) => p.d - q.d)
+      for (const { b, d } of candidates.slice(0, 5)) {
+        if ((used.get(a.idx) || 0) >= BRIDGES_PER_HUB) break
+        if ((used.get(b.idx) || 0) >= BRIDGES_PER_HUB || d > maxLen) continue
+        if (Math.abs(a.w_depth - b.w_depth) > 0.6) continue
+        if (!segmentInsideFunnel(a, b, lut, 0.004, violetPolish)) continue
+        if (crossings(a, b) > BRIDGE_MAX_CROSSINGS) continue
+        bridged.push([a.idx, b.idx])
+        linked.add(key(a.idx, b.idx))
+        used.set(a.idx, (used.get(a.idx) || 0) + 1)
+        used.set(b.idx, (used.get(b.idx) || 0) + 1)
+      }
+    }
+  }
+  const capacity = edges.length + bridged.length
+  const next = {
+    length: capacity,
+    i: new Int32Array(capacity),
+    j: new Int32Array(capacity),
+    fallback: new Uint8Array(capacity),
+    bridge: new Uint8Array(capacity),
+  }
+  next.i.set(edges.i.subarray(0, edges.length))
+  next.j.set(edges.j.subarray(0, edges.length))
+  next.fallback.set(edges.fallback.subarray(0, edges.length))
+  bridged.forEach(([i, j], n) => {
+    const e = edges.length + n
+    next.i[e] = i
+    next.j[e] = j
+    next.bridge[e] = 1
+  })
+  return next
+}
+
+// Cluster id per connected web star: the nearest connected hub (-1 when there are no hubs).
+function assignClusters(rawNodes) {
+  const cluster = new Int16Array(rawNodes.length).fill(-1)
+  if (!CLUSTER_TOPOLOGY) return cluster
+  const hubs = rawNodes.filter(n => n.isWeb && n.tier === 2 && n.connectedCount > 0)
+  if (hubs.length < 2) return cluster
+  for (const n of rawNodes) {
+    if (!n.isWeb || n.connectedCount === 0) continue
+    let best = -1
+    let bestD = Infinity
+    for (const h of hubs) {
+      const d = Math.hypot(n.isoX - h.isoX, n.isoY - h.isoY, n.isoZ - h.isoZ)
+      if (d < bestD) {
+        bestD = d
+        best = h.idx
+      }
+    }
+    cluster[n.idx] = best
+  }
+  return cluster
+}
 
 function connectNeuralNodes(rawNodes, webGrid, lut, isoXScale, isoYScale, envScale, sign, violetPolish = false) {
   const nCount = rawNodes.length
@@ -2066,7 +2172,7 @@ function connectNeuralNodes(rawNodes, webGrid, lut, isoXScale, isoYScale, envSca
     tryAddEdge(a, b, false, false, MAX_FACET_DEGREE)
   }
 
-  return edges
+  return addHubBridges(rawNodes, edges, lut, violetPolish, envScale)
 }
 
 const lutCache = new Map()
@@ -2362,6 +2468,12 @@ function addInnerTipFeederTrunk(rawNodes, edges, sign, isoXScale, isoYScale, lut
 
 const SIGNAL_ROUTES_PER_WING = 60
 const WANDER_SCALE_MIN = 0.35
+// A node may wander at most this share of the distance to its nearest same-layer neighbour (iso units,
+// where the reference wander radius is about 0.18), so neighbours cannot cross or pile onto each other.
+const WANDER_COLLIDE_K = 2.5
+// Sky-like depth strength, 0 (flat) to 1 (strong). Near-side stars are brighter, bigger and whiter and far-side
+// stars faint, small and cool (see the point shader); here it also makes far stars wander less (parallax).
+export const NEURAL_DEPTH_CONTRAST = 0.35
 
 /**
  * Per-node wander scale for the animated web. A node in a sparse area anchors that area, so it stays
@@ -2400,6 +2512,26 @@ function computeWanderScales(rawNodes) {
     scales[n.idx] = 1 - (1 - WANDER_SCALE_MIN) * t
   }
 
+  // Collision guard, wall calm and depth parallax. All baked from rest data, so a star, both ends of its
+  // edges and any signal on them agree exactly.
+  // Neighbours that matter are the connected stars and junctions; the faint dust sits close to everything.
+  const visible = rawNodes.filter(n => !n.isWeb || n.connectedCount > 0)
+  const structureGrid = new IsotropicGrid2D(0.3)
+  for (const n of rawNodes) if (n.isWeb && n.connectedCount > 0) structureGrid.insert(n.isoX, n.isoY, n.idx)
+  for (const n of visible) {
+    let nearest = 0.6
+    const count = structureGrid.queryRadius(n.isoX, n.isoY, 0.6, rawNodes)
+    for (let q = 0; q < count; q++) {
+      const other = rawNodes[structureGrid.queryIds[q]]
+      if (other === n) continue
+      nearest = Math.min(nearest, Math.hypot(n.isoX - other.isoX, n.isoY - other.isoY, n.isoZ - other.isoZ))
+    }
+    const collide = Math.min(1, WANDER_COLLIDE_K * nearest)
+    const wall = 1 - 0.45 * THREE.MathUtils.smoothstep(Math.abs(n.v_funnel), 0.80, 0.97)
+    const depth = 1 - 0.6 * NEURAL_DEPTH_CONTRAST * (1 - 0.5 * (n.w_depth + 1))
+    scales[n.idx] = THREE.MathUtils.clamp(Math.min(scales[n.idx], collide) * wall * depth, 0.15, 1)
+  }
+
   // Phase groups 120 degrees apart, chosen so each node's on-screen neighbourhood holds all three. Their
   // wander vectors then cancel locally: one node leaves a patch while its neighbours move in, so the moving
   // web keeps its density instead of opening holes, yet neighbours still head in different directions.
@@ -2433,11 +2565,19 @@ function computeWanderScales(rawNodes) {
 }
 const SIGNAL_SPEED_ISO = 0.75
 const SIGNAL_MIN_HOPS = 4
+const SIGNAL_RIPPLE_SPEED_ISO = 1.1
+// Ripple arrivals are stored as time + 32 so the shader can tell them from signal arrivals (times < 24).
+const SIGNAL_RIPPLE_FLAG = 32
 
 /**
- * Plans the travelling-signal routes as random walks over the visible web, on an isolated PRNG stream so
- * the node, edge and haze layout is untouched. Each edge carries at most one hop, so its comet trail is
- * unambiguous, and each route starts at an independent random time in the signal cycle.
+ * Plans the travelling signals on an isolated PRNG stream so the node, edge and haze layout is untouched.
+ * - Routes are random walks over the visible web; each edge carries at most one hop, so its comet trail is
+ *   unambiguous, and launch slots are spread evenly through the signal cycle.
+ * - Hub stars (Tier 1/2) can split a passing signal into child signals that leave on unused edges, starting
+ *   exactly when the parent arrives.
+ * - Each route has its own speed, size and brightness and starts hot, cooling as it travels; routes that
+ *   start at hubs are stronger.
+ * - A struck star also sends a delayed, fainter ripple to its neighbours.
  */
 function buildSignalRoutes(rawNodes, edges, validEdgeIndices, validEdgeCount, sign, cycleSeconds) {
   const prng = createPrng(sign < 0 ? 357913 : 386093)
@@ -2448,8 +2588,9 @@ function buildSignalRoutes(rawNodes, edges, validEdgeIndices, validEdgeCount, si
     const b = edges.j[e]
     if (!neighbors.has(a)) neighbors.set(a, [])
     if (!neighbors.has(b)) neighbors.set(b, [])
-    neighbors.get(a).push({ k, other: b })
-    neighbors.get(b).push({ k, other: a })
+    const bridge = edges.bridge[e] === 1
+    neighbors.get(a).push({ k, other: b, bridge })
+    neighbors.get(b).push({ k, other: a, bridge })
   }
 
   // Favour Tier-1/2 stars as origins so routes begin where the web is most legible.
@@ -2463,21 +2604,25 @@ function buildSignalRoutes(rawNodes, edges, validEdgeIndices, validEdgeCount, si
 
   const edgeHop = new Int32Array(validEdgeCount).fill(-1)
   const hops = []
-  const arrivals = new Map()
-  const addArrival = (idx, t) => {
-    const list = arrivals.get(idx) || []
-    if (list.length < 2) list.push(t)
-    arrivals.set(idx, list)
+  const primary = new Map()
+  const ripples = new Map()
+  const addTo = (map, idx, t, cap) => {
+    const list = map.get(idx) || []
+    if (list.length < cap) list.push(t)
+    map.set(idx, list)
   }
   const stepWeight = (idx) => (rawNodes[idx].w_depth > 0 ? 2 : 1)
+  // Signals favour the long bridges between hubs, so they visibly hop from one cluster to the next.
+  const optionWeight = (o) => stepWeight(o.other) * (o.bridge ? 3 : 1)
+  const hubRank = (idx) => (rawNodes[idx].tier >= 2 ? 2 : rawNodes[idx].tier >= 1 ? 1 : 0)
+  const isoLen = (a, b) => Math.hypot(a.isoX - b.isoX, a.isoY - b.isoY, a.isoZ - b.isoZ)
 
-  let routes = 0
-  for (let attempt = 0; attempt < SIGNAL_ROUTES_PER_WING * 6 && routes < SIGNAL_ROUTES_PER_WING && starts.length; attempt++) {
-    let cur = starts[Math.floor(prng() * starts.length)]
-    const targetHops = 8 + Math.floor(prng() * 5)
-    const visited = new Set([cur])
+  // Random walk from a node over unused edges; nothing is committed until the caller accepts the path.
+  const walk = (from, targetHops, speed, maxSpan) => {
+    const visited = new Set([from])
     const path = []
     let total = 0
+    let cur = from
     while (path.length < targetHops) {
       const options = (neighbors.get(cur) || []).filter((o) => {
         const next = rawNodes[o.other]
@@ -2485,41 +2630,103 @@ function buildSignalRoutes(rawNodes, edges, validEdgeIndices, validEdgeCount, si
       })
       if (options.length === 0) break
       let weightSum = 0
-      for (const o of options) weightSum += stepWeight(o.other)
+      for (const o of options) weightSum += optionWeight(o)
       let draw = prng() * weightSum
       let pick = options[options.length - 1]
       for (const o of options) {
-        draw -= stepWeight(o.other)
+        draw -= optionWeight(o)
         if (draw <= 0) {
           pick = o
           break
         }
       }
-      const a = rawNodes[cur]
-      const b = rawNodes[pick.other]
-      const dur = Math.max(0.12, Math.hypot(a.isoX - b.isoX, a.isoY - b.isoY, a.isoZ - b.isoZ) / SIGNAL_SPEED_ISO)
-      if (total + dur > 0.8 * cycleSeconds) break
+      const dur = Math.max(0.12, isoLen(rawNodes[cur], rawNodes[pick.other]) / (SIGNAL_SPEED_ISO * speed))
+      if (total + dur > maxSpan) break
       path.push({ k: pick.k, from: cur, to: pick.other, dur })
       total += dur
       visited.add(pick.other)
       cur = pick.other
     }
-    if (path.length < SIGNAL_MIN_HOPS) continue
+    return path
+  }
 
-    // Jittered, evenly spread launch slots keep a steady number of signals in flight; times wrap the cycle.
-    let t = ((routes + 0.85 * prng()) / SIGNAL_ROUTES_PER_WING) * cycleSeconds
+  // Commits a path as hops starting at `startTime`; returns where and when each hop arrives.
+  const commit = (path, startTime, style, isChild) => {
+    let t = startTime
+    const arrivals = []
     for (let h = 0; h < path.length; h++) {
       const hop = path[h]
       const t0 = t % cycleSeconds
+      const heat = Math.max(0.15, style.heat - 0.07 * h)
       edgeHop[hop.k] = hops.length
-      hops.push({ ...hop, t0, first: h === 0, last: h === path.length - 1 })
-      if (h === 0) addArrival(hop.from, t0)
-      addArrival(hop.to, (t + hop.dur) % cycleSeconds)
+      hops.push({
+        ...hop,
+        t0,
+        first: !isChild && h === 0,
+        last: h === path.length - 1,
+        brightness: style.brightness,
+        size: style.size,
+        heat,
+      })
+      if (h === 0 && !isChild) addTo(primary, hop.from, t0, 2)
+      addTo(primary, hop.to, (t + hop.dur) % cycleSeconds, 2)
       t += hop.dur
+      arrivals.push({ node: hop.to, time: t, heat, brightness: style.brightness, size: style.size })
     }
-    routes++
+    return arrivals
   }
-  return { hops, edgeHop, arrivals, routes }
+
+  let routes = 0
+  let children = 0
+  for (let attempt = 0; attempt < SIGNAL_ROUTES_PER_WING * 6 && routes < SIGNAL_ROUTES_PER_WING && starts.length; attempt++) {
+    const origin = starts[Math.floor(prng() * starts.length)]
+    const rank = hubRank(origin)
+    const speed = 0.75 + 0.6 * prng()
+    const path = walk(origin, 8 + Math.floor(prng() * 5), speed, 0.8 * cycleSeconds)
+    if (path.length < SIGNAL_MIN_HOPS) continue
+
+    const style = {
+      heat: rank >= 2 ? 1.0 : rank === 1 ? 0.85 : 0.65,
+      brightness: 0.7 + 0.4 * prng() + 0.12 * rank,
+      size: 4.4 + 2.2 * prng() + 0.4 * rank,
+    }
+    // Jittered, evenly spread launch slots keep a steady number of signals in flight; times wrap the cycle.
+    const startTime = ((routes + 0.85 * prng()) / SIGNAL_ROUTES_PER_WING) * cycleSeconds
+    const arrivals = commit(path, startTime, style, false)
+    routes++
+
+    // Hubs split the passing signal: a child leaves on unused edges the moment the parent arrives.
+    let spawned = 0
+    for (let h = 0; h < arrivals.length - 1 && spawned < 2; h++) {
+      const at = arrivals[h]
+      const hubChance = hubRank(at.node) >= 2 ? 0.7 : hubRank(at.node) === 1 ? 0.25 : 0
+      if (hubChance === 0 || prng() > hubChance) continue
+      const childPath = walk(at.node, 3 + Math.floor(prng() * 4), 0.75 + 0.6 * prng(), 0.45 * cycleSeconds)
+      if (childPath.length < 2) continue
+      commit(childPath, at.time, { heat: at.heat, brightness: at.brightness * 0.85, size: at.size * 0.92 }, true)
+      spawned++
+      children++
+    }
+  }
+
+  // Ripples: a struck star faintly lights its neighbours, delayed by distance.
+  for (const hop of hops) {
+    const arriveAt = (hop.t0 + hop.dur) % cycleSeconds
+    for (const next of neighbors.get(hop.to) || []) {
+      if (next.other === hop.from) continue
+      const delay = isoLen(rawNodes[hop.to], rawNodes[next.other]) / SIGNAL_RIPPLE_SPEED_ISO
+      addTo(ripples, next.other, SIGNAL_RIPPLE_FLAG + ((arriveAt + delay) % cycleSeconds), 2)
+    }
+  }
+
+  // Four slots per star: signal arrivals first, ripples fill the rest; -1 marks an unused slot.
+  const nodeSlots = new Map()
+  for (const idx of new Set([...primary.keys(), ...ripples.keys()])) {
+    const slots = [...(primary.get(idx) || []), ...(ripples.get(idx) || [])].slice(0, 4)
+    while (slots.length < 4) slots.push(-1)
+    nodeSlots.set(idx, slots)
+  }
+  return { hops, edgeHop, nodeSlots, routes, children }
 }
 
 /**
@@ -2568,13 +2775,14 @@ export function generateRefinedNeuralField(side, H = H_VAL, config = {}, project
   }
   const signals = buildSignalRoutes(rawNodes, edges, validEdgeIndices, validEdgeCount, sign, SIGNAL_CYCLE_SECONDS)
   const wanderScale = computeWanderScales(rawNodes)
+  const clusterOf = assignClusters(rawNodes)
 
   const lineVertCount = validEdgeCount * 2
   const linePositions = new Float32Array(lineVertCount * 3)
   const linePeerPositions = new Float32Array(lineVertCount * 3)
   const lineStyles = new Float32Array(lineVertCount * 4)
   const lineRelativeCoords = new Float32Array(lineVertCount * 4)
-  // Signal hop per line vertex: [start, duration, travel coord of this end, active]
+  // Signal hop per line vertex: [start, duration, travel coord of this end + 2 * brightness, 1 + heat]
   const lineDriftParams = new Float32Array(lineVertCount * 4)
   const lineCylMeta = new Float32Array(lineVertCount * 3)
   const lineNodeIds = new Int32Array(lineVertCount)
@@ -2586,7 +2794,11 @@ export function generateRefinedNeuralField(side, H = H_VAL, config = {}, project
     const isFallback = edges.fallback[eIdx] === 1
 
     const edgeIsoLen = Math.hypot(nA.isoX - nB.isoX, nA.isoY - nB.isoY, nA.isoZ - nB.isoZ)
-    const lenFactor = THREE.MathUtils.clamp(1.18 - edgeIsoLen / (0.68 * envScale), 0.44, 1.15)
+    const isBridge = edges.bridge[eIdx] === 1
+    // Bridges are long on purpose, so they skip the length fade; other edges are graded by cluster.
+    const lenFactor = isBridge ? 0.95 : THREE.MathUtils.clamp(1.18 - edgeIsoLen / (0.68 * envScale), 0.44, 1.15)
+    const clustered = CLUSTER_TOPOLOGY && clusterOf[nA.idx] >= 0
+    const clusterGain = !clustered ? 1 : isBridge ? BRIDGE_GAIN : clusterOf[nA.idx] === clusterOf[nB.idx] ? CLUSTER_INTRA_GAIN : CLUSTER_INTER_GAIN
     // Dynamic 3D depth fading now runs per-fragment in NeuralLineShader via live vDepth01
     const depthWeight = 0.85
 
@@ -2613,8 +2825,8 @@ export function generateRefinedNeuralField(side, H = H_VAL, config = {}, project
     }
 
     const fallbackScale = isFallback ? 0.82 : 1.0
-    const alphaA = nA.lineAlpha * lenFactor * depthWeight * dendriteGainA * fallbackScale
-    const alphaB = nB.lineAlpha * lenFactor * depthWeight * dendriteGainB * fallbackScale
+    const alphaA = nA.lineAlpha * lenFactor * depthWeight * dendriteGainA * fallbackScale * clusterGain
+    const alphaB = nB.lineAlpha * lenFactor * depthWeight * dendriteGainB * fallbackScale * clusterGain
 
     const vA = k * 2
     const vB = vA + 1
@@ -2641,14 +2853,15 @@ export function generateRefinedNeuralField(side, H = H_VAL, config = {}, project
     if (hopIdx >= 0) {
       const hop = signals.hops[hopIdx]
       const travelsAB = hop.from === nA.idx
+      // [start, duration, travel coord (0|1) + 2 * brightness in tenths, 1 + heat]
       lineDriftParams[vA * 4] = hop.t0
       lineDriftParams[vA * 4 + 1] = hop.dur
-      lineDriftParams[vA * 4 + 2] = travelsAB ? 0 : 1
-      lineDriftParams[vA * 4 + 3] = 1
+      lineDriftParams[vA * 4 + 2] = (travelsAB ? 0 : 1) + 2 * Math.round(hop.brightness * 10)
+      lineDriftParams[vA * 4 + 3] = 1 + hop.heat
       lineDriftParams[vB * 4] = hop.t0
       lineDriftParams[vB * 4 + 1] = hop.dur
-      lineDriftParams[vB * 4 + 2] = travelsAB ? 1 : 0
-      lineDriftParams[vB * 4 + 3] = 1
+      lineDriftParams[vB * 4 + 2] = (travelsAB ? 1 : 0) + 2 * Math.round(hop.brightness * 10)
+      lineDriftParams[vB * 4 + 3] = 1 + hop.heat
     }
     lineCylMeta[vA * 3] = nA.y0
     lineCylMeta[vA * 3 + 1] = nA.z0
@@ -2692,7 +2905,7 @@ export function generateRefinedNeuralField(side, H = H_VAL, config = {}, project
   const pointPositions = new Float32Array(pointCount * 3)
   const pointStyles = new Float32Array(pointCount * 4)
   const pointRelativeCoords = new Float32Array(pointCount * 4)
-  // Nodes: [arrival 1, arrival 2, -1, -1]; signals: [hop start, duration, first hop, last hop]
+  // Nodes: four arrival slots (signals, then ripples + 32); signals: [hop start, duration, first hop, last hop]
   const pointDriftParams = new Float32Array(pointCount * 4)
   const pointCylMeta = new Float32Array(pointCount * 3)
   const pointNodeIds = new Int32Array(pointCount)
@@ -2716,11 +2929,8 @@ export function generateRefinedNeuralField(side, H = H_VAL, config = {}, project
     pointRelativeCoords[nIdx * 4 + 1] = n.relativeCoord[1]
     pointRelativeCoords[nIdx * 4 + 2] = n.relativeCoord[2]
     pointRelativeCoords[nIdx * 4 + 3] = wanderScale[n.idx]
-    const arrivals = signals.arrivals.get(n.idx)
-    pointDriftParams[nIdx * 4] = arrivals?.[0] ?? -1
-    pointDriftParams[nIdx * 4 + 1] = arrivals?.[1] ?? -1
-    pointDriftParams[nIdx * 4 + 2] = -1
-    pointDriftParams[nIdx * 4 + 3] = -1
+    const slots = signals.nodeSlots.get(n.idx)
+    for (let s = 0; s < 4; s++) pointDriftParams[nIdx * 4 + s] = slots ? slots[s] : -1
     pointCylMeta[nIdx * 3] = n.y0
     pointCylMeta[nIdx * 3 + 1] = n.z0
     pointCylMeta[nIdx * 3 + 2] = n.R_u
@@ -2735,6 +2945,9 @@ export function generateRefinedNeuralField(side, H = H_VAL, config = {}, project
     pointPositions[pIdx * 3] = a.pos.x
     pointPositions[pIdx * 3 + 1] = a.pos.y
     pointPositions[pIdx * 3 + 2] = a.pos.z
+    // Signal look: size (quarter-pixel steps) with the heat in its fraction, and brightness.
+    pointStyles[pIdx * 4] = Math.round(hop.size * 4) + 0.99 * hop.heat
+    pointStyles[pIdx * 4 + 1] = hop.brightness
     pointStyles[pIdx * 4 + 2] = -2
     pointRelativeCoords[pIdx * 4] = a.relativeCoord[0]
     pointRelativeCoords[pIdx * 4 + 1] = a.relativeCoord[1]
@@ -2765,7 +2978,10 @@ export function generateRefinedNeuralField(side, H = H_VAL, config = {}, project
   pointsGeo.setAttribute('aDriftParams', new THREE.BufferAttribute(pointDriftParams, 4))
   pointsGeo.setAttribute('aPeerPos', new THREE.BufferAttribute(pointPeerPositions, 3))
   pointsGeo.setAttribute('aPeerCyl', new THREE.BufferAttribute(pointPeerCyl, 4))
+  pointsGeo.userData.bridgeCount = edges.bridge.reduce((sum, flag) => sum + flag, 0)
+  pointsGeo.userData.clusterCount = new Set(clusterOf.filter(c => c >= 0)).size
   pointsGeo.userData.signalRouteCount = signals.routes
+  pointsGeo.userData.signalChildCount = signals.children
   if (pointCount > 0) {
     pointsGeo.computeBoundingBox()
     pointsGeo.computeBoundingSphere()
