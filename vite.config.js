@@ -16,29 +16,21 @@ export default defineConfig({
     },
   },
   build: {
-    minify: 'terser',
-    terserOptions: {
-      compress: {
-        drop_console: true,
-        drop_debugger: true
-      }
-    },
-    rollupOptions: {
+    minify: 'oxc',
+    rolldownOptions: {
       output: {
-        manualChunks(id) {
-          if (id.includes('node_modules')) {
-            if (id.includes('three') || id.includes('@react-three') || id.includes('meshline') || id.includes('@dimforge') || id.includes('three-stdlib')) {
-              return 'three-bundle';
-            }
-            if (id.includes('react') || id.includes('react-dom') || id.includes('scheduler')) {
-              return 'react-vendor';
-            }
-            if (id.includes('framer-motion') || id.includes('motion') || id.includes('gsap') || id.includes('lenis')) {
-              return 'motion-vendor';
-            }
-            return 'vendor';
-          }
-        }
+        minify: { compress: { dropConsole: true, dropDebugger: true } },
+        codeSplitting: {
+          includeDependenciesRecursively: false,
+          groups: [
+            { name: 'three-core', test: /[\\/]three[\\/]build[\\/]three\.core\.js$/, priority: 30 },
+            { name: 'three-renderer', test: /[\\/](three|three-stdlib)[\\/]/, priority: 25, maxSize: 475000 },
+            { name: 'three-integration', test: /[\\/](@react-three|meshline|@dimforge|postprocessing)[\\/]/, priority: 20, maxSize: 475000 },
+            { name: 'motion-vendor', test: /[\\/](framer-motion|motion-dom|motion-utils|gsap|lenis)[\\/]/, priority: 10 },
+            { name: 'react-vendor', test: /[\\/](react|react-dom|scheduler)[\\/]/, priority: 10 },
+            { name: 'vendor', test: /[\\/]node_modules[\\/]/, priority: 0 },
+          ],
+        },
       }
     },
   },
