@@ -1,77 +1,93 @@
-import { useRef } from 'react'
-import { motion, useReducedMotion } from 'framer-motion'
+import { useEffect, useRef, useState } from 'react'
+import gsap from 'gsap'
+import { personal } from '@/data/personal'
+import { CAMPUS_CONNECT_ANCHOR } from '@/data/projects'
+import AboutTileWall from './AboutTileWall'
 import PhotoCard from './PhotoCard'
+import './about-scene.css'
+
+const profileDetails = [
+  ['Based in', personal.location],
+  ['Focus', 'Backend engineering, performance, and applied AI'],
+  ['Toolkit', 'React, TypeScript, Node.js, and Python'],
+]
 
 export default function About() {
-  const sectionRef = useRef(null)
-  const reduceMotion = useReducedMotion()
-  const isInView = true
+  const sectionRef = useRef(/** @type {HTMLElement | null} */ (null))
+  const introRef = useRef(/** @type {HTMLDivElement | null} */ (null))
+  const portraitRef = useRef(/** @type {HTMLElement | null} */ (null))
+  const [portrait, setPortrait] = useState(/** @type {import('./PhotoCard').PortraitAsset | null} */ (null))
+  const [scrubEnabled, setScrubEnabled] = useState(() => (
+    CSS.supports('perspective', '1200px') && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  ))
+  const [settled, setSettled] = useState(false)
+
+  useEffect(() => {
+    const media = gsap.matchMedia()
+    media.add({ reduced: '(prefers-reduced-motion: reduce)', any: 'all' }, ({ conditions }) => {
+      setScrubEnabled(CSS.supports('perspective', '1200px') && !conditions?.reduced)
+    })
+    return () => media.revert()
+  }, [])
 
   return (
     <section
       ref={sectionRef}
       id="about"
-      aria-label="About me"
-      className="relative h-screen min-h-[100dvh] w-full flex items-center justify-start overflow-hidden bg-bg"
+      aria-labelledby="about-heading"
+      className="about-scene"
+      data-revealed={!scrubEnabled || settled}
+      data-scrubbed={scrubEnabled}
     >
-      {/* Premium ambient background */}
-      <div className="absolute inset-0 pointer-events-none z-0" aria-hidden="true">
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={isInView ? { opacity: 1 } : { opacity: 0 }}
-          transition={{ duration: 1.2, ease: [0.16, 1, 0.3, 1] }}
-          className="absolute inset-0 bg-gradient-to-br from-bg via-surface/40 to-bg"
-        />
+      <div id="about-content" className="about-scene__content">
+        <div ref={introRef} className="about-scene__intro">
+          <header data-about-line="headline">
+            <p className="about-scene__eyebrow">About</p>
+            <h2 id="about-heading" tabIndex={-1} className="about-scene__name">{personal.name}</h2>
+            <p className="about-scene__role">{personal.role}</p>
+          </header>
+          <p data-about-line="lead" className="about-scene__lead">
+            I build responsive web applications and the distributed systems behind them.
+          </p>
+          <p data-about-line="bio" className="about-scene__bio">
+            I contribute to open-source projects while studying at {personal.university}.
+          </p>
 
-        <motion.div
-          initial={{ opacity: 0, scale: 0.85 }}
-          animate={
-            isInView
-              ? reduceMotion
-                ? { opacity: 0.15, scale: 1 }
-                : { opacity: [0.12, 0.2, 0.12], scale: [1, 1.08, 1] }
-              : { opacity: 0, scale: 0.85 }
-          }
-          transition={
-            isInView && !reduceMotion
-              ? { opacity: { duration: 14, repeat: Infinity, ease: 'easeInOut' }, scale: { duration: 14, repeat: Infinity, ease: 'easeInOut' } }
-              : { duration: 1, ease: [0.16, 1, 0.3, 1] }
-          }
-          className="absolute -top-24 -right-24 w-[520px] h-[520px] rounded-full blur-[100px]"
-          style={{ background: 'radial-gradient(circle, var(--accent) 0%, transparent 68%)' }}
-        />
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={
-            isInView
-              ? reduceMotion
-                ? { opacity: 0.08 }
-                : { opacity: [0.06, 0.12, 0.06], scale: [1, 1.12, 1] }
-              : { opacity: 0 }
-          }
-          transition={
-            isInView && !reduceMotion
-              ? { duration: 18, repeat: Infinity, ease: 'easeInOut', delay: 4 }
-              : { duration: 1, delay: 0.2 }
-          }
-          className="absolute bottom-0 left-1/4 w-[400px] h-[400px] rounded-full blur-[90px]"
-          style={{ background: 'radial-gradient(circle, var(--accent-hover) 0%, transparent 70%)' }}
-        />
+          <div data-about-line="details" className="about-scene__facts">
+            <dl className="about-scene__details">
+              <div className="about-scene__impact">
+                <dt className="sr-only">Campus reach</dt>
+                <dd>
+                  <strong>300+</strong>
+                  <span>
+                    active campus users on{' '}
+                    <a href={`#${CAMPUS_CONNECT_ANCHOR}`}>BITS Campus Connect</a>
+                  </span>
+                </dd>
+              </div>
+              {profileDetails.map(([label, value]) => (
+                <div key={label}>
+                  <dt>{label}</dt>
+                  <dd>{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        </div>
 
-        <div
-          className="absolute inset-0 opacity-[0.035]"
-          style={{
-            backgroundImage: `
-              linear-gradient(var(--border) 1px, transparent 1px),
-              linear-gradient(90deg, var(--border) 1px, transparent 1px)
-            `,
-            backgroundSize: '56px 56px',
-          }}
-        />
+        <div className="about-scene__portrait">
+          <PhotoCard portraitRef={portraitRef} onReady={setPortrait} />
+        </div>
       </div>
 
-      {/* Primary Layer: Masked Portrait Image placed on right side identical to Hero section */}
-      <PhotoCard sectionRef={sectionRef} />
+      <AboutTileWall
+        sectionRef={sectionRef}
+        introRef={introRef}
+        portraitRef={portraitRef}
+        portrait={portrait}
+        scrubEnabled={scrubEnabled}
+        onSettled={setSettled}
+      />
     </section>
   )
 }

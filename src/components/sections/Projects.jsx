@@ -23,14 +23,53 @@ const CATEGORIES = [
   { id: "systems", label: "Systems" },
 ];
 
+function getLinkedProject() {
+  const anchor = window.location.hash.slice(1);
+  return projects.find((project) => project.anchor === anchor);
+}
+
 const Projects = memo(function Projects() {
   const sectionRef = useRef(null);
   const containerRef = useRef(null);
-  const [isMobile, setIsMobile] = useState(false);
+  const [isMobile, setIsMobile] = useState(() => window.innerWidth < 768);
   const prefersReducedMotion = useReducedMotion();
   const timelineInView = useInView(sectionRef, { once: true, margin: "-100px 0px" });
 
   const [activeCategory, setActiveCategory] = useState("all");
+  const [linkedProject, setLinkedProject] = useState(getLinkedProject);
+
+  useEffect(() => {
+    function followProjectLink() {
+      const project = getLinkedProject();
+      setLinkedProject(project);
+      if (project) {
+        setActiveCategory((current) => current === "all" ? current : project.category);
+      }
+    }
+
+    window.addEventListener("hashchange", followProjectLink);
+    return () => window.removeEventListener("hashchange", followProjectLink);
+  }, []);
+
+  useEffect(() => {
+    if (!linkedProject) return;
+    const frame = window.requestAnimationFrame(() => {
+      const target = document.getElementById(linkedProject.anchor);
+      if (!target) return;
+      if (window.lenis) window.lenis.scrollTo(target, { immediate: true, force: true });
+      else target.scrollIntoView({ block: "start", behavior: "instant" });
+      target.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [linkedProject]);
+
+  function selectCategory(category) {
+    if (linkedProject && category !== "all" && category !== linkedProject.category) {
+      window.history.replaceState(window.history.state, "", "#projects");
+      setLinkedProject(undefined);
+    }
+    setActiveCategory(category);
+  }
 
   const filteredProjects = useMemo(() => {
     if (activeCategory === "all") return projects;
@@ -190,7 +229,7 @@ const Projects = memo(function Projects() {
             return (
               <button
                 key={cat.id}
-                onClick={() => setActiveCategory(cat.id)}
+                onClick={() => selectCategory(cat.id)}
                 className="relative px-4 py-2 font-mono text-[9px] md:text-[10px] tracking-[0.12em] uppercase rounded-full transition-colors duration-300 focus:outline-none focus:ring-1 focus:ring-[var(--accent)]/30 focus:ring-offset-1 focus:ring-offset-black z-10 text-[var(--text-secondary)] hover:text-white"
                 style={{
                   color: isActive ? "var(--accent-contrast)" : undefined,
@@ -237,6 +276,7 @@ const Projects = memo(function Projects() {
                 <MobileTimelineCard
                   key={`${activeCategory}-${project.id}`}
                   project={project}
+                  isLinked={project === linkedProject}
                   index={i}
                   totalProjects={filteredProjects.length}
                   timelineInView={timelineInView}
@@ -286,6 +326,7 @@ const Projects = memo(function Projects() {
                 <div key={`${activeCategory}-${project.id}`}>
                   <TimelineItem
                     project={project}
+                    isLinked={project === linkedProject}
                     index={index}
                     isLeft={isLeft}
                     topOffset={topOffset}

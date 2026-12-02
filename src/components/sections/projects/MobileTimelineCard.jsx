@@ -45,6 +45,7 @@ const MobileTimelineCard = memo(function MobileTimelineCard({
   index,
   totalProjects,
   lineProgress,
+  isLinked,
 }) {
   const cardRef = useRef(null);
   const isInView = useInView(cardRef, { once: true, margin: "-100px 0px" });
@@ -68,7 +69,7 @@ const MobileTimelineCard = memo(function MobileTimelineCard({
     return () => unsubscribe();
   }, [lineProgress, junctionProgress]);
 
-  const hasAwakened = isInView && timelineReached;
+  const hasAwakened = isLinked || (isInView && timelineReached);
   const catInfo = CATEGORY_LABELS[project.category] || { label: 'Project', icon: null };
 
   // Track scroll position of this item relative to the viewport
@@ -78,7 +79,14 @@ const MobileTimelineCard = memo(function MobileTimelineCard({
   });
 
   return (
-    <div ref={cardRef} className="relative pl-10 group/item">
+    <div
+      ref={cardRef}
+      id={project.anchor}
+      tabIndex={project.anchor ? -1 : undefined}
+      aria-label={project.anchor ? project.title : undefined}
+      role={project.anchor ? "region" : undefined}
+      className={`relative pl-10 group/item${isLinked ? " scroll-mt-24" : ""}`}
+    >
       {/* Clickable Orb Smooth-Scroll Navigation Point */}
       <button
         onClick={() => {
@@ -128,9 +136,9 @@ const MobileTimelineCard = memo(function MobileTimelineCard({
       {/* Card with viewport entrance animation */}
       <motion.div
         className="relative"
-        initial={{ opacity: 0, x: 20, scale: 0.96 }}
+        initial={isLinked ? false : { opacity: 0, x: 20, scale: 0.96 }}
         animate={hasAwakened ? { opacity: 1, x: 0, scale: 1 } : { opacity: 0, x: 20, scale: 0.96 }}
-        transition={{
+        transition={isLinked ? { duration: 0 } : {
           duration: hasAwakened ? 0.5 : 0,
           delay: hasAwakened ? 0.9 : 0,
           ease: [0.16, 1, 0.3, 1],

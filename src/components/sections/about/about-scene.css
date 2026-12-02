@@ -1,0 +1,295 @@
+.about-scene {
+  --about-ground: var(--bg);
+  --about-mist: color-mix(in srgb, var(--text-secondary) 67%, var(--accent-hover));
+  --scene-top: max(clamp(3.25rem, 6.3svh, 4.5rem), env(safe-area-inset-top));
+  --scene-bottom: max(0.9rem, env(safe-area-inset-bottom));
+  --scene-height: calc(100svh - var(--scene-top) - var(--scene-bottom));
+  --scene-gutter: clamp(0.9rem, 4.5vw, 3.75rem);
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  min-block-size: 100svh;
+  padding-block: var(--scene-top) var(--scene-bottom);
+  overflow: clip;
+  background: var(--about-ground);
+}
+
+@supports (color: rgb(from currentColor r g b)) {
+  .about-scene {
+    --about-ground: rgb(from var(--bg) calc(r * 0.72) calc(g * 0.72) calc(b * 0.72));
+  }
+}
+
+.about-scene__content {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  --mobile-portrait-row: min(31rem, calc((100vw - clamp(0.85rem, 5vw, 2.75rem)) * 1024 / 894));
+  grid-template-rows: minmax(max(12rem, calc(var(--mobile-portrait-row) - var(--portrait-row-trim, 0px))), 1fr) auto;
+  gap: clamp(0.55rem, 1.4svh, 0.95rem);
+  inline-size: min(100%, 82rem);
+  min-block-size: var(--scene-height);
+  margin-inline: auto;
+  padding-inline: var(--scene-gutter);
+}
+
+.about-scene__portrait {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  grid-row: 1;
+  place-items: center;
+  min-inline-size: 0;
+  min-block-size: 0;
+  container-type: size;
+}
+
+.about-portrait {
+  --portrait-ratio: calc(894 / 1024);
+  position: relative;
+  inset-block-start: calc(-1 * clamp(0.75rem, 2.8svh, 1.5rem));
+  inline-size: min(94%, 51rem);
+  inline-size: min(94%, 51rem, calc(90cqh * var(--portrait-ratio)));
+  aspect-ratio: var(--portrait-ratio);
+}
+
+.about-portrait__image {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: center;
+}
+
+.about-scene:has(.about-wall__portrait-rest) .about-portrait__image {
+  opacity: 0;
+}
+
+.about-portrait__unavailable {
+  display: grid;
+  height: 100%;
+  place-items: center;
+  color: var(--text-secondary);
+}
+
+.about-scene__intro {
+  /* Leave room for the fixed site controls on narrow screens. */
+  padding-inline-end: max(0px, calc(5.25rem - var(--scene-gutter)));
+}
+
+.about-scene__eyebrow,
+.about-scene__details dt {
+  font-family: var(--font-mono);
+  font-weight: 500;
+  text-transform: uppercase;
+}
+
+.about-scene__eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  margin-block-end: clamp(0.45rem, 1.6svh, 1rem);
+  color: color-mix(in srgb, var(--accent-hover) 22%, var(--text-secondary));
+  font-size: 0.7rem;
+  letter-spacing: 0.2em;
+}
+
+.about-scene__eyebrow::before {
+  inline-size: clamp(1.1rem, 2.7vw, 1.85rem);
+  block-size: 1px;
+  content: '';
+  background: color-mix(in srgb, var(--accent) 55%, var(--text-secondary));
+}
+
+.about-scene__name {
+  color: var(--text-primary);
+  font-family: var(--font-heading);
+  font-size: clamp(2rem, 9vw, 3rem);
+  font-weight: 660;
+  line-height: 0.98;
+  letter-spacing: -0.059em;
+}
+
+.about-scene__role {
+  margin-block-start: clamp(0.45rem, 1.3svh, 0.8rem);
+  color: color-mix(in srgb, var(--accent-hover) 27%, var(--text-heading));
+  font-size: clamp(0.82rem, 1.1vw, 0.98rem);
+  font-weight: 520;
+  line-height: 1.45;
+}
+
+.about-scene__lead {
+  max-inline-size: 33ch;
+  margin-block-start: clamp(0.85rem, 2.3svh, 1.65rem);
+  color: var(--text-heading);
+  font-size: clamp(1.03rem, 1.65vw, 1.43rem);
+  font-weight: 490;
+  line-height: 1.36;
+  letter-spacing: -0.022em;
+  text-wrap: pretty;
+}
+
+.about-scene__bio {
+  max-inline-size: 48ch;
+  margin-block-start: clamp(0.4rem, 1.1svh, 0.75rem);
+  color: var(--text-secondary);
+  font-size: clamp(0.875rem, 1.12vw, 1rem);
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+
+.about-scene__facts {
+  margin-block-start: clamp(0.95rem, 2.5svh, 1.65rem);
+  border-block-start: 1px solid;
+  border-image: linear-gradient(90deg, color-mix(in srgb, var(--accent-hover) 35%, var(--border)), transparent) 1;
+  padding-block-start: clamp(0.55rem, 1.6svh, 0.95rem);
+}
+
+.about-scene__impact dd {
+  display: grid;
+  gap: 0.28rem;
+}
+
+.about-scene__impact strong {
+  color: color-mix(in srgb, var(--accent-hover) 36%, var(--text-heading));
+  font-family: var(--font-heading);
+  font-size: clamp(1.4rem, 2.6vw, 2.25rem);
+  font-weight: 610;
+  line-height: 1;
+  letter-spacing: -0.045em;
+}
+
+.about-scene__impact a {
+  color: color-mix(in srgb, var(--accent-hover) 27%, var(--text-heading));
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.about-scene__impact a:hover {
+  color: var(--accent-hover);
+}
+
+.about-scene__impact a:focus-visible {
+  outline: 1px solid var(--accent-hover);
+  outline-offset: 0.2em;
+}
+
+.about-scene__details {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: clamp(0.58rem, 1.8svh, 1.05rem) clamp(0.7rem, 3.2vw, 2.4rem);
+}
+
+.about-scene__details dt {
+  color: color-mix(in srgb, var(--text-primary) 32%, var(--text-secondary));
+  font-size: 0.7rem;
+  letter-spacing: 0.095em;
+}
+
+.about-scene__details dd {
+  margin-block-start: 0.3rem;
+  color: var(--text-heading);
+  font-size: clamp(0.75rem, 1.3vw, 0.95rem);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.about-scene__impact dd {
+  margin-block-start: 0;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 559px), (max-width: 767px) and (orientation: portrait) {
+  .about-scene__eyebrow { margin-block-end: 0.6rem; }
+  .about-scene__role { margin-block-start: 0.55rem; }
+  .about-scene__lead { margin-block-start: 0.9rem; }
+  .about-scene__facts { margin-block-start: 0.55rem; padding-block-start: 0.42rem; }
+  .about-scene__details { row-gap: 0.45rem; }
+}
+
+@media (max-width: 767px) and (max-height: 680px) and (orientation: portrait) {
+  .about-scene {
+    --portrait-row-trim: clamp(2.25rem, 8svh, 3.5rem);
+  }
+}
+
+@media (min-width: 768px), (min-width: 560px) and (orientation: landscape) {
+  .about-scene {
+    --scene-clearance: max(clamp(3.5rem, 7svh, 5.5rem), env(safe-area-inset-top), env(safe-area-inset-bottom));
+    --scene-top: var(--scene-clearance);
+    --scene-bottom: var(--scene-clearance);
+    --scene-outer-gutter: clamp(3.5rem, 6vw, 4.5rem);
+  }
+
+  .about-scene__content {
+    grid-template-columns: minmax(0, 0.83fr) minmax(0, 1.17fr);
+    grid-template-rows: minmax(0, 1fr);
+    column-gap: clamp(1.65rem, 5vw, 4.75rem);
+    padding-inline-end: var(--scene-outer-gutter);
+  }
+
+  .about-scene__intro {
+    grid-row: 1;
+    grid-column: 1;
+    align-self: center;
+    max-inline-size: 32rem;
+    padding-inline-end: 0;
+  }
+
+  .about-scene__portrait {
+    grid-column: 2;
+  }
+
+  .about-scene__name {
+    font-size: clamp(2.5rem, min(6.2vw, 10svh), 5.6rem);
+  }
+  .about-portrait {
+    --portrait-width: min(
+      calc(100cqw + clamp(1rem, 4.5vw, 4rem)),
+      51rem,
+      calc((100cqh + 2 * var(--scene-clearance) - clamp(3.5rem, 12.5svh, 7.25rem)) * var(--portrait-ratio))
+    );
+    inline-size: var(--portrait-width);
+    inset-inline-start: min(
+      clamp(1.125rem, calc(6vw - 1.5rem), 4rem),
+      calc(max(0px, (100vw - 82rem) / 2) + var(--scene-outer-gutter) + (100cqw - var(--portrait-width)) / 2 - 0.375rem)
+    );
+  }
+}
+
+@media (min-width: 768px) and (hover: hover) and (pointer: fine) {
+  .about-scene[data-scrubbed='true'] .about-portrait {
+    --portrait-width: min(
+      calc(100cqw + clamp(1rem, 4.5vw, 4rem)),
+      51rem,
+      calc((100svh - clamp(3.5rem, 12.5svh, 7.25rem)) * var(--portrait-ratio))
+    );
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .about-scene[data-revealed='false'] .about-scene__impact a {
+    pointer-events: none;
+  }
+
+  .about-scene[data-revealed='false'] [data-about-line],
+  .about-scene[data-revealed='false'] .about-portrait__unavailable {
+    opacity: 0;
+  }
+
+  .about-scene[data-revealed='false'] [data-about-line]:focus-within {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}
+
+.about-scene[data-scrubbed='false'] [data-about-line],
+.about-scene[data-scrubbed='false'] .about-portrait__unavailable {
+  opacity: 1 !important;
+  transform: none !important;
+  transition: none !important;
+}

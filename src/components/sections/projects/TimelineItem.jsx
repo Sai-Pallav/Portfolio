@@ -12,6 +12,7 @@ const TimelineItem = memo(function TimelineItem({
   topOffset,
   totalProjects,
   lineProgress,
+  isLinked,
 }) {
   const itemRef = useRef(null);
   const isInView = useInView(itemRef, { once: true, margin: "-100px 0px" });
@@ -35,7 +36,7 @@ const TimelineItem = memo(function TimelineItem({
     return () => unsubscribe();
   }, [lineProgress, junctionProgress]);
 
-  const hasAwakened = isInView && timelineReached;
+  const hasAwakened = isLinked || (isInView && timelineReached);
 
   // Track scroll position of this item relative to the viewport
   const { scrollYProgress } = useScroll({
@@ -52,7 +53,11 @@ const TimelineItem = memo(function TimelineItem({
       style={{ top: `${topOffset}px` }}
     >
       <div
-        className="absolute group/item"
+        id={project.anchor}
+        tabIndex={project.anchor ? -1 : undefined}
+        aria-label={project.anchor ? project.title : undefined}
+        role={project.anchor ? "region" : undefined}
+        className={`absolute group/item${isLinked ? " scroll-mt-24" : ""}`}
         style={{
           top: 0,
           ...(isLeft
@@ -120,9 +125,9 @@ const TimelineItem = memo(function TimelineItem({
         {/* Card with viewport entrance animation */}
         <motion.div
           className="relative"
-          initial={{ opacity: 0, y: 30, scale: 0.96 }}
+          initial={isLinked ? false : { opacity: 0, y: 30, scale: 0.96 }}
           animate={hasAwakened ? { opacity: 1, y: 0, scale: 1 } : { opacity: 0, y: 30, scale: 0.96 }}
-          transition={{
+          transition={isLinked ? { duration: 0 } : {
             duration: hasAwakened ? 0.6 : 0,
             delay: hasAwakened ? 0.9 : 0,
             ease: [0.16, 1, 0.3, 1],

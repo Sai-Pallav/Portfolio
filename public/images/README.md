@@ -1,28 +1,28 @@
-# About Section Images
+# About portrait
 
-## Required Images
+About uses the existing transparent `src/assets/about-portrait.webp` with `about-portrait.png` as a fallback. To change the portrait later, replace both cutouts or update the imports in `src/components/sections/about/PhotoCard.jsx`.
 
-To complete the About section, you need to save the following images to this directory:
+The About name, role, and university come from `src/data/personal.jsx`. The introduction, campus reach, focus, and toolkit in `src/components/sections/about/About.jsx` draw on the existing profile and skills data.
 
-### 1. Glass Bust (glass-bust.png or glass-bust.svg)
-- The purple glass human bust/head image
-- Should be saved as: `glass-bust.png` or keep the existing `glass-bust.svg`
-- Recommended size: 400x400px or larger
-- Format: PNG with transparency or SVG
+## Prepare a cutout locally
 
-### 2. Glass Crystal (glass-crystal.png or glass-crystal.svg)
-- The purple glass crystal/shard image
-- Should be saved as: `glass-crystal.png` or keep the existing `glass-crystal.svg`
-- Recommended size: 400x500px or larger
-- Format: PNG with transparency or SVG
+For a future photograph that needs background removal, install the optional CPU dependencies in Python 3.12 and run the script from the project root.
 
-## Current Status
+```powershell
+python -m pip install "rembg[cpu]"
+python tools/remove_background.py --source path/to/photo.png --output path/to/cutout.png --webp
+```
 
-Currently using placeholder SVG files. Replace them with the actual images from your design for the best visual result.
+The first run may download the U²-Net model. The script keeps the source dimensions, applies alpha matting, and writes a lossless PNG. With `--webp`, it also exports a lossless WebP when that file is smaller.
 
-## How to Replace
+## Run the site and adjust the reveal
 
-1. Save your glass bust image as `glass-bust.png` in this folder
-2. Save your glass crystal image as `glass-crystal.png` in this folder
-3. Update the file extensions in `src/components/sections/AboutNew.jsx` if needed:
-   - Change `.svg` to `.png` in the image src attributes
+```powershell
+npm ci
+npm run dev
+npm run build
+```
+
+Edit `src/components/sections/about/AboutTileWall.jsx` to adjust the square tile sizing, portrait mapping, or timeline. Each tile starts from its normalized distance along both axes from the top-right corner. The wave runs from `top 55%` to `center center` on desktop and from `top 85%` to `center 46%` on mobile. Scrolling up reverses the same timeline, including after completion. At 98.5% the seamless portrait supports a single local hover slice on fine pointers. Reduced-motion mode shows the copy and continuous portrait immediately.
+
+On desktop, tiles whose visible rotations never overlap share the same rendered slab. The text-side slabs hold their angles when the wave reaches the headline. The portrait finishes opening, and scrolling back above the headline resumes the text-side motion in reverse. A portrait slab reuses one face and switches from the matte front to the mapped image at the edge-on angle. The flat wall and completed portrait slices cover the near-flat endpoints, so only visibly angled tiles near the viewport need their own 3D layers. Wide desktop layouts shorten the individual turns to limit how many slabs rotate together while keeping the same full scroll range.

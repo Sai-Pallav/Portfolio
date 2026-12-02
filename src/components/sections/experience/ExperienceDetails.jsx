@@ -7,11 +7,10 @@ import { forwardRef, memo } from 'react'
  * 
  * @param {{
  *   exp: Object,
- *   position: 'left' | 'right',
- *   onClose?: () => void
+ *   position: 'left' | 'right'
  * }} props
  */
-const ExperienceDetails = memo(forwardRef(function ExperienceDetails({ exp, position, onClose }, ref) {
+const ExperienceDetails = memo(forwardRef(function ExperienceDetails({ exp, position }, ref) {
   const slideDirection = position === 'right' ? 30 : -30
   
   const containerVariants = {

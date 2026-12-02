@@ -51,7 +51,7 @@ function Footer() {
   const currentYear = new Date().getFullYear()
   const [copiedKey, setCopiedKey] = useState(null)
 
-  const handleEmailClick = useCallback((e) => {
+  const handleEmailClick = useCallback(() => {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(personal.email)
       setCopiedKey('email')

@@ -1,3 +1,5 @@
+export const CAMPUS_CONNECT_ANCHOR = 'project-campus-connect';
+
 export const projects = [
   {
     id:          1,
@@ -18,6 +20,7 @@ export const projects = [
   },
   {
     id:          2,
+    anchor:      CAMPUS_CONNECT_ANCHOR,
     title:       'BITS Campus Connect',
     description: 'A unified student portal and peer-to-peer campus forum. Handles real-time messaging, events scheduling, and student verification. Used active-caching to accelerate dashboard queries.',
     tags:        ['React', 'Node.js', 'PostgreSQL', 'Redis', 'Socket.IO'],

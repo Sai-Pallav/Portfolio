@@ -187,13 +187,11 @@ function Experience() {
     })
   }, [])
 
-  const [beamCoords, setBeamCoords] = useState(null)
+  const [measuredBeam, setMeasuredBeam] = useState(null)
+  const beamCoords = !isMobile && measuredBeam?.nodeIndex === selectedNodeIndex ? measuredBeam : null
 
   useEffect(() => {
-    if (selectedNodeIndex === -1 || isMobile) {
-      setBeamCoords(null)
-      return
-    }
+    if (selectedNodeIndex === -1 || isMobile) return
 
     const updateCoords = () => {
       const container = orbitContainerRef.current
@@ -208,7 +206,8 @@ function Experience() {
       const x = nodeRect.left - containerRect.left + offset
       const y = nodeRect.top - containerRect.top + offset
 
-      setBeamCoords({
+      setMeasuredBeam({
+        nodeIndex: selectedNodeIndex,
         startX: containerRect.width / 2,
         startY: containerRect.height / 2,
         endX: x,
@@ -218,8 +217,7 @@ function Experience() {
       })
     }
 
-    // Measure immediately
-    updateCoords()
+    const measureFrame = requestAnimationFrame(updateCoords)
 
     // Settle pass after spring animation finishes without frame thrashing
     const settleTimer = setTimeout(updateCoords, 220)
@@ -227,6 +225,7 @@ function Experience() {
     window.addEventListener('resize', updateCoords)
     window.addEventListener('scroll', updateCoords, { passive: true })
     return () => {
+      cancelAnimationFrame(measureFrame)
       clearTimeout(settleTimer)
       window.removeEventListener('resize', updateCoords)
       window.removeEventListener('scroll', updateCoords)
@@ -504,7 +503,6 @@ function Experience() {
                     key={currentNodeIndex}
                     exp={experience[currentNodeIndex]}
                     position={detailsPosition}
-                    onClose={handleCloseDetails}
                   />
                 )}
               </AnimatePresence>
