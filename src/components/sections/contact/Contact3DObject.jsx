@@ -661,30 +661,59 @@ const staticGeomHalo = (() => {
 const sharedRingGeometry = new THREE.TorusGeometry(2.45, 0.0346, 32, 256)
 
 // Shared static materials - allocated once to completely eliminate GC churn
+const GLASS_CORE_BASE = new THREE.Color('#090a13')
+const GLASS_CORE_TINT = 0.16
 const staticMatGlassCore = new THREE.MeshStandardMaterial({
-  color: new THREE.Color(initialPalette.primary).multiplyScalar(0.10).add(new THREE.Color('#05060a')),
-  roughness: 0.25,
-  metalness: 0.60,
+  color: new THREE.Color(initialPalette.primary).multiplyScalar(GLASS_CORE_TINT * globalTheme.lumComp).add(GLASS_CORE_BASE),
+  roughness: 0.40,
+  metalness: 0.36,
   transparent: true,
-  opacity: 0.35,
+  opacity: 0.47,
   depthWrite: false,
 })
 
-const staticMatInnerWire = new THREE.LineBasicMaterial({
-  color: new THREE.Color(initialPalette.secondary).multiplyScalar(0.70).lerp(new THREE.Color(initialPalette.primary), 0.30),
-  transparent: true,
-  opacity: toSinglePassLineOpacity(SCENE_CONFIG.globe.wireframeOpacity * 0.7),
-  depthWrite: false,
-  blending: THREE.NormalBlending,
-})
+function createGlobeWireMaterial(color, opacity, rearOpacity) {
+  const material = new THREE.LineBasicMaterial({
+    color,
+    transparent: true,
+    opacity: toSinglePassLineOpacity(opacity),
+    depthWrite: false,
+    blending: THREE.NormalBlending,
+  })
 
-const staticMatOuterWire = new THREE.LineBasicMaterial({
-  color: new THREE.Color(initialPalette.primary),
-  transparent: true,
-  opacity: toSinglePassLineOpacity(SCENE_CONFIG.globe.wireframeOpacity),
-  depthWrite: false,
-  blending: THREE.NormalBlending,
-})
+  // The globe has no depth buffer. Shade each existing line segment by its facing angle.
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uRearWireOpacity = { value: rearOpacity }
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying float vWireFacing;')
+      .replace('#include <project_vertex>', `
+        #include <project_vertex>
+        vec3 wireCenter = (modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+        vWireFacing = dot(normalize(mvPosition.xyz - wireCenter), normalize(-mvPosition.xyz));
+      `)
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vWireFacing;\nuniform float uRearWireOpacity;')
+      .replace('#include <color_fragment>', `
+        #include <color_fragment>
+        float nearSide = smoothstep(-0.32, 0.28, vWireFacing);
+        diffuseColor.a *= mix(uRearWireOpacity, 1.0, nearSide);
+      `)
+  }
+
+  return material
+}
+
+const staticMatInnerWire = createGlobeWireMaterial(
+  new THREE.Color(initialPalette.secondary).multiplyScalar(0.70).lerp(new THREE.Color(initialPalette.primary), 0.30),
+  SCENE_CONFIG.globe.wireframeOpacity * 0.7,
+  0.34,
+)
+
+const staticMatOuterWire = createGlobeWireMaterial(
+  new THREE.Color(initialPalette.primary),
+  SCENE_CONFIG.globe.wireframeOpacity,
+  0.50,
+)
 
 const staticMatOuterPoints = new THREE.PointsMaterial({
   color: new THREE.Color(initialPalette.primary).lerp(new THREE.Color('#ffffff'), 0.22),
@@ -1717,8 +1746,8 @@ function syncSceneThemeMaterials() {
   // 1. Cosmic Obsidian Glass Core - theme undertone on dark obsidian with luminance compensation
   staticMatGlassCore.color
     .copy(primaryCol)
-    .multiplyScalar(0.10 * globalTheme.lumComp)
-    .add(new THREE.Color('#05060a'))
+    .multiplyScalar(GLASS_CORE_TINT * globalTheme.lumComp)
+    .add(GLASS_CORE_BASE)
   staticMatGlassCore.emissive.setHex(0x000000)
 
   // 2. Secondary Depth Network

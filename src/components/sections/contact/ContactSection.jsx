@@ -147,12 +147,7 @@ export default memo(function ContactSection() {
           <div
             className="absolute inset-0"
             style={{
-              background: [
-                // Zenith top illumination — illuminates system header row with theme glow
-                'radial-gradient(ellipse 140% 50% at 50% 0%, color-mix(in srgb, var(--accent) 4.5%, transparent) 0%, color-mix(in srgb, var(--accent) 1.6%, transparent) 35%, transparent 70%)',
-                // Globe focal region (Center) — soft ambient halo behind 3D object
-                'radial-gradient(ellipse 80% 80% at 50% 50%, color-mix(in srgb, var(--accent) 4.2%, transparent) 0%, color-mix(in srgb, var(--accent-secondary) 1.5%, transparent) 45%, transparent 80%)'
-              ].join(', ')
+              background: 'radial-gradient(ellipse 140% 50% at 50% 0%, color-mix(in srgb, var(--accent) 4.5%, transparent) 0%, color-mix(in srgb, var(--accent) 1.6%, transparent) 35%, transparent 70%)'
             }}
           />
 
@@ -186,7 +181,12 @@ export default memo(function ContactSection() {
         </div>
 
         {/* Zone 2: Interaction Area */}
-        <div className="relative w-full mt-8 lg:mt-10">
+        <div
+          className="relative w-full mt-8 lg:mt-10"
+          style={{
+            background: 'radial-gradient(ellipse 58% 43% at 50% 50%, color-mix(in srgb, var(--accent) 7%, transparent) 0%, color-mix(in srgb, var(--accent) 3%, transparent) 34%, color-mix(in srgb, var(--accent-secondary) 1.2%, transparent) 63%, transparent 88%)'
+          }}
+        >
           {/* Full-width 3D Neural Wire Structures extending horizontally on both sides of the globe */}
           <div className="absolute -inset-y-24 md:-inset-y-32 lg:-inset-y-44 left-1/2 -translate-x-1/2 w-screen pointer-events-none z-10 overflow-hidden flex items-center justify-center">
             <SideWireNetwork isInView={isInViewRepeat} />

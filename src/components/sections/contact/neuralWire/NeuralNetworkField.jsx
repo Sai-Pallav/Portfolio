@@ -13,6 +13,18 @@ const NEURAL_WANDER_PX = 17.0
 // keep the same relative freedom on narrower screens, where the wings are packed into fewer pixels.
 const NEURAL_WANDER_REF_PX_PER_ISO = 72.4
 const VIOLET_WIRE_CONFIG = getWireThemeConfig('midnight-violet')
+const HUB_CLEARANCE_PHASES = Array.from({ length: 12 }, (_, index) => {
+  const angle = index * Math.PI / 6
+  return [Math.cos(angle), Math.sin(angle)]
+})
+const HUB_COMPOSITION = [
+  { start: 0.54, end: 0.94, target: 0.76, bend: -0.52, size: 13.0, opacity: 0.98 },
+  { start: 0.27, end: 0.57, target: 0.43, bend: 0.46, size: 10.4, opacity: 0.88 },
+  { start: 0.03, end: 0.28, target: 0.15, bend: -0.10, size: 7.8, opacity: 0.75 },
+]
+const COMPACT_HUB_COMPOSITION = [
+  { start: 0, end: 1, target: 0.52, bend: 0, size: 10.0, opacity: 0.87 },
+]
 
 function subscribeReducedMotion(callback) {
   if (typeof window === 'undefined') return () => { }
@@ -180,6 +192,136 @@ function mergeTransformedGeometries(geoA, matA, geoB, matB) {
   merged.computeBoundingBox()
   merged.computeBoundingSphere()
   return merged
+}
+
+// Measure the gap around the node between its immediate neighboring strands.
+function hubPocketClearance({ aPocketFrame, aWaveBias, aWaveCos, aWaveSin }, index, pixelsPerLocalY) {
+  const offset = index * 4
+  const y = aPocketFrame.getX(index)
+  let clearance = 0
+
+  for (const [cos, sin] of HUB_CLEARANCE_PHASES) {
+    let below = Infinity
+    let above = Infinity
+    for (let strand = offset; strand < offset + 4; strand++) {
+      const distance = aWaveBias.array[strand] + cos * aWaveCos.array[strand] + sin * aWaveSin.array[strand] - y
+      if (distance < 0) below = Math.min(below, -distance)
+      else above = Math.min(above, distance)
+    }
+    if (!Number.isFinite(below + above)) continue
+    const near = Math.min(below, above)
+    const room = THREE.MathUtils.smoothstep(near * pixelsPerLocalY, 2, 16)
+    const centered = 2 * near / Math.max(above + below, 1e-4)
+    clearance += room * (0.55 + 0.45 * centered)
+  }
+
+  return clearance / HUB_CLEARANCE_PHASES.length
+}
+
+function addSupportingHighlights(candidates, highlights, styles, count, minSpacing) {
+  for (let added = 0; added < count; added++) {
+    let best
+    let bestScore = -Infinity
+    for (const candidate of candidates) {
+      let gap = Infinity
+      for (const highlight of highlights) {
+        gap = Math.min(gap, Math.hypot(candidate.x - highlight.x, 0.8 * (candidate.y - highlight.y)))
+      }
+      if (gap < minSpacing) continue
+      const score = candidate.preference + 0.48 * Math.min(gap / minSpacing, 2.8)
+      if (score > bestScore) {
+        best = candidate
+        bestScore = score
+      }
+    }
+    if (!best) break
+    highlights.push(best)
+    styles.setXYZ(best.index, 9.4, 0.82, 2)
+  }
+}
+
+function arrangeHubHighlights(geometry, camera, width, height, flowAxes) {
+  if (!geometry || width <= 0 || height <= 0) return
+
+  const { position, aPointStyle: styles, aRelativeCoord: relative, aPocketFrame: frame } = geometry.attributes
+  const rest = new THREE.Vector3()
+  const projected = new THREE.Vector3()
+  const wings = [[], []]
+
+  for (let index = 0; index < styles.count; index++) {
+    const tier = styles.getZ(index)
+    if (tier < 1) continue
+    // The render tier is independent of the node's role in the graph or any signal route.
+    if (tier === 2) styles.setXYZ(index, Math.min(styles.getX(index), 6.6), Math.min(styles.getY(index), 0.82), 1)
+
+    rest.fromBufferAttribute(position, index)
+    projected.copy(rest).project(camera)
+    const x = projected.x * width * 0.5
+    const y = projected.y * height * 0.5
+    if (!Number.isFinite(projected.z) || Math.abs(projected.z) > 1 || Math.abs(x) > width * 0.5 - 8 || Math.abs(y) > height * 0.5 - 8) continue
+    const u = relative.getX(index)
+    if (u < 0.15 || u > 0.92) continue
+    const side = frame.getW(index)
+    projected.copy(rest).add(flowAxes[side]).project(camera)
+    const pixelsPerLocalY = Math.hypot(projected.x * width * 0.5 - x, projected.y * height * 0.5 - y)
+    const clearance = hubPocketClearance(geometry.attributes, index, pixelsPerLocalY)
+    if (clearance < 0.14) continue
+
+    const distance = side === 0 ? -x : x
+    const preference = 1.26 * clearance + 0.20 * relative.getZ(index) + (tier === 2 ? 0.06 : 0)
+    wings[side].push({ index, x, y, distance, preference })
+  }
+
+  const highlights = []
+  const minSpacing = THREE.MathUtils.clamp(width * 0.044, 28, 66)
+  const supportingSpacing = THREE.MathUtils.clamp(width * 0.025, 22, 38)
+  const supportingWings = []
+  for (const [side, candidates] of wings.entries()) {
+    if (candidates.length === 0) continue
+    candidates.sort((a, b) => a.distance - b.distance)
+    const start = candidates[0].distance
+    const span = Math.max(1, candidates.at(-1).distance - start)
+    const composition = span < 100
+      ? COMPACT_HUB_COMPOSITION
+      : (span < 235 ? HUB_COMPOSITION.slice(0, 2) : HUB_COMPOSITION)
+
+    for (const anchor of composition) {
+      const bend = side === 0 ? anchor.bend : -anchor.bend
+      const band = candidates.filter(candidate => {
+        const progress = (candidate.distance - start) / span
+        return progress >= anchor.start && progress <= anchor.end
+      })
+      if (band.length === 0) continue
+      const heights = band.map(candidate => candidate.y).sort((a, b) => a - b)
+      const last = heights.length - 1
+      const low = heights[Math.floor(last * 0.12)]
+      const high = heights[Math.ceil(last * 0.88)]
+      const halfHeight = Math.max(10, (high - low) * 0.5)
+      const targetY = (low + high) * 0.5 + bend * halfHeight
+
+      let best
+      let bestScore = -Infinity
+      for (const candidate of band) {
+        const progress = (candidate.distance - start) / span
+        if (highlights.some(hub => Math.hypot(candidate.x - hub.x, candidate.y - hub.y) < minSpacing)) continue
+        const yOffset = Math.abs(candidate.y - targetY) / halfHeight
+        const score = candidate.preference - 1.35 * Math.abs(progress - anchor.target) - 1.9 * yOffset
+        if (score > bestScore) {
+          best = candidate
+          bestScore = score
+        }
+      }
+      if (!best) continue
+      highlights.push(best)
+      styles.setXYZ(best.index, anchor.size, anchor.opacity, 2)
+    }
+    supportingWings.push({ candidates, count: THREE.MathUtils.clamp(Math.round(span / 80), 1, 5) })
+  }
+
+  // Fill the remaining open areas after reserving the main focal points on both wings.
+  for (const { candidates, count } of supportingWings) {
+    addSupportingHighlights(candidates, highlights, styles, count, supportingSpacing)
+  }
 }
 
 function disposeNeuralField(field) {
@@ -827,13 +969,14 @@ const NeuralLineShader = {
       lineCol = mix(lineCol, mix(uMidColor, signalHot, vSignalHeat), 0.72 * trail);
       lineCol = mix(lineCol, mix(uBaseColor, uMidColor, 0.55 + 0.45 * vSignalHeat), 0.40 * afterglow);
       alphaCap = mix(mix(alphaCap, 0.45, min(afterglow, 1.0)), 0.74, min(trail, 1.0));
-      float outAlpha = clamp(alphaMask * depthOpacity * restBoost * vLineBreath * (1.0 + 4.2 * trail + 1.6 * afterglow), 0.0, alphaCap);
       #else
       lineCol = mix(lineCol, mix(uMidColor, uHotColor, vSignalHeat), 0.75 * trail);
       lineCol = mix(lineCol, mix(uBaseColor, uMidColor, 0.55 + 0.45 * vSignalHeat), 0.40 * afterglow);
       alphaCap = mix(mix(alphaCap, 0.46, min(afterglow, 1.0)), 0.76, min(trail, 1.0));
-      float outAlpha = clamp(alphaMask * depthOpacity * restBoost * vLineBreath * (1.0 + 4.2 * trail + 1.6 * afterglow), 0.0, alphaCap);
       #endif
+      float restingVisibility = mix(0.76, 0.96, smoothstep(0.06, 0.88, depth01));
+      float lineVisibility = restingVisibility + 4.2 * trail + 1.6 * afterglow;
+      float outAlpha = clamp(alphaMask * depthOpacity * restBoost * vLineBreath * lineVisibility, 0.0, alphaCap);
       if (outAlpha <= 0.001) discard;
       gl_FragColor = vec4(lineCol, outAlpha);
     }
@@ -941,7 +1084,7 @@ const NeuralPointShader = {
         float persp = clamp(8.0 / max(-view.z, 1e-4), 0.75, 1.25);
         // aPointStyle.x = size in quarter pixels with the heat in its fraction; .y = brightness.
         float sizeCode = aPointStyle.x;
-        float signalCss = floor(sizeCode) * 0.25 * nodeScale * persp * mix(0.80, 1.10, depth01);
+      float signalCss = floor(sizeCode) * 0.25 * nodeScale * persp * mix(0.80, 1.10, depth01);
         vHeat = clamp(fract(sizeCode) / 0.99, 0.0, 1.0);
         vDepth01 = depth01;
         vTwinkle = 1.0;
@@ -1054,8 +1197,8 @@ const NeuralPointShader = {
       vDepth01 = depth01;
 
       vAlpha = aPointStyle.y * glowIntensity * depthCue * flowPocketVisibility() * pocketMask * strandYield;
-      if (vTier < -0.5) vAlpha *= mix(0.28, 0.56, depth01);
-      else if (vTier <= 0.5) vAlpha *= mix(0.38, 0.76, depth01);
+      if (vTier < -0.5) vAlpha *= mix(0.23, 0.51, depth01);
+      else if (vTier <= 0.5) vAlpha *= mix(0.34, 0.74, depth01);
       else if (vTier <= 1.5) vAlpha *= mix(0.56, 0.98, smoothstep(0.30, 0.95, depth01));
       else vAlpha *= mix(1.10, 1.85, smoothstep(0.36, 0.95, depth01));
       vAlpha *= depthBrightX;
@@ -1355,6 +1498,7 @@ const NeuralHazeShader = {
       if (lensMask <= 0.001) discard;
       float falloff = exp(-8.5 * r2) * (1.0 - smoothstep(0.05, 0.25, r2));
       gl_FragColor = vec4(uHazeColor, min(vAlpha * falloff * lensMask, uHazeAlphaCap));
+      #include <colorspace_fragment>
     }
   `,
 }
@@ -1433,7 +1577,7 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
   nodeScale = 1.0,
   innerFade = 0.04,
 }) {
-  const { viewport, scene, gl, size: canvasSize } = useThree()
+  const { viewport, scene, gl, camera, size: canvasSize } = useThree()
   const flowTrigUniform = useContext(FlowTrigContext)
   const timeUniform = useContext(NeuralTimeContext)
   const prefersReducedMotion = useSyncExternalStore(
@@ -1454,8 +1598,8 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
   const isViolet = neuralBaseColor === VIOLET_WIRE_CONFIG.neuralBaseColor
     && neuralMidColor === VIOLET_WIRE_CONFIG.neuralMidColor
     && neuralHotColor === VIOLET_WIRE_CONFIG.neuralHotColor
-  const neuralHazeScale = themeConfig.neuralHazeScale ?? 0.22
-  const neuralHazeAlphaCap = themeConfig.neuralHazeAlphaCap ?? 0.009
+  const neuralHazeScale = themeConfig.neuralHazeScale ?? 0.30
+  const neuralHazeAlphaCap = themeConfig.neuralHazeAlphaCap ?? 0.012
   const neuralLineScale = themeConfig.neuralLineScale ?? 0.66
   const neuralPointScale = themeConfig.neuralPointScale ?? 0.68
 
@@ -1476,6 +1620,7 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
   const leftTransformKey = buildTransformKey(leftConfig)
   const rightTransformKey = buildTransformKey(rightConfig)
   const vpWidth = viewport.width
+  const { width: canvasWidth, height: canvasHeight } = canvasSize
 
   // 1. Generate left wing independently (nodeScale & innerFade are uniform-only!)
   const leftFieldData = useMemo(() => {
@@ -1523,6 +1668,7 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
 
     const mergedLinesGeo = mergeTransformedGeometries(leftField.linesGeo, matLeft, rightField.linesGeo, matRight)
     const mergedPointsGeo = mergeTransformedGeometries(leftField.pointsGeo, matLeft, rightField.pointsGeo, matRight)
+    arrangeHubHighlights(mergedPointsGeo, camera, canvasWidth, canvasHeight, [leftFlowAxis, rightFlowAxis])
     const mergedHazeGeo = mergeTransformedGeometries(leftField.hazeGeo, matLeft, rightField.hazeGeo, matRight)
     const mergeDt = performance.now() - mergeStarted
 
@@ -1550,7 +1696,7 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
       },
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [leftFieldData, rightFieldData, vpWidth, leftKey, rightKey, leftTransformKey, rightTransformKey])
+  }, [leftFieldData, rightFieldData, vpWidth, leftKey, rightKey, leftTransformKey, rightTransformKey, camera, canvasWidth, canvasHeight])
 
   useEffect(() => () => disposeNeuralField(mergedGeometries), [mergedGeometries])
 
@@ -1761,14 +1907,15 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
         hazeMat,
       }
     }
+    const hazeStrength = 0.64 * neuralHazeScale
     hazeMat.uniforms.uHazeGlowPair.value.set(
-      Math.min(0.40, leftGlow * 0.28 * neuralHazeScale),
-      Math.min(0.40, rightGlow * 0.28 * neuralHazeScale)
+      Math.min(0.40, leftGlow * hazeStrength),
+      Math.min(0.40, rightGlow * hazeStrength)
     )
     if (neuralHazeColor) {
       hazeMat.uniforms.uHazeColor.value.set(neuralHazeColor)
     } else {
-      hazeMat.uniforms.uHazeColor.value.copy(rampBase).multiplyScalar(0.35)
+      hazeMat.uniforms.uHazeColor.value.copy(rampBase).lerp(rampMid, 0.18).multiplyScalar(0.60)
     }
     hazeMat.uniforms.uHazeAlphaCap.value = neuralHazeAlphaCap
     hazeMat.uniforms.uNodeScalePair.value.set(leftNS, rightNS)
