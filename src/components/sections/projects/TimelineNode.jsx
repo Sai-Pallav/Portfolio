@@ -1,7 +1,8 @@
-import { memo, useEffect } from "react";
+import { memo, useEffect, useId } from "react";
 import { motion, useTransform, useMotionValue, animate } from "framer-motion";
 
 const TimelineNode = memo(function TimelineNode({ scrollYProgress, hasAwakened }) {
+  const uid = useId().replace(/:/g, "");
   // Always call useMotionValue unconditionally to satisfy the Rules of Hooks
   const fallback = useMotionValue(0.5);
   const progress = scrollYProgress || fallback;
@@ -85,53 +86,88 @@ const TimelineNode = memo(function TimelineNode({ scrollYProgress, hasAwakened }
 
       {/* 2. Outer Ring: Thin precision dashed ring */}
       <motion.div
-        className="absolute inset-0 rounded-full"
+        className="absolute inset-0"
         initial={{ opacity: 0, scale: 0.85 }}
-        animate={hasAwakened ? { opacity: 1 } : { opacity: 0 }}
+        animate={hasAwakened ? { opacity: 1, scale: 1 } : { opacity: 0, scale: 0.85 }}
         transition={{ duration: 0.4 }}
       >
-        <div className="w-full h-full outer-dashed-ring">
-          <div
-            className="w-full h-full rounded-full border border-dashed border-[var(--accent)]/35"
-          />
-        </div>
+        <svg className="w-12 h-12 overflow-visible block" viewBox="0 0 48 48">
+          <g className="outer-dashed-ring" style={{ transformOrigin: "24px 24px" }}>
+            <circle
+              cx="24"
+              cy="24"
+              r="23.5"
+              fill="none"
+              stroke="var(--accent)"
+              strokeOpacity="0.35"
+              strokeWidth="1"
+              strokeDasharray="3 3"
+            />
+          </g>
+        </svg>
       </motion.div>
 
       {/* 3. Middle Ring: Soft translucent glass-like ring with slight blur */}
       <motion.div
-        className="absolute inset-2 rounded-full border bg-white/[0.02] backdrop-blur-[2px] border-white/[0.08] shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)]"
+        className="absolute inset-2 rounded-full bg-white/[0.02] backdrop-blur-[2px]"
         initial={{ opacity: 0, scale: 0.85 }}
-        animate={hasAwakened ? { opacity: 1 } : { opacity: 0 }}
+        animate={hasAwakened ? { opacity: 1, scale: 1 } : { opacity: 0, scale: 0.85 }}
         transition={{ duration: 0.4 }}
-      />
+      >
+        <svg className="w-full h-full overflow-visible block" viewBox="0 0 32 32">
+          <circle
+            cx="16"
+            cy="16"
+            r="15.5"
+            fill="none"
+            stroke="rgba(255, 255, 255, 0.1)"
+            strokeWidth="1"
+          />
+        </svg>
+      </motion.div>
 
       {/* 4. Core: Bright violet center, sharp focus point, breathing idle state */}
-      <div className="relative w-5 h-5">
+      <motion.div
+        className="absolute inset-0 flex items-center justify-center"
+        initial={{ scale: 0.85, opacity: 0 }}
+        animate={hasAwakened ? { scale: 1, opacity: 1 } : { scale: 0.85, opacity: 0 }}
+        transition={{ duration: 0.3 }}
+      >
         {/* Breathing glow overlay behind the core (GPU-composited blur) */}
-        <motion.div
-          className="absolute inset-0 rounded-full bg-[var(--accent)] blur-[4px] core-glow"
-          initial={{ opacity: 0 }}
-          animate={hasAwakened ? { opacity: 1 } : { opacity: 0 }}
-          transition={{ duration: 0.3 }}
+        <div
+          className="absolute w-5 h-5 rounded-full bg-[var(--accent)] blur-[4px] core-glow"
           style={{ pointerEvents: "none" }}
         />
 
-        <motion.div
-          className="relative w-full h-full rounded-full bg-gradient-to-br from-[var(--accent)] to-[var(--accent-hover)] core-pin"
-          initial={{ scale: 0.85, opacity: 0 }}
-          animate={hasAwakened ? { scale: 1, opacity: 1 } : { scale: 0.85, opacity: 0 }}
-          transition={{ duration: 0.3 }}
-          style={{
-            border: "1.5px solid rgba(255, 255, 255, 0.55)",
-            boxShadow: "0 0 8px var(--accent-dim)",
-          }}
-        >
-          {/* Specular high-contrast center pin dot */}
-          <div
-            className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-2 h-2 rounded-full bg-white shadow-[0_0_4px_#ffffff]"
-          />
-        </motion.div>
-      </div>
+        <svg className="relative w-12 h-12 overflow-visible block" viewBox="0 0 48 48">
+          <defs>
+            <linearGradient id={`node-grad-${uid}`} x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="var(--accent)" />
+              <stop offset="100%" stopColor="var(--accent-hover)" />
+            </linearGradient>
+            <filter id={`node-dot-glow-${uid}`} x="-100%" y="-100%" width="300%" height="300%">
+              <feDropShadow dx="0" dy="0" stdDeviation="1.6" floodColor="#ffffff" floodOpacity="0.9" />
+            </filter>
+          </defs>
+          <g className="core-pin" style={{ transformOrigin: "24px 24px" }}>
+            <circle
+              cx="24"
+              cy="24"
+              r="9.5"
+              fill={`url(#node-grad-${uid})`}
+              stroke="rgba(255, 255, 255, 0.55)"
+              strokeWidth="1"
+            />
+            <circle
+              cx="24"
+              cy="24"
+              r="4"
+              fill="#ffffff"
+              filter={`url(#node-dot-glow-${uid})`}
+            />
+          </g>
+        </svg>
+      </motion.div>
 
       {/* 5. Energy Ripple (Single-shot wave expanding outward on wake-up) */}
       {hasAwakened && (

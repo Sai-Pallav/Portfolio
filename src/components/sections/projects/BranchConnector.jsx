@@ -33,7 +33,7 @@ const BranchConnector = memo(function BranchConnector({ isLeft }) {
                 filter: drop-shadow(0 0 2px var(--accent));
               }
               .endpoint-circle {
-                r: 2.5px;
+                r: 1.5px;
                 opacity: 0.9;
                 filter: drop-shadow(0 0 3px var(--accent));
               }
@@ -66,7 +66,7 @@ const BranchConnector = memo(function BranchConnector({ isLeft }) {
 
         {/* Layer 3: Connection Endpoint Circle at Card Edge */}
         <circle
-          cx={isLeft ? 0 : BRANCH_WIDTH}
+          cx={isLeft ? -0.5 : BRANCH_WIDTH + 0.5}
           cy="3"
           fill="var(--accent)"
           className="endpoint-circle"

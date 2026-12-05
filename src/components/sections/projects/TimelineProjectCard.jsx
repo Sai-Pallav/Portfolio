@@ -2,10 +2,21 @@ import { memo } from "react";
 
 const TimelineProjectCard = memo(function TimelineProjectCard({ project, index, isLeft }) {
   return (
-    <div className="relative group/card">
+    <div className="relative group/card transition-transform duration-[450ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-1">
+      {/* Connection port indicator (outside overflow-hidden and card border so it centers cleanly on the card edge) */}
+      <div
+        className={`absolute top-1/2 -translate-y-1/2 w-1 h-12 rounded-full z-20 pointer-events-none transition-all duration-250 border border-[var(--accent)]/30 ${isLeft ? "-right-[1.5px]" : "-left-[1.5px]"
+          }`}
+        style={{
+          background: "linear-gradient(to bottom, var(--accent), var(--accent-hover))",
+          boxShadow: "inset 0 1px 1px rgba(255, 255, 255, 0.3)",
+        }}
+        aria-hidden="true"
+      />
+
       {/* Card container */}
       <div
-        className="relative rounded-[22px] border border-b-0 overflow-hidden transition-all duration-[450ms] ease-[cubic-bezier(0.22,1,0.36,1)] shadow-[0_12px_36px_-6px_rgba(0,0,0,0.65)] hover:shadow-[0_24px_55px_-10px_rgba(0,0,0,0.85)] hover:-translate-y-1"
+        className="relative rounded-[22px] border border-b-0 overflow-hidden transition-shadow duration-[450ms] ease-[cubic-bezier(0.22,1,0.36,1)] shadow-[0_12px_36px_-6px_rgba(0,0,0,0.65)] hover:shadow-[0_24px_55px_-10px_rgba(0,0,0,0.85)]"
         style={{
           background: `
             radial-gradient(ellipse 110% 70% at 0% 0%, color-mix(in srgb, var(--accent) 18%, transparent) 0%, color-mix(in srgb, var(--accent-secondary, var(--accent)) 8%, transparent) 45%, transparent 100%),
@@ -24,17 +35,6 @@ const TimelineProjectCard = memo(function TimelineProjectCard({ project, index, 
         <div
           className="absolute top-0 left-0 right-0 h-px pointer-events-none"
           style={{ background: 'linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--text-primary) 14%, transparent) 10%, color-mix(in srgb, var(--text-primary) 4%, transparent) 55%, transparent 100%)' }}
-          aria-hidden="true"
-        />
-
-        {/* Connection port indicator */}
-        <div
-          className={`absolute top-1/2 -translate-y-1/2 w-2 h-7 rounded-full z-10 transition-all duration-250 border border-[var(--accent)]/30 ${isLeft ? "-right-1" : "-left-1"
-            }`}
-          style={{
-            background: "linear-gradient(to bottom, var(--accent), var(--accent-hover))",
-            boxShadow: "inset 0 1px 1px rgba(255, 255, 255, 0.3)",
-          }}
           aria-hidden="true"
         />
 

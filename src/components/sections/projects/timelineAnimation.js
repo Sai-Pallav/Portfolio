@@ -6,7 +6,7 @@ export const TIMELINE_ANIM = {
   BRANCH_DRAW_DURATION: 1.1,
   CARD_REVEAL_DURATION: 0.85,
   CARD_GAP: 0.12,
-  HEADER_SPACING: 150,
+  HEADER_SPACING: 90,
   ITEM_GAP: 1000,
   CARD_CENTER_Y: 200,
   LINE_DRAW_EASE: [0.25, 0.1, 0.25, 1],
@@ -16,7 +16,8 @@ export const TIMELINE_ANIM = {
 };
 
 export function getTimelineHeight(totalProjects) {
-  return TIMELINE_ANIM.HEADER_SPACING + totalProjects * TIMELINE_ANIM.ITEM_GAP;
+  if (totalProjects <= 0) return 0;
+  return TIMELINE_ANIM.HEADER_SPACING + (totalProjects - 1) * TIMELINE_ANIM.ITEM_GAP + 800;
 }
 
 /** 0–1 progress along the vertical line where this project's branch junction sits */
@@ -30,8 +31,8 @@ export function getDesktopJunctionProgress(index, totalProjects) {
 /** Estimated junction progress for mobile stacked layout */
 export function getMobileJunctionProgress(index, totalProjects) {
   const CARD_EST = 380;
-  const GAP = 192;
-  const PAD = 32;
+  const GAP = 112;
+  const PAD = 24;
   const totalHeight = PAD * 2 + totalProjects * CARD_EST + (totalProjects - 1) * GAP;
   const junctionY = PAD + index * (CARD_EST + GAP) + CARD_EST / 2;
   return junctionY / totalHeight;

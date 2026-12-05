@@ -92,7 +92,7 @@ const MobileTimelineCard = memo(function MobileTimelineCard({
         onClick={() => {
           cardRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
         }}
-        className="absolute left-[10px] top-1/2 -translate-x-1/2 -translate-y-1/2 z-20 pointer-events-auto cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:ring-offset-2 focus:ring-offset-black rounded-full transition-transform hover:scale-110 active:scale-95"
+        className="absolute left-[11px] top-1/2 -translate-x-1/2 -translate-y-1/2 z-20 flex items-center justify-center pointer-events-auto cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:ring-offset-2 focus:ring-offset-black rounded-full transition-transform hover:scale-110 active:scale-95"
         aria-label={`Scroll to ${project.title}`}
       >
         <TimelineNode scrollYProgress={scrollYProgress} hasAwakened={hasAwakened} />
@@ -100,9 +100,9 @@ const MobileTimelineCard = memo(function MobileTimelineCard({
 
       {/* Branch connector with viewport entrance animation */}
       <motion.div
-        className="absolute left-[10px] top-1/2 -translate-y-1/2 pointer-events-none z-10"
+        className="absolute left-[11px] top-1/2 -translate-y-1/2 pointer-events-none z-10"
         style={{
-          width: "28px",
+          width: "29px",
           height: "4px",
           originX: 0,
         }}
@@ -116,14 +116,14 @@ const MobileTimelineCard = memo(function MobileTimelineCard({
         aria-hidden="true"
       >
         <svg
-          style={{ width: "28px", height: "4px", overflow: "visible", display: "block" }}
-          viewBox="0 0 28 4"
+          style={{ width: "29px", height: "4px", overflow: "visible", display: "block" }}
+          viewBox="0 0 29 4"
           preserveAspectRatio="none"
         >
           <line
             x1="0"
             y1="2"
-            x2="28"
+            x2="29"
             y2="2"
             stroke="var(--accent)"
             strokeWidth="2"
@@ -144,6 +144,16 @@ const MobileTimelineCard = memo(function MobileTimelineCard({
           ease: [0.16, 1, 0.3, 1],
         }}
       >
+        {/* Connection edge accent line (outside overflow-hidden and card border so it centers cleanly on the card edge) */}
+        <div
+          className="absolute top-1/2 -translate-y-1/2 -left-[1.5px] w-1 h-10 rounded-full z-20 pointer-events-none border border-[var(--accent)]/30 transition-all duration-250"
+          style={{
+            background: "linear-gradient(to bottom, var(--accent), var(--accent-hover))",
+            boxShadow: "inset 0 1px 1px rgba(255, 255, 255, 0.3)",
+          }}
+          aria-hidden="true"
+        />
+
         <div
           className="relative rounded-[20px] border border-b-0 overflow-hidden transition-all duration-250 shadow-[0_12px_36px_-6px_rgba(0,0,0,0.65)] hover:shadow-[0_24px_55px_-10px_rgba(0,0,0,0.85)]"
           style={{
@@ -161,19 +171,10 @@ const MobileTimelineCard = memo(function MobileTimelineCard({
           }}
         >
           {/* Directional top-left rim highlight */}
-          <div 
+          <div
             className="absolute top-0 left-0 right-0 h-px pointer-events-none"
             style={{ background: 'linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--text-primary) 14%, transparent) 10%, color-mix(in srgb, var(--text-primary) 4%, transparent) 55%, transparent 100%)' }}
             aria-hidden="true"
-          />
-
-          {/* Connection edge accent line */}
-          <div
-            className="absolute top-1/2 -translate-y-1/2 -left-1 w-2 h-6 rounded-full z-10 border border-[var(--accent)]/30 transition-all duration-250"
-            style={{
-              background: "linear-gradient(to bottom, var(--accent), var(--accent-hover))",
-              boxShadow: "inset 0 1px 1px rgba(255, 255, 255, 0.3)",
-            }}
           />
 
           {/* Category badge */}
@@ -238,7 +239,7 @@ const MobileTimelineCard = memo(function MobileTimelineCard({
               }}
             />
             {/* Smooth image-to-content transition with extended opaque bottom to eliminate subpixel seam bleed */}
-            <div 
+            <div
               className="absolute inset-x-0 top-0 -bottom-1 pointer-events-none z-10"
               style={{
                 background: 'linear-gradient(to bottom, transparent 35%, color-mix(in srgb, var(--bg-surface) 40%, transparent) 65%, color-mix(in srgb, var(--bg-surface) 78%, #000) 88%, color-mix(in srgb, var(--bg-surface) 78%, #000) 100%)',
@@ -264,7 +265,7 @@ const MobileTimelineCard = memo(function MobileTimelineCard({
             )}
           </div>
 
-          <div 
+          <div
             className="p-4 relative z-10 -mt-px"
             style={{
               background: `
@@ -313,8 +314,8 @@ const MobileTimelineCard = memo(function MobileTimelineCard({
             </div>
 
             {/* Divider */}
-            <div 
-              className="h-[1px] w-full mb-4" 
+            <div
+              className="h-[1px] w-full mb-4"
               style={{ background: 'linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.08) 15%, rgba(255, 255, 255, 0.08) 85%, transparent 100%)' }}
             />
 

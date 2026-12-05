@@ -70,9 +70,8 @@ const TimelineItem = memo(function TimelineItem({
       >
         {/* Symmetrical Date Marker next to spine node (perfectly vertically centered with card center) */}
         <div
-          className={`absolute top-1/2 -translate-y-1/2 font-mono text-[10px] md:text-xs tracking-[0.25em] uppercase select-none transition-all duration-300 ease-out z-10 text-[var(--text-secondary)] opacity-0 pointer-events-none ${
-            isLeft ? "text-left" : "text-right"
-          }`}
+          className={`absolute top-1/2 -translate-y-1/2 font-mono text-[10px] md:text-xs tracking-[0.25em] uppercase select-none transition-all duration-300 ease-out z-10 text-[var(--text-secondary)] opacity-0 pointer-events-none ${isLeft ? "text-left" : "text-right"
+            }`}
           style={{
             width: "90px",
             ...(isLeft
@@ -89,7 +88,7 @@ const TimelineItem = memo(function TimelineItem({
           onClick={() => {
             itemRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
           }}
-          className="absolute top-1/2 z-30 -translate-y-1/2 -translate-x-1/2 pointer-events-auto cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:ring-offset-2 focus:ring-offset-black rounded-full transition-transform hover:scale-110 active:scale-95"
+          className="absolute top-1/2 z-30 -translate-y-1/2 -translate-x-1/2 flex items-center justify-center pointer-events-auto cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:ring-offset-2 focus:ring-offset-black rounded-full transition-transform hover:scale-110 active:scale-95"
           style={{
             ...(isLeft
               ? { left: `calc(100% + ${BRANCH_WIDTH}px)` }
@@ -124,7 +123,7 @@ const TimelineItem = memo(function TimelineItem({
 
         {/* Card with viewport entrance animation */}
         <motion.div
-          className="relative"
+          className="relative z-20"
           initial={isLinked ? false : { opacity: 0, y: 30, scale: 0.96 }}
           animate={hasAwakened ? { opacity: 1, y: 0, scale: 1 } : { opacity: 0, y: 30, scale: 0.96 }}
           transition={isLinked ? { duration: 0 } : {

@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef, memo } from "react";
-import { motion, useTransform, motionValue, useReducedMotion } from "framer-motion";
+import { motion, useTransform, useMotionValue, motionValue, useReducedMotion } from "framer-motion";
 // Removed PcbFragment import to clean up background circuit elements
 
 /* ─────────────────────────────────────────────────────────────
@@ -35,13 +35,16 @@ const DotGridLayer = memo(function DotGridLayer() {
 /* ─────────────────────────────────────────────────────────────
    MAIN COMPONENT
 ───────────────────────────────────────────────────────────── */
-function ProjectBackground({ scrollYProgress, activeCategory }) {
+function ProjectBackground({ activeCategory }) {
   const isReducedMotion = useReducedMotion();
   const [itemPositions, setItemPositions] = useState([]);
+  const [timelineBounds, setTimelineBounds] = useState(null);
   const [isMobileView, setIsMobileView] = useState(false);
   const cardsRef = useRef([]);
 
   const [focusValues, setFocusValues] = useState([]);
+  // Pixel Y offset (top of the 384px energy glow element) along #projects-timeline
+  const energyGlowY = useMotionValue(72 - 192);
 
   // Detect card positions in DOM relative to our parent section container
   useEffect(() => {
@@ -53,6 +56,15 @@ function ProjectBackground({ scrollYProgress, activeCategory }) {
       const mobileStatus = window.innerWidth < 768;
 
       setIsMobileView(mobileStatus);
+
+      const timelineEl = document.getElementById("projects-timeline");
+      if (timelineEl) {
+        const timelineRect = timelineEl.getBoundingClientRect();
+        setTimelineBounds({
+          top: timelineRect.top - sectionRect.top,
+          height: timelineRect.height,
+        });
+      }
 
       const cards = document.querySelectorAll(".group\\/item");
       cardsRef.current = Array.from(cards);
@@ -91,9 +103,17 @@ function ProjectBackground({ scrollYProgress, activeCategory }) {
     const timer = setTimeout(updatePositions, 300);
     window.addEventListener("resize", updatePositions);
 
+    const timelineEl = document.getElementById("projects-timeline");
+    let resizeObserver;
+    if (timelineEl && typeof ResizeObserver !== "undefined") {
+      resizeObserver = new ResizeObserver(updatePositions);
+      resizeObserver.observe(timelineEl);
+    }
+
     return () => {
       clearTimeout(timer);
       window.removeEventListener("resize", updatePositions);
+      if (resizeObserver) resizeObserver.disconnect();
     };
   }, [activeCategory, isMobileView]);
 
@@ -129,6 +149,17 @@ function ProjectBackground({ scrollYProgress, activeCategory }) {
         });
       }
 
+      // Track viewport center 1:1 along #projects-timeline from the start of the vertical line to its end
+      const timelineEl = document.getElementById("projects-timeline");
+      if (timelineEl) {
+        const rect = timelineEl.getBoundingClientRect();
+        const startY = 72;
+        const endY = Math.max(startY, rect.height - 120);
+        const viewportCenterInTimeline = centerY - rect.top;
+        const clampedCenterY = Math.min(endY, Math.max(startY, viewportCenterInTimeline));
+        energyGlowY.set(clampedCenterY - 192);
+      }
+
       ticking = false;
     };
 
@@ -147,10 +178,7 @@ function ProjectBackground({ scrollYProgress, activeCategory }) {
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", onScroll);
     };
-  }, [itemPositions, focusValues]);
-
-  // Map scroll progress directly to the center coordinates of the moving energy corridor pulse
-  const energyGlowY = useTransform(scrollYProgress || { get: () => 0 }, [0, 1], ["0%", "100%"]);
+  }, [itemPositions, focusValues, timelineBounds, energyGlowY]);
 
   return (
     <>
@@ -200,34 +228,46 @@ function ProjectBackground({ scrollYProgress, activeCategory }) {
       <DotGridLayer />
 
       {/* ─── Layer 2: Timeline Spine Corridor ─── */}
-      <div
-        className="absolute inset-y-0 -z-20 pointer-events-none overflow-hidden select-none bg-transparent"
-        style={{
-          left: isMobileView ? "10px" : "50%",
-          transform: isMobileView ? "none" : "translateX(-50%)",
-          width: isMobileView ? "20px" : "180px",
-        }}
-      >
-        {/* Soft spine gradient glow corridor */}
+      {timelineBounds && timelineBounds.height > 0 && (
         <div
-          className="absolute inset-0 w-full"
+          className="absolute -z-20 pointer-events-none overflow-hidden select-none bg-transparent"
           style={{
-            background: `linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 4.5%, transparent) 50%, transparent)`,
+            top: `${timelineBounds.top}px`,
+            height: `${timelineBounds.height}px`,
+            left: isMobileView ? "10px" : "50%",
+            transform: isMobileView ? "none" : "translateX(-50%)",
+            width: isMobileView ? "20px" : "180px",
+            maskImage:
+              "linear-gradient(to bottom, transparent 0px, black 48px, black calc(100% - 64px), transparent 100%)",
+            WebkitMaskImage:
+              "linear-gradient(to bottom, transparent 0px, black 48px, black calc(100% - 64px), transparent 100%)",
           }}
-        />
-
-        {/* Traveling energy node following viewport center */}
-        {!isReducedMotion && (
-          <motion.div
-            className="absolute left-1/2 -translate-x-1/2 w-48 h-96 pointer-events-none blur-[45px]"
+        >
+          {/* Soft spine gradient glow corridor */}
+          <div
+            className="absolute inset-0 w-full"
             style={{
-              top: energyGlowY,
-              transform: "translate(-50%, -50%)",
-              background: "radial-gradient(circle, color-mix(in srgb, var(--accent) 14%, transparent) 0%, transparent 70%)",
+              background: `linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 4.5%, transparent) 50%, transparent)`,
+              maskImage:
+                "linear-gradient(to bottom, transparent 0px, black 72px, black calc(100% - 120px), transparent 100%)",
+              WebkitMaskImage:
+                "linear-gradient(to bottom, transparent 0px, black 72px, black calc(100% - 120px), transparent 100%)",
             }}
           />
-        )}
-      </div>
+
+          {/* Traveling energy node following viewport center */}
+          {!isReducedMotion && (
+            <motion.div
+              className="absolute top-0 left-1/2 w-48 h-96 pointer-events-none blur-[45px]"
+              style={{
+                x: "-100%",
+                y: energyGlowY,
+                background: "radial-gradient(circle, color-mix(in srgb, var(--accent) 14%, transparent) 0%, transparent 70%)",
+              }}
+            />
+          )}
+        </div>
+      )}
 
       {/* ─── Layer 4: Static Focus Zone Lights ─── */}
       <div className="absolute inset-0 -z-25 pointer-events-none overflow-hidden select-none">

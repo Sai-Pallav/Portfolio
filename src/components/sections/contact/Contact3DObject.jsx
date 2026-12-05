@@ -321,7 +321,9 @@ const FresnelGlowMaterial = shaderMaterial(
      vec3 normal = normalize(vNormal); 
      vec3 viewDir = normalize(vViewPosition); 
      float fresnel = pow(1.0 - max(dot(normal, viewDir), 0.0), glowPower); 
-     float intensity = fresnel * glowIntensity; 
+     vec3 keyDirection = normalize(vec3(0.60, 0.76, 0.18));
+     float litArc = smoothstep(-0.70, 0.82, dot(normal, keyDirection));
+     float intensity = fresnel * glowIntensity * mix(0.48, 1.17, litArc);
      gl_FragColor = vec4(color, intensity); 
    }`
 )

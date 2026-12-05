@@ -11,15 +11,23 @@ import SideWireNetwork from './neuralWire/SideWireNetwork'
 import { WireframeConfigProvider } from './neuralWire/WireframeConfigContext'
 import WireframeController from './neuralWire/WireframeController'
 
-function subscribeDocumentVisibility(callback) {
-  if (typeof document === 'undefined') return () => { }
-  document.addEventListener('visibilitychange', callback)
-  return () => document.removeEventListener('visibilitychange', callback)
-}
+// Cluster centers, horizontal and vertical spread in percent, and particle count.
+const GLOBE_DUST = [
+  [15, 53, 5.8, 8.5, 7], [18, 61, 5.6, 8.1, 9], [22, 70, 7.1, 6.2, 13],
+  [33, 78, 8.7, 4.5, 15], [45, 81, 6.9, 4.2, 6],
+  [64, 22, 6.0, 3.9, 5], [72, 26, 5.2, 5.3, 8],
+].flatMap(([x, y, spreadX, spreadY, count], cluster) => Array.from({ length: count }, (_, index) => {
+  const angle = index * Math.PI * (3 - Math.sqrt(5)) + cluster * 0.71
+  const distance = Math.sqrt((index + 0.5) / count)
+  const left = x + Math.cos(angle) * distance * spreadX
+  const top = y + Math.sin(angle) * distance * spreadY
+  const variation = (index * 7 + cluster * 3) % 11
+  const radius = 0.85 + variation * 0.09
+  const opacity = 10 + variation * 2
+  return `radial-gradient(circle at ${left.toFixed(2)}% ${top.toFixed(2)}%, rgb(224 230 255 / ${opacity}%), transparent ${radius.toFixed(2)}px)`
+})).join(', ')
 
-function getDocumentHidden() {
-  return typeof document !== 'undefined' ? document.hidden : false
-}
+const GLOBE_BACKGROUND_SHADOW = 'radial-gradient(ellipse 28% 27% at 50% 50%, rgb(6 7 12 / 78%) 28%, rgb(6 7 12 / 34%) 72%, transparent)'
 
 function subscribeReducedMotion(callback) {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => { }
@@ -45,18 +53,11 @@ export default memo(function ContactSection() {
 
   // Optimization: Tracks viewport intersection to toggle canvas & SVG animation state
   const isInViewRepeat = useInView(sectionRef, { margin: '200px 0px' })
-  const isDocumentHidden = useSyncExternalStore(
-    subscribeDocumentVisibility,
-    getDocumentHidden,
-    getServerSnapshotFalse
-  )
   const shouldReduceMotion = useSyncExternalStore(
     subscribeReducedMotion,
     getReducedMotion,
     getServerSnapshotFalse
   )
-  const isAtmosphereActive = isInViewRepeat && !isDocumentHidden && !shouldReduceMotion
-
   // Master Orchestration Timeline
   // Sequence: idle (0-2s) -> Left PCB pulse (2.0s-4.4s) -> Form lights up 1st (4.4s) -> Middle PCB lights up 2nd (4.8s) -> Right End PCB lights up 3rd (5.2s)
   const [orchestrationStage, setOrchestrationStage] = useState('idle')
@@ -232,37 +233,10 @@ export default memo(function ContactSection() {
               {/* Globe Container */}
               <div className="flex items-center justify-center relative z-20">
                 <div id="contact-globe-inner" ref={globeContainerRef} className="relative w-[300px] h-[300px] md:w-[380px] md:h-[380px] lg:w-[460px] lg:h-[460px] overflow-visible flex items-center justify-center pointer-events-none z-10">
-                  {/* Zone B: Globe Environment (Soft localized outer halo, softened edge & controlled spread) */}
-                  <div
-                    className="absolute w-[280px] h-[280px] md:w-[350px] md:h-[350px] lg:w-[410px] lg:h-[410px] rounded-full blur-[48px] pointer-events-none -z-10 transition-transform duration-700 ease-out"
-                    style={{
-                      background: 'radial-gradient(ellipse 60% 55% at 50% 50%, color-mix(in srgb, var(--accent) 10%, #060812) 0%, color-mix(in srgb, var(--accent) 2.5%, transparent) 40%, transparent 58%)',
-                      animationName: shouldReduceMotion ? 'none' : 'globeAtmosphereBreathe',
-                      animationDuration: '27.7s',
-                      animationTimingFunction: 'ease-in-out',
-                      animationIterationCount: 'infinite',
-                      animationPlayState: isAtmosphereActive ? 'running' : 'paused',
-                      opacity: contactSystemState === 'transmit' ? 'calc(var(--ambient-intensity, 1.0) * 0.28)' : 'calc(var(--ambient-intensity, 1.0) * 0.13)',
-                      transform: contactSystemState === 'transmit' ? 'scale(1.15) translateZ(0)' : 'scale(1) translateZ(0)',
-                      willChange: 'opacity, transform'
-                    }}
-                  />
-                  {/* Zone A: Globe Core (Strong crisp localized core illumination) */}
-                  <div
-                    className="absolute w-[180px] h-[180px] md:w-[240px] md:h-[240px] lg:w-[295px] lg:h-[295px] rounded-full blur-[32px] pointer-events-none -z-10 transition-transform duration-700 ease-out"
-                    style={{
-                      background: 'radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--accent) 65%, transparent) 0%, color-mix(in srgb, var(--accent) 20%, transparent) 32%, transparent 56%)',
-                      animationName: shouldReduceMotion ? 'none' : 'globeAtmosphereBreathe',
-                      animationDuration: '18.3s',
-                      animationTimingFunction: 'ease-in-out',
-                      animationIterationCount: 'infinite',
-                      animationDelay: '-9.15s',
-                      animationPlayState: isAtmosphereActive ? 'running' : 'paused',
-                      opacity: contactSystemState === 'transmit' ? 'calc(var(--ambient-intensity, 1.0) * 0.40)' : 'calc(var(--ambient-intensity, 1.0) * 0.20)',
-                      transform: contactSystemState === 'transmit' ? 'scale(1.2) translateZ(0)' : 'scale(1) translateZ(0)',
-                      willChange: 'opacity, transform'
-                    }}
-                  />
+                  <div aria-hidden="true" data-globe-backdrop className="pointer-events-none absolute inset-0 -z-10 select-none">
+                    <div className="absolute inset-0" style={{ background: GLOBE_BACKGROUND_SHADOW }} />
+                    <div className="absolute inset-0 opacity-80 md:opacity-100" style={{ backgroundImage: GLOBE_DUST }} />
+                  </div>
                   <Contact3DObject isInView={isInViewRepeat} contactSystemState={contactSystemState} />
                 </div>
               </div>

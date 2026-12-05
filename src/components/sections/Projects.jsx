@@ -1,5 +1,5 @@
-import { useRef, useEffect, useState, useMemo, memo } from "react";
-import { motion, useReducedMotion, useScroll, useMotionValue, animate, useInView } from "framer-motion";
+import { useRef, useEffect, useLayoutEffect, useState, useMemo, memo } from "react";
+import { motion, useReducedMotion, useMotionValue, animate, useInView } from "framer-motion";
 import { projects } from "@/data/projects";
 import { personal } from "@/data/personal.jsx";
 import SocialIcon from "@/components/ui/SocialIcon";
@@ -37,6 +37,13 @@ const Projects = memo(function Projects() {
 
   const [activeCategory, setActiveCategory] = useState("all");
   const [linkedProject, setLinkedProject] = useState(getLinkedProject);
+  const tabRefs = useRef({});
+  const tabTrackRef = useRef(null);
+  const activeCategoryRef = useRef(activeCategory);
+  const hasMeasuredTabRef = useRef(false);
+  const indicatorX = useMotionValue(0);
+  const indicatorWidth = useMotionValue(0);
+  const indicatorOpacity = useMotionValue(0);
 
   useEffect(() => {
     function followProjectLink() {
@@ -63,7 +70,15 @@ const Projects = memo(function Projects() {
     return () => window.cancelAnimationFrame(frame);
   }, [linkedProject]);
 
+  const lineProgress = useMotionValue(0);
+  const mobileLineProgress = useMotionValue(0);
+
   function selectCategory(category) {
+    if (category === activeCategory) return;
+    if (!prefersReducedMotion) {
+      lineProgress.set(0);
+      mobileLineProgress.set(0);
+    }
     if (linkedProject && category !== "all" && category !== linkedProject.category) {
       window.history.replaceState(window.history.state, "", "#projects");
       setLinkedProject(undefined);
@@ -75,9 +90,6 @@ const Projects = memo(function Projects() {
     if (activeCategory === "all") return projects;
     return projects.filter((p) => p.category === activeCategory);
   }, [activeCategory]);
-
-  const lineProgress = useMotionValue(0);
-  const mobileLineProgress = useMotionValue(0);
 
   useEffect(() => {
     if (prefersReducedMotion) {
@@ -116,12 +128,6 @@ const Projects = memo(function Projects() {
   }, [timelineInView, mobileLineProgress, prefersReducedMotion, activeCategory]);
 
 
-  // Scroll tracking to drift background layers
-  const { scrollYProgress } = useScroll({
-    target: sectionRef,
-    offset: ["start end", "end start"],
-  });
-
   useEffect(() => {
     let resizeTimer;
     const check = () => {
@@ -138,13 +144,66 @@ const Projects = memo(function Projects() {
     };
   }, []);
 
-  const timelineHeight = getTimelineHeight(filteredProjects.length);
+  useLayoutEffect(() => {
+    activeCategoryRef.current = activeCategory;
+    const activeEl = tabRefs.current[activeCategory];
+    if (!activeEl) return;
 
-  const stats = useMemo(() => [
-    { value: projects.length, label: 'Projects' },
-    { value: projects.filter(p => p.featured).length, label: 'Featured' },
-    { value: new Set(projects.flatMap(p => p.tags)).size + '+', label: 'Technologies' },
-  ], []);
+    const targetX = activeEl.offsetLeft;
+    const targetWidth = activeEl.offsetWidth;
+
+    if (prefersReducedMotion || !hasMeasuredTabRef.current) {
+      indicatorX.set(targetX);
+      indicatorWidth.set(targetWidth);
+      indicatorOpacity.set(1);
+      hasMeasuredTabRef.current = true;
+      return;
+    }
+
+    const transition = {
+      type: "spring",
+      stiffness: 240,
+      damping: 28,
+      mass: 0.75,
+    };
+    const controlsX = animate(indicatorX, targetX, transition);
+    const controlsW = animate(indicatorWidth, targetWidth, transition);
+    return () => {
+      controlsX.stop();
+      controlsW.stop();
+    };
+  }, [activeCategory, prefersReducedMotion, indicatorX, indicatorWidth, indicatorOpacity]);
+
+  useEffect(() => {
+    const snapIndicator = () => {
+      const activeEl = tabRefs.current[activeCategoryRef.current];
+      if (!activeEl) return;
+      indicatorX.set(activeEl.offsetLeft);
+      indicatorWidth.set(activeEl.offsetWidth);
+      indicatorOpacity.set(1);
+    };
+
+    window.addEventListener("resize", snapIndicator);
+    let isFirstResize = true;
+    let resizeObserver;
+    if (tabTrackRef.current && typeof ResizeObserver !== "undefined") {
+      resizeObserver = new ResizeObserver(() => {
+        if (isFirstResize) {
+          isFirstResize = false;
+          return;
+        }
+        snapIndicator();
+      });
+      resizeObserver.observe(tabTrackRef.current);
+    }
+
+    return () => {
+      window.removeEventListener("resize", snapIndicator);
+      if (resizeObserver) resizeObserver.disconnect();
+    };
+  }, [indicatorX, indicatorWidth, indicatorOpacity]);
+
+  const timelineHeight = getTimelineHeight(filteredProjects.length);
 
   return (
     <section
@@ -154,14 +213,14 @@ const Projects = memo(function Projects() {
       aria-labelledby="projects-heading"
     >
       {/* ─── Background Layers ─── */}
-      <ProjectBackground scrollYProgress={scrollYProgress} activeCategory={activeCategory} />
+      <ProjectBackground activeCategory={activeCategory} />
 
       {/* ─── Section Header ─── */}
-      <div className="max-w-7xl mx-auto px-6 pt-28 md:pt-32 pb-8 text-center animate-fade-in">
+      <div className="max-w-7xl mx-auto px-6 pt-24 md:pt-28 text-center animate-fade-in">
 
         <h2
           id="projects-heading"
-          className="font-heading text-5xl md:text-6xl lg:text-7xl font-bold mb-6 tracking-tight"
+          className="font-heading text-5xl md:text-6xl lg:text-7xl font-bold mb-5 md:mb-6 tracking-tight"
         >
           <span className="bg-gradient-to-r from-primary via-accent to-accent-hover bg-clip-text text-transparent">
             Projects
@@ -178,73 +237,47 @@ const Projects = memo(function Projects() {
           A cinematic journey through innovative solutions and technical
           challenges
         </p>
-
-        {/* Stats Row Redesigned as Glassmorphic Cards */}
-        <div
-          className="flex flex-wrap items-center justify-center gap-4 mt-10"
-          role="group"
-          aria-label="Project statistics"
-        >
-          {stats.map((stat, i) => (
-            <div
-              key={i}
-              className="relative group px-6 py-4 rounded-xl border border-white/[0.04] transition-all duration-300 hover:border-[var(--accent)]/35 hover:bg-white/[0.03] hover:shadow-[0_8px_25px_-5px_rgba(0,0,0,0.5),_0_0_12px_var(--accent-dim)] min-w-[130px] text-center backdrop-blur-md overflow-hidden"
-              style={{
-                background: 'rgba(10, 10, 12, 0.45)',
-              }}
-            >
-              {/* Micro tech corners */}
-              <div className="absolute top-1.5 left-1.5 w-1.5 h-1.5 border-t border-l border-white/20 transition-colors duration-300 group-hover:border-[var(--accent)]" />
-              <div className="absolute bottom-1.5 right-1.5 w-1.5 h-1.5 border-b border-r border-white/20 transition-colors duration-300 group-hover:border-[var(--accent)]" />
-
-              <div
-                className="font-heading text-2xl md:text-3xl font-bold mb-0.5 transition-transform duration-300 group-hover:scale-105"
-                style={{
-                  color: 'var(--accent)',
-                }}
-              >
-                {stat.value}
-              </div>
-              <div
-                className="font-mono text-[9px] md:text-[10px] tracking-[0.15em] uppercase transition-colors duration-300 group-hover:text-white"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                {stat.label}
-              </div>
-            </div>
-          ))}
-        </div>
       </div>
 
       {/* Category Filter Tabs */}
-      <div className="flex justify-center items-center mt-12 mb-8 animate-fade-in">
+      <div className="flex justify-center items-center mt-8 md:mt-10 mb-6 md:mb-8 animate-fade-in">
         <div
-          className="inline-flex p-1 rounded-full border border-white/[0.05] backdrop-blur-md relative"
+          ref={tabTrackRef}
+          className="inline-flex items-center gap-1 p-1.5 rounded-full border border-white/[0.08] backdrop-blur-md relative shadow-[inset_0_1px_0_rgba(255,255,255,0.04),0_8px_24px_rgba(0,0,0,0.45)]"
           style={{
-            background: "rgba(10, 10, 11, 0.45)",
+            background: "rgba(12, 12, 15, 0.72)",
           }}
         >
+          <motion.div
+            aria-hidden="true"
+            className="absolute top-1.5 bottom-1.5 left-0 rounded-full z-0 pointer-events-none shadow-[0_2px_10px_rgba(0,0,0,0.3)]"
+            style={{
+              x: indicatorX,
+              width: indicatorWidth,
+              opacity: indicatorOpacity,
+              background: "var(--accent)",
+            }}
+          />
           {CATEGORIES.map((cat) => {
             const isActive = activeCategory === cat.id;
             return (
               <button
                 key={cat.id}
+                ref={(el) => {
+                  tabRefs.current[cat.id] = el;
+                }}
                 onClick={() => selectCategory(cat.id)}
-                className="relative px-4 py-2 font-mono text-[9px] md:text-[10px] tracking-[0.12em] uppercase rounded-full transition-colors duration-300 focus:outline-none focus:ring-1 focus:ring-[var(--accent)]/30 focus:ring-offset-1 focus:ring-offset-black z-10 text-[var(--text-secondary)] hover:text-white"
+                className={`relative px-5 py-2 font-mono font-bold text-[10px] md:text-[11px] tracking-[0.12em] uppercase rounded-full transition-colors duration-300 ease-out cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/40 focus-visible:ring-offset-1 focus-visible:ring-offset-black z-10 ${
+                  isActive
+                    ? ""
+                    : "text-[var(--text-secondary)] hover:text-white"
+                }`}
                 style={{
                   color: isActive ? "var(--accent-contrast)" : undefined,
+                  WebkitFontSmoothing: isActive ? "auto" : undefined,
+                  textShadow: isActive ? "0 0 0.45px currentColor" : undefined,
                 }}
               >
-                {isActive && (
-                  <motion.div
-                    layoutId="activeCategoryTab"
-                    className="absolute inset-0 rounded-full z-[-1]"
-                    style={{
-                      background: "var(--accent)",
-                    }}
-                    transition={{ type: "spring", stiffness: 380, damping: 30 }}
-                  />
-                )}
                 {cat.label}
               </button>
             );
@@ -253,7 +286,7 @@ const Projects = memo(function Projects() {
       </div>
 
       {/* ─── Timeline Container ─── */}
-      <div className="relative max-w-7xl mx-auto px-6" ref={containerRef}>
+      <div id="projects-timeline" className="relative max-w-7xl mx-auto px-6" ref={containerRef}>
         {isMobile ? (
           /* ─── Mobile: Single column with left spine ─── */
           <div className="relative">
@@ -263,7 +296,7 @@ const Projects = memo(function Projects() {
                 className="w-full h-full origin-top"
                 style={{
                   background:
-                    "linear-gradient(to bottom, transparent, var(--accent) 10%, var(--accent) 90%, transparent)",
+                    "linear-gradient(to bottom, transparent 0px, var(--accent) 64px, var(--accent) calc(100% - 80px), transparent 100%)",
                   opacity: 0.25,
                   scaleY: mobileLineProgress,
                 }}
@@ -271,7 +304,7 @@ const Projects = memo(function Projects() {
               />
             </div>
 
-            <div className="space-y-48 py-8">
+            <div className="space-y-28 py-6">
               {filteredProjects.map((project, i) => (
                 <MobileTimelineCard
                   key={`${activeCategory}-${project.id}`}
@@ -298,7 +331,8 @@ const Projects = memo(function Projects() {
               style={{
                 width: "1px",
                 height: `${timelineHeight}px`,
-                background: "linear-gradient(to bottom, transparent 0%, rgba(255,255,255,0.06) 5%, rgba(255,255,255,0.06) 95%, transparent 100%)",
+                background:
+                  "linear-gradient(to bottom, transparent 0px, rgba(255,255,255,0.06) 72px, rgba(255,255,255,0.06) calc(100% - 120px), transparent 100%)",
                 scaleY: lineProgress,
               }}
               aria-hidden="true"
@@ -310,7 +344,8 @@ const Projects = memo(function Projects() {
               style={{
                 width: "2px",
                 height: `${timelineHeight}px`,
-                background: "linear-gradient(to bottom, var(--accent), var(--accent-hover), var(--accent))",
+                background:
+                  "linear-gradient(to bottom, transparent 0px, color-mix(in srgb, var(--accent) 45%, transparent) 24px, var(--accent) 72px, var(--accent-hover) 50%, var(--accent) calc(100% - 120px), transparent 100%)",
                 opacity: 0.9,
                 scaleY: lineProgress,
               }}
@@ -343,14 +378,14 @@ const Projects = memo(function Projects() {
 
       {/* ─── Section Edge Transitions ─── */}
       <div
-        className="absolute top-0 left-0 right-0 h-32 pointer-events-none z-50 bg-gradient-to-b from-[var(--bg)] to-transparent"
+        className="absolute top-0 left-0 right-0 h-24 md:h-28 pointer-events-none z-50 bg-gradient-to-b from-[var(--bg)] to-transparent"
       />
       <div
-        className="absolute bottom-0 left-0 right-0 h-32 pointer-events-none z-50 bg-gradient-to-t from-[var(--bg)] to-transparent"
+        className="absolute bottom-0 left-0 right-0 h-24 md:h-28 pointer-events-none z-50 bg-gradient-to-t from-[var(--bg)] to-transparent"
       />
 
       {/* ─── GitHub CTA ─── */}
-      <div className="max-w-3xl mx-auto px-6 py-28 md:py-32 text-center">
+      <div className="max-w-3xl mx-auto px-6 pt-16 pb-24 md:pt-20 md:pb-28 text-center">
         <div
           className="relative rounded-2xl border p-8 md:p-12 overflow-hidden group/cta transition-all duration-500 hover:border-white/15"
           style={{
