@@ -238,7 +238,7 @@ export default memo(function ContactSection() {
                     style={{
                       background: 'radial-gradient(ellipse 60% 55% at 50% 50%, color-mix(in srgb, var(--accent) 10%, #060812) 0%, color-mix(in srgb, var(--accent) 2.5%, transparent) 40%, transparent 58%)',
                       animationName: shouldReduceMotion ? 'none' : 'globeAtmosphereBreathe',
-                      animationDuration: '7.5s',
+                      animationDuration: '27.7s',
                       animationTimingFunction: 'ease-in-out',
                       animationIterationCount: 'infinite',
                       animationPlayState: isAtmosphereActive ? 'running' : 'paused',
@@ -253,10 +253,10 @@ export default memo(function ContactSection() {
                     style={{
                       background: 'radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--accent) 65%, transparent) 0%, color-mix(in srgb, var(--accent) 20%, transparent) 32%, transparent 56%)',
                       animationName: shouldReduceMotion ? 'none' : 'globeAtmosphereBreathe',
-                      animationDuration: '7.5s',
+                      animationDuration: '18.3s',
                       animationTimingFunction: 'ease-in-out',
                       animationIterationCount: 'infinite',
-                      animationDelay: '-3.75s',
+                      animationDelay: '-9.15s',
                       animationPlayState: isAtmosphereActive ? 'running' : 'paused',
                       opacity: contactSystemState === 'transmit' ? 'calc(var(--ambient-intensity, 1.0) * 0.40)' : 'calc(var(--ambient-intensity, 1.0) * 0.20)',
                       transform: contactSystemState === 'transmit' ? 'scale(1.2) translateZ(0)' : 'scale(1) translateZ(0)',

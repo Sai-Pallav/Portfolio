@@ -21,9 +21,10 @@ import { createContext } from 'react'
 export const FlowTimeContext = createContext({ value: 0 })
 export const FlowTrigContext = createContext({ value: new THREE.Vector2(1, 0) })
 export const NeuralTimeContext = createContext({ value: 0 })
-export const FLOW_SPEED = 1.57079632679 // pi / 2 rad/s = 1 cycle per 4.0s (matching reference video)
+export const FLOW_SPEED = 0.857 // radians per second at 1× playback
 export const FLOW_OMEGA = FLOW_SPEED
 export const FLOW_PERIOD = 2 * Math.PI / FLOW_SPEED
+export const NEURAL_TIME_SCALE = 0.97 // neural clock seconds per real second at 1× playback
 // Neural signal routes repeat on this cycle; it divides the shaders' 240 s precision window.
 export const SIGNAL_CYCLE_SECONDS = 24
 export const DEPTH_DIM_MIN = 0.60
@@ -93,8 +94,7 @@ export const TRAVEL_DEFORMATION_GLSL = `
   uniform float uTime;
   uniform vec2 uFlowTrig;
 
-  // Exact 4.0s wave cycle matching Glowing_wave_ribbons_animating_o... video
-  const float FLOW_OMEGA = 1.57079632679;
+  const float FLOW_OMEGA = ${FLOW_OMEGA};
 
   vec3 flowLocalPosition(vec3 rest) {
     return rest + aFlowCos * (uFlowTrig.x - 1.0)

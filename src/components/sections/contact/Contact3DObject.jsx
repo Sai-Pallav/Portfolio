@@ -767,8 +767,8 @@ function CameraRig({ distanceFactor }) {
     easedFactor.current = lerpFI(easedFactor.current, distanceFactor.current, LERP.proximitySpeed, safeDelta)
     const f = easedFactor.current
 
-    const nextX = (Math.sin(t * 0.06) * 0.035 + Math.cos(t * 0.14) * 0.015) * f
-    const nextY = (Math.cos(t * 0.04) * 0.035 + Math.sin(t * 0.11) * 0.015) * f
+    const nextX = (Math.sin(t * 0.058) * 0.035 + Math.cos(t * 0.143) * 0.015) * f
+    const nextY = (Math.cos(t * 0.039) * 0.035 + Math.sin(t * 0.106) * 0.015) * f
 
     state.camera.position.x = nextX
     state.camera.position.y = nextY
@@ -858,8 +858,8 @@ function MicroParticles({ distanceFactor, isTransmit = false }) {
       const p = transmitFactor.current
       const f = easedFactor.current
 
-      pointsRef.current.rotation.y += safeDelta * (0.012 * f + p * 0.8)
-      pointsRef.current.rotation.x += safeDelta * (0.006 * f + p * 0.4)
+      pointsRef.current.rotation.y += safeDelta * (0.0128 * f + p * 0.8)
+      pointsRef.current.rotation.x += safeDelta * (0.0077 * f + p * 0.4)
       if (p > 0 || wasTransmitting.current) {
         if (pointsRef.current.material) {
           pointsRef.current.material.opacity = 0.24 + p * 0.30
@@ -901,15 +901,15 @@ function Globe({ distanceFactor, isTransmit = false }) {
     const p = transmitFactor.current
     const f = easedFactor.current
 
-    if (wireRef.current) wireRef.current.rotation.y += safeDelta * (0.08 * f + p * 2.8)
+    if (wireRef.current) wireRef.current.rotation.y += safeDelta * (0.069 * f + p * 2.8)
     if (innerWireRef.current) {
-      innerWireRef.current.rotation.y -= safeDelta * (0.05 * f + p * 2.2)
-      innerWireRef.current.rotation.x -= safeDelta * (0.015 * f + p * 1.0)
+      innerWireRef.current.rotation.y -= safeDelta * (0.0473 * f + p * 2.2)
+      innerWireRef.current.rotation.x -= safeDelta * (0.0139 * f + p * 1.0)
     }
     if (pointsRef.current) {
-      pointsRef.current.rotation.y += safeDelta * (0.08 * f + p * 2.8)
-      pointsRef.current.rotation.x += safeDelta * (0.02 * f + p * 0.8)
-      pointsRef.current.material.size = (0.025 + p * 0.015 + Math.sin(time * 2.5) * 0.005) * (0.3 + 0.7 * f)
+      pointsRef.current.rotation.y += safeDelta * (0.083 * f + p * 2.8)
+      pointsRef.current.rotation.x += safeDelta * (0.0188 * f + p * 0.8)
+      pointsRef.current.material.size = (0.025 + p * 0.015 + Math.sin(time * 0.76) * 0.005) * (0.3 + 0.7 * f)
     }
     if (globeGroupRef.current && (p > 0 || wasTransmitting.current)) {
       const s = 1.0 + p * 0.14
@@ -1816,8 +1816,8 @@ function Scene({ theme, distanceFactor, hoveredCountRef, iconsRegistryRef, conta
         myRingIndex={0}
         angle={ORBIT_RING_ANGLES[0]}
         quaternion={ORBIT_RING_QUATERNIONS[0]}
-        ringSpeed={0.018}
-        iconSpeed={0.30}
+        ringSpeed={0.0287}
+        iconSpeed={0.238}
         icons={STATIC_RING_ICONS[0]}
         zOffset={0.00}
         distanceFactor={distanceFactor}
@@ -1829,8 +1829,8 @@ function Scene({ theme, distanceFactor, hoveredCountRef, iconsRegistryRef, conta
         myRingIndex={1}
         angle={ORBIT_RING_ANGLES[1]}
         quaternion={ORBIT_RING_QUATERNIONS[1]}
-        ringSpeed={-0.018}
-        iconSpeed={-0.30}
+        ringSpeed={-0.0223}
+        iconSpeed={-0.198}
         icons={STATIC_RING_ICONS[1]}
         zOffset={0.00}
         distanceFactor={distanceFactor}
@@ -1842,8 +1842,8 @@ function Scene({ theme, distanceFactor, hoveredCountRef, iconsRegistryRef, conta
         myRingIndex={2}
         angle={ORBIT_RING_ANGLES[2]}
         quaternion={ORBIT_RING_QUATERNIONS[2]}
-        ringSpeed={0.018}
-        iconSpeed={0.30}
+        ringSpeed={0.0331}
+        iconSpeed={0.271}
         icons={STATIC_RING_ICONS[2]}
         zOffset={0.00}
         distanceFactor={distanceFactor}

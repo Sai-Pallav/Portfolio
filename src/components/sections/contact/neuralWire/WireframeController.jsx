@@ -25,6 +25,7 @@ import {
   seekWaveAnimationTime,
   currentWaveAnimationTime,
   FLOW_PERIOD,
+  NEURAL_TIME_SCALE,
   isNeuralAnimationPaused,
   setNeuralAnimationPaused,
   seekNeuralAnimationTime,
@@ -638,6 +639,7 @@ const TAB_KEYS_MAP = Object.fromEntries(
 const ALL_PARAM_KEYS = Object.keys(DEFAULT_SIDE_CONFIG)
 const SPEED_KEYS = Object.keys(DEFAULT_ANIMATION_SPEEDS)
 const SPEED_QUICK_PRESETS = [0.25, 0.5, 1, 1.5, 2, 3]
+const WAVE_FREEZE_MARKS = [0, 0.25, 0.5, 0.75].map(fraction => Number((FLOW_PERIOD * fraction).toFixed(1)))
 const ANIMATION_SPEED_SPECS = [
   {
     sectionId: 'waveAnimSpeed',
@@ -654,7 +656,7 @@ const ANIMATION_SPEED_SPECS = [
     title: 'Neural Network Speed',
     label: 'Neural Speed Multiplier',
     description: 'Controls playback rate of node orbital wander, traveling signals, flashes, and mist drift',
-    baseCycleSeconds: SIGNAL_CYCLE_SECONDS || 24.0,
+    baseCycleSeconds: SIGNAL_CYCLE_SECONDS / NEURAL_TIME_SCALE,
     cycleLabel: 'signal loop',
   },
 ]
@@ -1721,7 +1723,7 @@ export default memo(function WireframeController({ isInView = true }) {
             />
           </div>
           <div className="flex items-center gap-1 shrink-0">
-            {[0, 1, 2, 3].map((sec) => (
+            {WAVE_FREEZE_MARKS.map((sec) => (
               <button
                 key={sec}
                 type="button"
@@ -1730,7 +1732,7 @@ export default memo(function WireframeController({ isInView = true }) {
                   ? 'bg-amber-400/25 text-amber-200 border border-amber-400/40'
                   : 'bg-white/10 hover:bg-white/20 text-neutral-200'
                   }`}
-                title={`Freeze waves at t = ${sec}.0s`}
+                title={`Freeze waves at t = ${sec.toFixed(1)}s`}
               >
                 {sec}s
               </button>

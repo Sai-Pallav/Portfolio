@@ -230,12 +230,12 @@ function computeThemeRamp(themeConfig, outBase, outMid, outHot) {
     outBase.setHSL(_hslScratch.h, 0.85, _hslScratch.l)
   }
   const baseLum = Math.max(1e-4, 0.2126 * outBase.r + 0.7152 * outBase.g + 0.0722 * outBase.b)
-  const targetBaseLum = isNeutral ? 0.085 : 0.135
+  const targetBaseLum = isNeutral ? 0.048 : 0.062
   const maxBaseChan = Math.max(outBase.r, outBase.g, outBase.b, 1e-4)
-  const baseScale = Math.min(targetBaseLum / baseLum, 0.72 / maxBaseChan)
+  const baseScale = Math.min(targetBaseLum / baseLum, 0.36 / maxBaseChan)
   outBase.multiplyScalar(baseScale)
 
-  // Rich saturated theme mid-tint (preserves deep cobalt/violet/emerald without grey-white wash)
+  // Rich muted theme mid-tint (preserves deep cobalt/violet/emerald without haze or washout)
   outMid.copy(_cNode).lerp(_cParticle, 0.24)
   const dR = _cNode.r - _cParticle.r
   const dG = _cNode.g - _cParticle.g
@@ -251,13 +251,13 @@ function computeThemeRamp(themeConfig, outBase, outMid, outHot) {
     }
   }
   const midLum = Math.max(1e-4, 0.2126 * outMid.r + 0.7152 * outMid.g + 0.0722 * outMid.b)
-  const maxMidLum = isNeutral ? 0.34 : 0.36
+  const maxMidLum = isNeutral ? 0.24 : 0.28
   if (midLum > maxMidLum) {
     outMid.multiplyScalar(maxMidLum / midLum)
   }
 
-  // Crisp near-white hot core reserved strictly for Tier-1 pinpoint star centers
-  outHot.copy(_cHighlight).lerp(_cWhite, 0.76)
+  // Crisp near-white hot core reserved strictly for Tier-1 pinpoint star centers and signals
+  outHot.copy(_cHighlight).lerp(_cWhite, 0.82)
 }
 
 // Compact attribute interface: lines and points each stay at <= 13 of the 16 WebGL vertex attributes.
@@ -453,9 +453,9 @@ const NEURAL_3D_TRANSFORM_GLSL = `
     const float TAU = 6.28318530718;
     vec4 h = nodeHash(restPos);
     float offset = phaseGroup * (TAU / 3.0) + 0.30 * (h.z - 0.5);
-    float a = loopedNeuralPhase(timeVal, 0.46) + offset;
-    float b = loopedNeuralPhase(timeVal, 0.37) + offset + 1.1;
-    float turn = loopedNeuralPhase(timeVal, 0.09) + 0.9 * dot(restPos.xy, vec2(0.62, 0.38));
+    float a = loopedNeuralPhase(timeVal, 0.4712) + offset;
+    float b = loopedNeuralPhase(timeVal, 0.3665) + offset + 1.1;
+    float turn = loopedNeuralPhase(timeVal, 0.2094) + 0.9 * dot(restPos.xy, vec2(0.62, 0.38));
     vec2 orbit = vec2(cos(a), 0.85 * sin(b)) * 0.78;
     float ct = cos(turn);
     float st = sin(turn);
@@ -690,7 +690,7 @@ const NeuralLineShader = {
 
       // One shared, very slow breath for the whole web (no per-edge flicker).
       bool animated = uDriftScale > 0.5;
-      vLineBreath = animated ? 1.0 + 0.05 * sin(loopedNeuralPhase(uTime, 6.28318530718 / 9.6)) : 1.0;
+      vLineBreath = animated ? 1.0 + 0.05 * sin(loopedNeuralPhase(uTime, 6.28318530718 / 11.4)) : 1.0;
 
       // Signal comet: head position along this edge in travel coordinates (0 = entry, 1 = exit).
       // aDriftParams.z = travel coord (0 or 1) + 2 * brightness in tenths; .w = 1 + heat (0 cool, 1 hot).
@@ -773,10 +773,10 @@ const NeuralLineShader = {
 
       float depth01 = clamp(vDepth01, 0.0, 1.0);
       float frontLift = smoothstep(0.50, 1.0, depth01);
-      float depthOpacity = mix(0.50, 1.30, depth01) * (1.0 + 0.27 * frontLift);
+      float depthOpacity = mix(0.45, 1.32, depth01) * (1.0 + 0.20 * frontLift);
       #ifdef NEURAL_VIOLET_POLISH
       float backShell = 1.0 - smoothstep(0.28, 0.64, depth01);
-      depthOpacity = depthOpacity * mix(0.84, 1.0, smoothstep(0.24, 0.56, depth01)) * (1.0 + 0.27 * frontLift) + 0.44 * backShell;
+      depthOpacity *= mix(0.80, 1.0, smoothstep(0.24, 0.56, depth01));
       float radius = max(0.5 * (hi - lo), 1e-5);
       float wallNorm = fragDistInPx / max(radius * vPxPerLocalY, 1e-4);
       vec4 strandDist = abs(vLocalY - vStrandY);
@@ -807,36 +807,32 @@ const NeuralLineShader = {
       float accent = clamp(vHubAccent, 0.0, 1.0);
       #ifdef NEURAL_VIOLET_POLISH
       float pathway = smoothstep(0.04, 0.31, accent);
-      float restBoost = mix(0.88, 1.05, pathway);
-      vec3 deepIndigo = uBaseColor * 0.92;
-      vec3 royalMid = mix(uMidColor, vec3(0.46, 0.24, 0.82), 0.42);
-      vec3 backMid = mix(deepIndigo, royalMid, mix(0.24, 0.80, depth01) + 0.14 * pathway);
-      vec3 lineCol = mix(backMid, deepIndigo, 0.36 * (1.0 - smoothstep(0.26, 0.64, depth01)));
-      vec3 backRoyalViolet = mix(uBaseColor, vec3(0.24, 0.11, 0.45), 0.70);
-      lineCol = mix(lineCol, backRoyalViolet, 0.74 * backShell);
-      vec3 frontTint = mix(uHotColor, vec3(0.78, 0.62, 0.98), 0.44);
-      lineCol = mix(lineCol, frontTint, 0.24 * smoothstep(0.56, 1.0, depth01));
-      float alphaCap = mix(0.44, 0.50, frontLift);
+      float restBoost = mix(0.95, 1.18, pathway);
+      vec3 deepViolet = uBaseColor * 0.94;
+      vec3 mutedRoyal = mix(deepViolet, uMidColor, 0.72);
+      vec3 backMid = mix(deepViolet, mutedRoyal, mix(0.24, 0.82, depth01) + 0.16 * pathway);
+      vec3 lineCol = mix(backMid, deepViolet, 0.34 * backShell);
+      vec3 frontTint = mix(uMidColor, uHotColor, 0.28);
+      float alphaCap = mix(0.26, 0.38, frontLift);
       #else
-      float restBoost = 1.0 + 0.06 * accent;
-      vec3 webTint = mix(uBaseColor, uMidColor, mix(0.40, 0.72, depth01) + 0.08);
-      vec3 lineCol = mix(webTint, uHotColor, clamp((0.11 + 0.10 * depth01) * accent, 0.0, 0.28));
-      vec3 frontTint = mix(uHotColor, vec3(0.62, 0.58, 0.78), 0.5);
-      lineCol = mix(lineCol, frontTint, 0.20 * smoothstep(0.55, 1.0, depth01));
-      float alphaCap = mix(0.62, 0.52, frontLift);
+      float restBoost = 0.98 + 0.16 * accent;
+      vec3 deepShadow = uBaseColor * 0.95;
+      vec3 mutedMid = mix(deepShadow, uMidColor, 0.74);
+      vec3 lineCol = mix(deepShadow, mutedMid, mix(0.24, 0.82, depth01) + 0.16 * accent);
+      float alphaCap = mix(0.27, 0.40, frontLift);
       #endif
 
       #ifdef NEURAL_VIOLET_POLISH
-      vec3 signalHot = mix(uHotColor, frontTint, 0.30);
-      lineCol = mix(lineCol, mix(uMidColor, signalHot, vSignalHeat), 0.56 * trail);
-      lineCol = mix(lineCol, mix(uMidColor, signalHot, 0.5 * vSignalHeat), 0.35 * afterglow);
-      alphaCap = mix(mix(alphaCap, 0.56, min(afterglow, 1.0)), 0.72, min(trail, 1.0));
-      float outAlpha = clamp(alphaMask * depthOpacity * restBoost * vLineBreath * (1.0 + 1.95 * trail + 0.9 * afterglow), 0.0, alphaCap);
+      vec3 signalHot = mix(uHotColor, frontTint, 0.20);
+      lineCol = mix(lineCol, mix(uMidColor, signalHot, vSignalHeat), 0.72 * trail);
+      lineCol = mix(lineCol, mix(uBaseColor, uMidColor, 0.55 + 0.45 * vSignalHeat), 0.40 * afterglow);
+      alphaCap = mix(mix(alphaCap, 0.45, min(afterglow, 1.0)), 0.74, min(trail, 1.0));
+      float outAlpha = clamp(alphaMask * depthOpacity * restBoost * vLineBreath * (1.0 + 4.2 * trail + 1.6 * afterglow), 0.0, alphaCap);
       #else
-      lineCol = mix(lineCol, mix(uMidColor, uHotColor, vSignalHeat), 0.65 * trail);
-      lineCol = mix(lineCol, mix(uMidColor, uHotColor, 0.5 * vSignalHeat), 0.35 * afterglow);
-      alphaCap = mix(mix(alphaCap, 0.62, min(afterglow, 1.0)), 0.80, min(trail, 1.0));
-      float outAlpha = clamp(alphaMask * depthOpacity * restBoost * vLineBreath * (1.0 + 2.2 * trail + 0.9 * afterglow), 0.0, alphaCap);
+      lineCol = mix(lineCol, mix(uMidColor, uHotColor, vSignalHeat), 0.75 * trail);
+      lineCol = mix(lineCol, mix(uBaseColor, uMidColor, 0.55 + 0.45 * vSignalHeat), 0.40 * afterglow);
+      alphaCap = mix(mix(alphaCap, 0.46, min(afterglow, 1.0)), 0.76, min(trail, 1.0));
+      float outAlpha = clamp(alphaMask * depthOpacity * restBoost * vLineBreath * (1.0 + 4.2 * trail + 1.6 * afterglow), 0.0, alphaCap);
       #endif
       if (outAlpha <= 0.001) discard;
       gl_FragColor = vec4(lineCol, outAlpha);
@@ -949,7 +945,7 @@ const NeuralPointShader = {
         vHeat = clamp(fract(sizeCode) / 0.99, 0.0, 1.0);
         vDepth01 = depth01;
         vTwinkle = 1.0;
-        vAlpha = 0.95 * aPointStyle.y * glowIntensity * mix(0.45, 1.0, depth01) * fadeIn * fadeOut
+        vAlpha = 1.12 * aPointStyle.y * glowIntensity * mix(0.45, 1.0, depth01) * fadeIn * fadeOut
           * smoothstep(0.0, 4.0, insidePx) * flowPocketVisibility();
         if (vAlpha <= 0.001) { hidePoint(); return; }
         gl_PointSize = min(signalCss * safeDpr, 24.0);
@@ -973,7 +969,7 @@ const NeuralPointShader = {
         ? mix(0.58, 1.0, pocketEase((aRelativeCoord.x - 0.14) / 0.24))
         : mix(0.76, 1.0, pocketEase((aRelativeCoord.x - 0.06) / 0.20));
       float persp = clamp(8.0 / max(-res.pocket.view.z, 1e-4), 0.75, 1.25);
-      float minFloor = vTier < 1.5 ? 1.45 : 0.0;
+      float minFloor = vTier < 1.5 ? (vTier < 0.5 ? 1.0 : 1.15) : 0.0;
       // Sky-like depth: stars on the near side of the shell are bigger and brighter, far ones small and faint.
       // Hubs keep most of their presence and the faint dust is eased so it never disappears.
       #ifdef NEURAL_VIOLET_POLISH
@@ -985,11 +981,12 @@ const NeuralPointShader = {
       float tierContrast = ${NEURAL_DEPTH_CONTRAST.toFixed(3)} * (vTier > 1.5 ? 0.6 : (vTier < 0.0 ? 0.5 : 1.0));
       float depthBrightX = mix(1.0 - 0.32 * tierContrast, 1.0 + 0.42 * tierContrast, depthNear);
       float depthSizeX = mix(1.0 - 0.18 * tierContrast, 1.0 + 0.30 * tierContrast, depthNear);
-      float targetCss = max(minFloor, aPointStyle.x * nodeScale * funnel * persp * depthSize * depthSizeX);
+      float tierSizeScale = vTier > 1.5 ? 0.96 : (vTier > 0.5 ? 0.72 : 0.74);
+      float targetCss = max(minFloor, aPointStyle.x * tierSizeScale * nodeScale * funnel * persp * depthSize * depthSizeX);
       #ifdef NEURAL_VIOLET_POLISH
-      float maxTierCss = vTier > 1.5 ? 13.8 : (vTier < 0.0 ? 2.2 : 10.5);
+      float maxTierCss = vTier > 1.5 ? 12.8 : (vTier < 0.0 ? 2.0 : (vTier < 0.5 ? 2.8 : 5.4));
       #else
-      float maxTierCss = vTier > 1.5 ? 16.5 : 10.5;
+      float maxTierCss = vTier > 1.5 ? 13.2 : (vTier < 0.5 ? 2.8 : 5.6);
       #endif
       float pointCss = clamp(targetCss, 0.0, maxTierCss);
 
@@ -1057,13 +1054,12 @@ const NeuralPointShader = {
       vDepth01 = depth01;
 
       vAlpha = aPointStyle.y * glowIntensity * depthCue * flowPocketVisibility() * pocketMask * strandYield;
-      #ifdef NEURAL_VIOLET_POLISH
-      if (vTier < 0.0) vAlpha *= mix(0.16, 0.30, depth01);
-      else if (vTier <= 1.5) vAlpha *= mix(1.02, 1.24, smoothstep(0.48, 0.95, depth01));
-      else vAlpha *= mix(1.08, 1.54, smoothstep(0.46, 0.95, depth01));
-      #endif
+      if (vTier < -0.5) vAlpha *= mix(0.28, 0.56, depth01);
+      else if (vTier <= 0.5) vAlpha *= mix(0.38, 0.76, depth01);
+      else if (vTier <= 1.5) vAlpha *= mix(0.56, 0.98, smoothstep(0.30, 0.95, depth01));
+      else vAlpha *= mix(1.10, 1.85, smoothstep(0.36, 0.95, depth01));
       vAlpha *= depthBrightX;
-      vAlpha *= 1.0 + 0.6 * flash;
+      vAlpha *= 1.0 + 0.85 * flash;
 
       if (pointCss <= 0.05 || vAlpha <= 0.001) {
         gl_PointSize = 0.0;
@@ -1104,18 +1100,18 @@ const NeuralPointShader = {
       float cutoff = 1.0 - smoothstep(0.11, 0.25, r2);
 
       if (vTier < -1.5) {
-        // Travelling signal: soft hot core with a small halo, kept below the Tier-1 hub flares.
-        float core = exp(-40.0 * r2);
-        float halo = exp(-9.0 * r2) * 0.35 * cutoff;
+        // Travelling signal: crisp hot core with a tight halo, popping cleanly out of the dark pocket.
+        float core = exp(-72.0 * r2);
+        float halo = exp(-22.0 * r2) * 0.24 * cutoff;
         #ifdef NEURAL_VIOLET_POLISH
-        vec3 sigHot = mix(uHotColor, vec3(0.78, 0.84, 1.0), 0.25);
-        vec3 col = mix(mix(uMidColor, sigHot, 0.8 * vHeat), sigHot, clamp(0.15 + 0.85 * core, 0.0, 1.0));
-        float signalCap = 0.60;
+        vec3 sigHot = mix(uHotColor, vec3(1.0), 0.20);
+        vec3 col = mix(mix(uMidColor, sigHot, 0.85 * vHeat), sigHot, clamp(0.20 + 0.80 * core, 0.0, 1.0));
+        float signalCap = 0.82;
         #else
-        vec3 col = mix(mix(uMidColor, uHotColor, 0.8 * vHeat), uHotColor, clamp(0.15 + 0.9 * core, 0.0, 1.0));
-        float signalCap = 0.75;
+        vec3 col = mix(mix(uMidColor, uHotColor, 0.85 * vHeat), uHotColor, clamp(0.20 + 0.80 * core, 0.0, 1.0));
+        float signalCap = 0.84;
         #endif
-        gl_FragColor = vec4(col, clamp(vAlpha * (0.9 * core + halo), 0.0, signalCap));
+        gl_FragColor = vec4(col, clamp(vAlpha * (1.05 * core + halo), 0.0, signalCap));
         return;
       }
 
@@ -1138,10 +1134,9 @@ const NeuralPointShader = {
       float frontSpec = smoothstep(0.58, 1.0, depth01);
       float depthHotScale = mix(0.40, 1.12, frontFocus);
       if (vTier < 1.5) depthHotScale *= vTier > 0.5 ? 0.76 : 0.42;
-      vec3 nodeBackViolet = mix(uBaseColor, vec3(0.24, 0.11, 0.45), 0.70);
-      vec3 nodeDeepIndigo = mix(uBaseColor * 0.92, nodeBackViolet, 0.80 * backDeep);
-      vec3 nodeMidViolet = mix(uMidColor, vec3(0.46, 0.24, 0.82), 0.42);
-      vec3 nodeFrontTint = mix(uHotColor, vec3(0.78, 0.62, 0.98), 0.44);
+      vec3 nodeDeepViolet = uBaseColor * mix(0.92, 0.68, backDeep);
+      vec3 nodeMidViolet = mix(nodeDeepViolet, uMidColor, 0.82);
+      vec3 nodeFrontTint = mix(uHotColor, vec3(0.92, 0.86, 1.0), 0.25);
       #else
       float frontFocus = smoothstep(0.25, 0.92, depth01);
       float backDeep = 1.0 - smoothstep(0.05, 0.65, depth01);
@@ -1149,78 +1144,78 @@ const NeuralPointShader = {
       #endif
 
       if (vTier > 1.5) {
-        // Tier 1: Razor-sharp front silver-lavender core; deeper indigo back hemisphere
-        float core = exp(-215.0 * r2);
-        float bloom = exp(-34.0 * r2) * 0.72;
-        float halo = exp(-12.0 * r2) * 0.24 * cutoff;
-        float glint = (exp(-960.0 * p.x * p.x - 48.0 * p.y * p.y)
-          + exp(-960.0 * p.y * p.y - 48.0 * p.x * p.x)) * 0.30 * cutoff;
+        // Tier 1: Razor-sharp pinpoint core with tight, disciplined theme-tinted halo
+        float core = exp(-135.0 * r2);
+        float bloom = exp(-42.0 * r2) * 0.58;
+        float halo = exp(-18.0 * r2) * 0.17 * cutoff;
+        float glint = (exp(-980.0 * p.x * p.x - 52.0 * p.y * p.y)
+          + exp(-980.0 * p.y * p.y - 52.0 * p.x * p.x)) * 0.24 * cutoff;
         #ifdef NEURAL_VIOLET_POLISH
         float strandDamp = clamp(vHubStrandDamp, 0.0, 1.0);
-        bloom = exp(-30.0 * r2) * 0.78 * mix(1.0, 0.56, strandDamp);
-        halo = exp(-10.5 * r2) * 0.32 * cutoff * mix(1.0, 0.42, strandDamp);
-        glint *= 0.26 * mix(1.0, 0.35, strandDamp);
-        vec3 hubHaloViolet = mix(uMidColor, vec3(0.72, 0.58, 0.98), 0.48);
-        vec3 hubVioletWhite = mix(uHotColor, vec3(0.90, 0.84, 1.0), 0.35);
-        float midMix = clamp(bloom * 1.25 + halo * 0.78 + 0.42 - 0.18 * troughDeep - 0.28 * backDeep, 0.0, 1.0);
-        vec3 col = mix(nodeDeepIndigo, hubHaloViolet, midMix);
-        col = mix(col, mix(hubHaloViolet, hubVioletWhite, 0.32), 0.30 * frontSpec);
+        bloom *= mix(1.0, 0.52, strandDamp);
+        halo *= mix(1.0, 0.38, strandDamp);
+        glint *= mix(1.0, 0.35, strandDamp);
+        vec3 hubHaloViolet = mix(uBaseColor, uMidColor, 0.82);
+        vec3 hubVioletWhite = mix(uHotColor, vec3(0.99, 0.98, 1.0), 0.55);
+        float midMix = clamp(bloom * 1.15 + halo * 0.65 + 0.30 - 0.18 * troughDeep - 0.34 * backDeep, 0.0, 1.0);
+        vec3 col = mix(nodeDeepViolet, hubHaloViolet, midMix);
+        col = mix(col, mix(hubHaloViolet, hubVioletWhite, 0.30), 0.22 * frontSpec);
         float hotWeight = clamp(
-          ((core * 1.45 + glint * 0.76) * (1.0 - 0.30 * troughDeep) + (core * 0.45 + bloom * 0.22) * peakCool + core * wakeTint) * depthHotScale,
+          ((core * 1.95 + glint * 0.72) * (1.0 - 0.20 * troughDeep) + (core * 0.45 + bloom * 0.16) * peakCool + core * wakeTint) * depthHotScale,
           0.0,
-          mix(0.45, 0.78, frontFocus) + 0.08 * flash
-        ) * mix(1.0, 0.58, strandDamp);
+          mix(0.62, 0.98, frontFocus) + 0.06 * flash
+        ) * mix(1.0, 0.64, strandDamp);
         col = mix(col, hubVioletWhite, hotWeight);
-        float light = (core * 0.98 + bloom * 0.74 + halo * 1.18 + glint * 0.80) * vTwinkle * wakeLift;
-        gl_FragColor = vec4(col, clamp(vAlpha * light, 0.0, (mix(0.60, 0.82, frontFocus) + 0.06 * flash) * mix(1.0, 0.62, strandDamp)));
+        float light = (core * 1.32 + bloom * 0.68 + halo * 0.78 + glint * 0.75) * vTwinkle * wakeLift;
+        gl_FragColor = vec4(col, clamp(vAlpha * light, 0.0, (mix(0.62, 0.98, frontFocus) + 0.06 * flash) * mix(1.0, 0.68, strandDamp)));
         #else
-        float midMix = clamp(bloom * 1.32 + halo * 0.70 + 0.42 - 0.18 * troughDeep - 0.24 * backDeep, 0.0, 1.0);
+        float midMix = clamp(bloom * 1.15 + halo * 0.65 + 0.30 - 0.18 * troughDeep - 0.32 * backDeep, 0.0, 1.0);
         vec3 col = mix(uBaseColor, uMidColor, midMix);
         float hotWeight = clamp(
-          ((core * 1.40 + glint * 0.72) * (1.0 - 0.30 * troughDeep) + (core * 0.42 + bloom * 0.20) * peakCool + core * wakeTint) * depthHotScale,
+          ((core * 1.95 + glint * 0.72) * (1.0 - 0.20 * troughDeep) + (core * 0.45 + bloom * 0.16) * peakCool + core * wakeTint) * depthHotScale,
           0.0,
-          0.95
+          0.98
         );
         col = mix(col, uHotColor, hotWeight);
-        float light = (core * 0.85 + bloom * 0.65 + halo * 1.10 + glint * 0.75) * vTwinkle * wakeLift;
-        gl_FragColor = vec4(col, clamp(vAlpha * light, 0.0, 0.96));
+        float light = (core * 1.30 + bloom * 0.64 + halo * 0.76 + glint * 0.72) * vTwinkle * wakeLift;
+        gl_FragColor = vec4(col, clamp(vAlpha * light, 0.0, 0.98));
         #endif
       } else if (vTier > 0.5) {
-        // Tier 2: Mid Constellation Vertex (silver-lavender front focus, deeper indigo back)
+        // Tier 2: Crisp micro-pinpoint junction (tight falloff, legible web anchor)
         #ifdef NEURAL_VIOLET_POLISH
-        float core = exp(-38.0 * r2) * 1.02;
-        float bloom = exp(-12.0 * r2) * 0.30 * cutoff;
-        vec3 col = mix(nodeDeepIndigo, nodeMidViolet, clamp(0.54 + core * 0.44 - 0.20 * troughDeep - 0.36 * backDeep, 0.0, 1.0));
-        col = mix(col, nodeFrontTint, 0.26 * frontSpec);
-        col = mix(col, nodeFrontTint, clamp((core * (0.22 + 0.24 * peakCool - 0.10 * troughDeep) + core * wakeTint) * depthHotScale, 0.0, 0.50));
-        float light = (core * 0.92 + bloom * 1.08) * vTwinkle * wakeLift;
-        gl_FragColor = vec4(col, clamp(vAlpha * light, 0.0, 0.76 + 0.06 * flash));
+        float core = exp(-88.0 * r2) * 0.96;
+        float bloom = exp(-34.0 * r2) * 0.11 * cutoff;
+        vec3 col = mix(nodeDeepViolet, nodeMidViolet, clamp(0.54 + core * 0.44 - 0.18 * troughDeep - 0.30 * backDeep, 0.0, 1.0));
+        col = mix(col, nodeFrontTint, 0.18 * frontSpec);
+        col = mix(col, nodeFrontTint, clamp((core * (0.28 + 0.22 * peakCool - 0.10 * troughDeep) + core * wakeTint) * depthHotScale, 0.0, 0.46 + 0.25 * flash));
+        float light = (core * 1.18 + bloom * 0.58) * vTwinkle * wakeLift;
+        gl_FragColor = vec4(col, clamp(vAlpha * light, 0.0, 0.76 + 0.20 * flash));
         #else
-        float core = exp(-32.0 * r2) * 0.96;
-        float bloom = exp(-11.0 * r2) * 0.35 * cutoff;
-        vec3 col = mix(uBaseColor, uMidColor, clamp(0.55 + core * 0.45 - 0.22 * troughDeep - 0.28 * backDeep, 0.0, 1.0));
-        col = mix(col, uHotColor, clamp((core * (0.20 + 0.24 * peakCool - 0.10 * troughDeep) + core * wakeTint) * depthHotScale, 0.0, 0.48));
-        float light = (core * 0.88 + bloom * 1.15) * vTwinkle * wakeLift;
-        gl_FragColor = vec4(col, clamp(vAlpha * light, 0.0, 0.92));
+        float core = exp(-88.0 * r2) * 0.96;
+        float bloom = exp(-34.0 * r2) * 0.11 * cutoff;
+        vec3 col = mix(uBaseColor, uMidColor, clamp(0.54 + core * 0.44 - 0.20 * troughDeep - 0.28 * backDeep, 0.0, 1.0));
+        col = mix(col, uHotColor, clamp((core * (0.28 + 0.22 * peakCool - 0.10 * troughDeep) + core * wakeTint) * depthHotScale, 0.0, 0.46 + 0.25 * flash));
+        float light = (core * 1.18 + bloom * 0.58) * vTwinkle * wakeLift;
+        gl_FragColor = vec4(col, clamp(vAlpha * light, 0.0, 0.76 + 0.20 * flash));
         #endif
       } else {
-        // Tier 3: Volumetric Micro-Dust (rich theme-colored sparkles, deeper indigo in back)
+        // Tier 3: Crisp micro-pinpoint dust (clear dot, zero fuzzy orb bloom)
         #ifdef NEURAL_VIOLET_POLISH
-        float core = exp(-14.0 * r2) * 0.96 * cutoff;
-        vec3 col = mix(nodeDeepIndigo, nodeMidViolet, clamp(0.46 + core * 0.50 - 0.18 * troughDeep - 0.34 * backDeep, 0.0, 1.0));
-        if (vTier > -0.5) col = mix(col, nodeFrontTint, 0.22 * frontSpec);
-        col = mix(col, nodeFrontTint, clamp(core * (0.16 * peakCool + wakeTint) * depthHotScale, 0.0, 0.28));
-        float light = core * mix(0.65, 1.20, (vTwinkle - 0.55) / 0.70) * wakeLift;
-        gl_FragColor = vec4(col, clamp(vAlpha * light, 0.0, 0.66 + 0.06 * flash));
+        float core = exp(-54.0 * r2) * 0.94 * cutoff;
+        vec3 col = mix(nodeDeepViolet, nodeMidViolet, clamp(0.50 + core * 0.46 - 0.16 * troughDeep - 0.30 * backDeep, 0.0, 1.0));
+        if (vTier > -0.5) col = mix(col, nodeFrontTint, 0.14 * frontSpec);
+        col = mix(col, nodeFrontTint, clamp(core * (0.18 * peakCool + wakeTint) * depthHotScale, 0.0, 0.26 + 0.20 * flash));
+        float light = core * mix(0.92, 1.48, (vTwinkle - 0.55) / 0.70) * wakeLift;
+        gl_FragColor = vec4(col, clamp(vAlpha * light, 0.0, 0.62 + 0.18 * flash));
         #else
-        float core = exp(-12.0 * r2) * 0.95 * cutoff;
-        vec3 col = mix(uBaseColor, uMidColor, clamp(0.48 + core * 0.52 - 0.18 * troughDeep - 0.26 * backDeep, 0.0, 1.0));
-        col = mix(col, uHotColor, clamp(core * (0.16 * peakCool + wakeTint) * depthHotScale, 0.0, 0.26));
-        float light = core * mix(0.65, 1.20, (vTwinkle - 0.55) / 0.70) * wakeLift;
-        gl_FragColor = vec4(col, clamp(vAlpha * light, 0.0, 0.74));
+        float core = exp(-54.0 * r2) * 0.94 * cutoff;
+        vec3 col = mix(uBaseColor, uMidColor, clamp(0.50 + core * 0.46 - 0.16 * troughDeep - 0.28 * backDeep, 0.0, 1.0));
+        col = mix(col, uHotColor, clamp(core * (0.18 * peakCool + wakeTint) * depthHotScale, 0.0, 0.26 + 0.20 * flash));
+        float light = core * mix(0.92, 1.48, (vTwinkle - 0.55) / 0.70) * wakeLift;
+        gl_FragColor = vec4(col, clamp(vAlpha * light, 0.0, 0.62 + 0.18 * flash));
         #endif
       }
-      // Atmospheric perspective: far stars lose saturation and cool towards blue-grey, near stars warm to white.
+      // Atmospheric perspective: far stars desaturate into native shadow hue (no blue shift), near stars warm to white.
       #ifdef NEURAL_VIOLET_POLISH
       float depthN = clamp((depth01 - 0.28) / 0.72, 0.0, 1.0);
       #else
@@ -1229,9 +1224,9 @@ const NeuralPointShader = {
       float depthContrast = ${NEURAL_DEPTH_CONTRAST.toFixed(3)};
       float farAmt = (1.0 - smoothstep(0.0, 0.7, depthN)) * depthContrast * 0.55;
       float starLum = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
-      gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(starLum) * vec3(0.86, 0.93, 1.16), farAmt);
-      float nearAmt = smoothstep(0.55, 1.0, depthN) * depthContrast * (vTier > 1.5 ? 0.22 : 0.13);
-      gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.97, 0.94, 1.0), nearAmt);
+      gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(vec3(starLum), uBaseColor, 0.45) * 0.88, farAmt);
+      float nearAmt = smoothstep(0.55, 1.0, depthN) * depthContrast * (vTier > 1.5 ? 0.22 : 0.10);
+      gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.98, 0.96, 1.0), nearAmt);
       #ifdef NEURAL_VIOLET_POLISH
       gl_FragColor.a *= wallMask;
       #endif
@@ -1358,7 +1353,7 @@ const NeuralHazeShader = {
       float distInLocal = min(fragYLocal - vLoHiLocal.x, vLoHiLocal.y - fragYLocal);
       float lensMask = smoothstep(vWallPadLocal, vWallPadLocal + max(vFeatherLocal, 1e-4), distInLocal);
       if (lensMask <= 0.001) discard;
-      float falloff = exp(-4.8 * r2) * (1.0 - smoothstep(0.06, 0.25, r2));
+      float falloff = exp(-8.5 * r2) * (1.0 - smoothstep(0.05, 0.25, r2));
       gl_FragColor = vec4(uHazeColor, min(vAlpha * falloff * lensMask, uHazeAlphaCap));
     }
   `,
@@ -1459,10 +1454,10 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
   const isViolet = neuralBaseColor === VIOLET_WIRE_CONFIG.neuralBaseColor
     && neuralMidColor === VIOLET_WIRE_CONFIG.neuralMidColor
     && neuralHotColor === VIOLET_WIRE_CONFIG.neuralHotColor
-  const neuralHazeScale = themeConfig.neuralHazeScale ?? 1.0
-  const neuralHazeAlphaCap = themeConfig.neuralHazeAlphaCap ?? 0.088
-  const neuralLineScale = themeConfig.neuralLineScale ?? 1.0
-  const neuralPointScale = themeConfig.neuralPointScale ?? 1.0
+  const neuralHazeScale = themeConfig.neuralHazeScale ?? 0.22
+  const neuralHazeAlphaCap = themeConfig.neuralHazeAlphaCap ?? 0.009
+  const neuralLineScale = themeConfig.neuralLineScale ?? 0.66
+  const neuralPointScale = themeConfig.neuralPointScale ?? 0.68
 
   useEffect(() => {
     if (typeof window === 'undefined') return
@@ -1766,15 +1761,14 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
         hazeMat,
       }
     }
-    const hazeScaleBoost = isViolet ? 1.32 : 1.0
     hazeMat.uniforms.uHazeGlowPair.value.set(
-      Math.min(1.06, leftGlow * 0.76 * neuralHazeScale * hazeScaleBoost),
-      Math.min(1.06, rightGlow * 0.76 * neuralHazeScale * hazeScaleBoost)
+      Math.min(0.40, leftGlow * 0.28 * neuralHazeScale),
+      Math.min(0.40, rightGlow * 0.28 * neuralHazeScale)
     )
     if (neuralHazeColor) {
       hazeMat.uniforms.uHazeColor.value.set(neuralHazeColor)
     } else {
-      hazeMat.uniforms.uHazeColor.value.copy(rampBase).lerp(rampMid, 0.18)
+      hazeMat.uniforms.uHazeColor.value.copy(rampBase).multiplyScalar(0.35)
     }
     hazeMat.uniforms.uHazeAlphaCap.value = neuralHazeAlphaCap
     hazeMat.uniforms.uNodeScalePair.value.set(leftNS, rightNS)

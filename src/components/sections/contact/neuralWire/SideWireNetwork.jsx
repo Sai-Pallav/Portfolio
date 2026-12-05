@@ -14,6 +14,7 @@ import {
   FlowTrigContext,
   NeuralTimeContext,
   FLOW_OMEGA,
+  NEURAL_TIME_SCALE,
   isWaveAnimationPaused,
   setCurrentWaveAnimationTime,
   isNeuralAnimationPaused,
@@ -244,7 +245,7 @@ function NeuralScene({ themeKey, isInView, isDocumentHidden, reducedMotion, onCo
     }
     const neuralRate = neuralSpeedRef.current
     if (!isNeuralPaused && neuralRate > 0) {
-      neuralElapsed.current += dt * neuralRate
+      neuralElapsed.current += dt * neuralRate * NEURAL_TIME_SCALE
       setNeuralTime(neuralTimeUniform, neuralElapsed.current)
     }
   })
