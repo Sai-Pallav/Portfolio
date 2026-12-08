@@ -60,9 +60,20 @@ function ProjectBackground({ activeCategory }) {
       const timelineEl = document.getElementById("projects-timeline");
       if (timelineEl) {
         const timelineRect = timelineEl.getBoundingClientRect();
-        setTimelineBounds({
-          top: timelineRect.top - sectionRect.top,
-          height: timelineRect.height,
+        const paddingLeft = parseFloat(window.getComputedStyle(timelineEl).paddingLeft) || 0;
+        const nextTop = timelineRect.top - sectionRect.top;
+        const nextHeight = timelineRect.height;
+        const nextMobileSpineX = timelineRect.left - sectionRect.left + paddingLeft + 11;
+        setTimelineBounds((prev) => {
+          if (
+            prev &&
+            Math.abs(prev.top - nextTop) < 0.5 &&
+            Math.abs(prev.height - nextHeight) < 0.5 &&
+            Math.abs(prev.mobileSpineX - nextMobileSpineX) < 0.5
+          ) {
+            return prev;
+          }
+          return { top: nextTop, height: nextHeight, mobileSpineX: nextMobileSpineX };
         });
       }
 
@@ -97,6 +108,29 @@ function ProjectBackground({ activeCategory }) {
       });
     };
 
+    const syncTimelineBounds = () => {
+      const section = document.getElementById("projects");
+      const timelineEl = document.getElementById("projects-timeline");
+      if (!section || !timelineEl) return;
+      const sectionRect = section.getBoundingClientRect();
+      const timelineRect = timelineEl.getBoundingClientRect();
+      const paddingLeft = parseFloat(window.getComputedStyle(timelineEl).paddingLeft) || 0;
+      const nextTop = timelineRect.top - sectionRect.top;
+      const nextHeight = timelineRect.height;
+      const nextMobileSpineX = timelineRect.left - sectionRect.left + paddingLeft + 11;
+      setTimelineBounds((prev) => {
+        if (
+          prev &&
+          Math.abs(prev.top - nextTop) < 0.5 &&
+          Math.abs(prev.height - nextHeight) < 0.5 &&
+          Math.abs(prev.mobileSpineX - nextMobileSpineX) < 0.5
+        ) {
+          return prev;
+        }
+        return { top: nextTop, height: nextHeight, mobileSpineX: nextMobileSpineX };
+      });
+    };
+
     updatePositions();
 
     // Periodically re-measure to handle images loading in or layout adjustments
@@ -105,13 +139,21 @@ function ProjectBackground({ activeCategory }) {
 
     const timelineEl = document.getElementById("projects-timeline");
     let resizeObserver;
+    let boundsRaf = 0;
     if (timelineEl && typeof ResizeObserver !== "undefined") {
-      resizeObserver = new ResizeObserver(updatePositions);
+      resizeObserver = new ResizeObserver(() => {
+        if (boundsRaf) return;
+        boundsRaf = window.requestAnimationFrame(() => {
+          boundsRaf = 0;
+          syncTimelineBounds();
+        });
+      });
       resizeObserver.observe(timelineEl);
     }
 
     return () => {
       clearTimeout(timer);
+      if (boundsRaf) window.cancelAnimationFrame(boundsRaf);
       window.removeEventListener("resize", updatePositions);
       if (resizeObserver) resizeObserver.disconnect();
     };
@@ -132,15 +174,13 @@ function ProjectBackground({ activeCategory }) {
 
       // Use pre-measured itemPositions to calculate vertical centers
       if (itemPositions && itemPositions.length > 0) {
-        const sectionTop = section.offsetTop;
-        const scrollTop = window.scrollY;
-        const currentSectionRelativeTop = sectionTop - scrollTop;
+        const currentSectionRelativeTop = section.getBoundingClientRect().top;
 
         itemPositions.forEach((pos, index) => {
           const focusVal = focusValues[index];
           if (!focusVal) return;
 
-          const cardCenter = currentSectionRelativeTop + pos.top + pos.height / 2;
+          const cardCenter = currentSectionRelativeTop + pos.centerY;
           const falloffRange = window.innerHeight * 0.55;
           const distance = Math.abs(cardCenter - centerY);
           const focusFactor = Math.max(0, 1 - distance / falloffRange);
@@ -182,6 +222,13 @@ function ProjectBackground({ activeCategory }) {
 
   return (
     <>
+      {/* ─── Deep Dark Base Backdrop ─── */}
+      <div
+        className="absolute inset-0 -z-50 pointer-events-none select-none"
+        style={{ backgroundColor: "rgba(0, 0, 0, 0.55)" }}
+        aria-hidden="true"
+      />
+
       {/* ─── Layer 0: Film Grain Noise Texture (Premium Matte Effect) ─── */}
       <div
         className="absolute inset-0 -z-45 pointer-events-none opacity-[0.012] mix-blend-overlay select-none"
@@ -191,7 +238,7 @@ function ProjectBackground({ activeCategory }) {
       />
 
       {/* ─── Layer 0.5: Elegant Static Ambient Mesh Orbs ─── */}
-      <div className="absolute inset-0 -z-40 pointer-events-none overflow-hidden select-none opacity-40">
+      <div className="absolute inset-0 -z-40 pointer-events-none overflow-hidden select-none opacity-15">
         <div
           className="absolute rounded-full blur-[150px]"
           style={{
@@ -234,9 +281,9 @@ function ProjectBackground({ activeCategory }) {
           style={{
             top: `${timelineBounds.top}px`,
             height: `${timelineBounds.height}px`,
-            left: isMobileView ? "10px" : "50%",
-            transform: isMobileView ? "none" : "translateX(-50%)",
-            width: isMobileView ? "20px" : "180px",
+            left: isMobileView ? `${timelineBounds.mobileSpineX}px` : "50%",
+            transform: "translateX(-50%)",
+            width: isMobileView ? "96px" : "180px",
             maskImage:
               "linear-gradient(to bottom, transparent 0px, black 48px, black calc(100% - 64px), transparent 100%)",
             WebkitMaskImage:
@@ -291,7 +338,7 @@ function ProjectBackground({ activeCategory }) {
 // Static connection lines removed to clear background circuit elements
 
 const ProjectLightVolume = memo(function ProjectLightVolume({ focusVal, pos, isMobileView }) {
-  const opacity_volume = useTransform(focusVal, (f) => 0.012 + f * 0.035);
+  const opacity_volume = useTransform(focusVal, (f) => 0.005 + f * 0.015);
   const scale_volume = useTransform(focusVal, (f) => 0.9 + f * 0.15);
 
   const size = isMobileView ? 280 : 520;

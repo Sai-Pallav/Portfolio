@@ -86,7 +86,7 @@ const TimelineNode = memo(function TimelineNode({ scrollYProgress, hasAwakened }
 
       {/* 2. Outer Ring: Thin precision dashed ring */}
       <motion.div
-        className="absolute inset-0"
+        className="absolute inset-0 z-10"
         initial={{ opacity: 0, scale: 0.85 }}
         animate={hasAwakened ? { opacity: 1, scale: 1 } : { opacity: 0, scale: 0.85 }}
         transition={{ duration: 0.4 }}
@@ -98,9 +98,9 @@ const TimelineNode = memo(function TimelineNode({ scrollYProgress, hasAwakened }
               cy="24"
               r="23.5"
               fill="none"
-              stroke="var(--accent)"
-              strokeOpacity="0.35"
-              strokeWidth="1"
+              stroke="color-mix(in srgb, var(--accent-hover) 78%, #ffffff)"
+              strokeOpacity="1"
+              strokeWidth="1.2"
               strokeDasharray="3 3"
             />
           </g>

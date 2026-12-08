@@ -1,9 +1,15 @@
-import { useRef, useState, useEffect, memo } from "react";
+import { useRef, useState, memo } from "react";
 import { motion, useScroll, useInView } from "framer-motion";
 import TimelineNode from "./TimelineNode";
 import BranchConnector from "./BranchConnector";
 import TimelineProjectCard from "./TimelineProjectCard";
-import { BRANCH_WIDTH, getDesktopJunctionProgress } from "./timelineAnimation";
+import {
+  BRANCH_WIDTH,
+  getDesktopJunctionProgress,
+  useTimelineReach,
+} from "./timelineAnimation";
+
+const OUTER_GUTTER = "clamp(16px, calc(18vw - 122px), 90px)";
 
 const TimelineItem = memo(function TimelineItem({
   project,
@@ -15,26 +21,15 @@ const TimelineItem = memo(function TimelineItem({
   isLinked,
 }) {
   const itemRef = useRef(null);
+  const orbRef = useRef(null);
   const isInView = useInView(itemRef, { once: true, margin: "-100px 0px" });
-  const junctionProgress = getDesktopJunctionProgress(index, totalProjects);
-  const [timelineReached, setTimelineReached] = useState(false);
-
-  useEffect(() => {
-    if (!lineProgress) {
-      setTimelineReached(true);
-      return;
-    }
-    if (lineProgress.get() >= junctionProgress) {
-      setTimelineReached(true);
-      return;
-    }
-    const unsubscribe = lineProgress.on("change", (latest) => {
-      if (latest >= junctionProgress) {
-        setTimelineReached(true);
-      }
-    });
-    return () => unsubscribe();
-  }, [lineProgress, junctionProgress]);
+  const fallbackProgress = getDesktopJunctionProgress(index, totalProjects);
+  const timelineReached = useTimelineReach({
+    orbRef,
+    containerRef: itemRef,
+    lineProgress,
+    fallbackProgress,
+  });
 
   const hasAwakened = isLinked || (isInView && timelineReached);
 
@@ -49,7 +44,7 @@ const TimelineItem = memo(function TimelineItem({
   return (
     <div
       ref={itemRef}
-      className="absolute left-0 right-0"
+      className="absolute left-0 right-0 pointer-events-none"
       style={{ top: `${topOffset}px` }}
     >
       <div
@@ -57,13 +52,10 @@ const TimelineItem = memo(function TimelineItem({
         tabIndex={project.anchor ? -1 : undefined}
         aria-label={project.anchor ? project.title : undefined}
         role={project.anchor ? "region" : undefined}
-        className={`absolute group/item${isLinked ? " scroll-mt-24" : ""}`}
+        className={`relative pointer-events-auto group/item${isLinked ? " scroll-mt-24" : ""}`}
         style={{
-          top: 0,
-          ...(isLeft
-            ? { right: `calc(50% + ${BRANCH_WIDTH}px)` }
-            : { left: `calc(50% + ${BRANCH_WIDTH}px)` }),
-          width: `calc(50% - ${BRANCH_WIDTH + 90}px)`,
+          marginLeft: isLeft ? OUTER_GUTTER : `calc(50% + ${BRANCH_WIDTH}px)`,
+          width: `calc(50% - ${BRANCH_WIDTH}px - ${OUTER_GUTTER})`,
         }}
         onMouseEnter={() => setIsHovered(true)}
         onMouseLeave={() => setIsHovered(false)}
@@ -85,10 +77,16 @@ const TimelineItem = memo(function TimelineItem({
 
         {/* Clickable Orb Smooth-Scroll Navigation Point */}
         <button
+          ref={orbRef}
           onClick={() => {
             itemRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
           }}
-          className="absolute top-1/2 z-30 -translate-y-1/2 -translate-x-1/2 flex items-center justify-center pointer-events-auto cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:ring-offset-2 focus:ring-offset-black rounded-full transition-transform hover:scale-110 active:scale-95"
+          tabIndex={hasAwakened ? 0 : -1}
+          className={`absolute top-1/2 z-30 -translate-y-1/2 -translate-x-1/2 flex items-center justify-center rounded-full transition-transform focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:ring-offset-2 focus:ring-offset-black ${
+            hasAwakened
+              ? "pointer-events-auto cursor-pointer active:scale-95"
+              : "pointer-events-none"
+          }`}
           style={{
             ...(isLeft
               ? { left: `calc(100% + ${BRANCH_WIDTH}px)` }

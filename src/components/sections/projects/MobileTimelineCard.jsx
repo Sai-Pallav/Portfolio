@@ -1,7 +1,7 @@
-import { useRef, useState, useEffect, memo } from "react";
+import { useRef, memo } from "react";
 import { motion, useScroll, useInView } from "framer-motion";
 import TimelineNode from "./TimelineNode";
-import { getMobileJunctionProgress } from "./timelineAnimation";
+import { getMobileJunctionProgress, useTimelineReach } from "./timelineAnimation";
 
 const CATEGORY_LABELS = {
   fullstack: {
@@ -48,26 +48,15 @@ const MobileTimelineCard = memo(function MobileTimelineCard({
   isLinked,
 }) {
   const cardRef = useRef(null);
+  const orbRef = useRef(null);
   const isInView = useInView(cardRef, { once: true, margin: "-100px 0px" });
-  const junctionProgress = getMobileJunctionProgress(index, totalProjects);
-  const [timelineReached, setTimelineReached] = useState(false);
-
-  useEffect(() => {
-    if (!lineProgress) {
-      setTimelineReached(true);
-      return;
-    }
-    if (lineProgress.get() >= junctionProgress) {
-      setTimelineReached(true);
-      return;
-    }
-    const unsubscribe = lineProgress.on("change", (latest) => {
-      if (latest >= junctionProgress) {
-        setTimelineReached(true);
-      }
-    });
-    return () => unsubscribe();
-  }, [lineProgress, junctionProgress]);
+  const fallbackProgress = getMobileJunctionProgress(index, totalProjects);
+  const timelineReached = useTimelineReach({
+    orbRef,
+    containerRef: cardRef,
+    lineProgress,
+    fallbackProgress,
+  });
 
   const hasAwakened = isLinked || (isInView && timelineReached);
   const catInfo = CATEGORY_LABELS[project.category] || { label: 'Project', icon: null };
@@ -89,10 +78,16 @@ const MobileTimelineCard = memo(function MobileTimelineCard({
     >
       {/* Clickable Orb Smooth-Scroll Navigation Point */}
       <button
+        ref={orbRef}
         onClick={() => {
           cardRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
         }}
-        className="absolute left-[11px] top-1/2 -translate-x-1/2 -translate-y-1/2 z-20 flex items-center justify-center pointer-events-auto cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:ring-offset-2 focus:ring-offset-black rounded-full transition-transform hover:scale-110 active:scale-95"
+        tabIndex={hasAwakened ? 0 : -1}
+        className={`absolute left-[11px] top-1/2 -translate-x-1/2 -translate-y-1/2 z-20 flex items-center justify-center rounded-full transition-transform focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:ring-offset-2 focus:ring-offset-black ${
+          hasAwakened
+            ? "pointer-events-auto cursor-pointer active:scale-95"
+            : "pointer-events-none"
+        }`}
         aria-label={`Scroll to ${project.title}`}
       >
         <TimelineNode scrollYProgress={scrollYProgress} hasAwakened={hasAwakened} />
@@ -146,16 +141,18 @@ const MobileTimelineCard = memo(function MobileTimelineCard({
       >
         {/* Connection edge accent line (outside overflow-hidden and card border so it centers cleanly on the card edge) */}
         <div
-          className="absolute top-1/2 -translate-y-1/2 -left-[1.5px] w-1 h-10 rounded-full z-20 pointer-events-none border border-[var(--accent)]/30 transition-all duration-250"
+          className="absolute top-1/2 -translate-y-1/2 -left-[2.5px] w-1.5 h-7 rounded-full z-20 pointer-events-none border border-white/25 transition-all duration-250"
           style={{
-            background: "linear-gradient(to bottom, var(--accent), var(--accent-hover))",
-            boxShadow: "inset 0 1px 1px rgba(255, 255, 255, 0.3)",
+            background:
+              "linear-gradient(180deg, var(--accent-hover) 0%, var(--accent) 55%, color-mix(in srgb, var(--accent) 82%, #000) 100%)",
+            boxShadow:
+              "0 0 10px color-mix(in srgb, var(--accent) 35%, transparent), inset 0 1px 1px rgba(255, 255, 255, 0.45)",
           }}
           aria-hidden="true"
         />
 
         <div
-          className="relative rounded-[20px] border border-b-0 overflow-hidden transition-all duration-250 shadow-[0_12px_36px_-6px_rgba(0,0,0,0.65)] hover:shadow-[0_24px_55px_-10px_rgba(0,0,0,0.85)]"
+          className="relative rounded-[20px] border border-b-0 overflow-hidden transition-all duration-250 shadow-[0_12px_36px_-6px_rgba(0,0,0,0.65),inset_0_1px_1px_rgba(255,255,255,0.08)] hover:shadow-[0_24px_55px_-10px_rgba(0,0,0,0.85),inset_0_1px_1px_rgba(255,255,255,0.12)]"
           style={{
             background: `
               radial-gradient(ellipse 110% 70% at 0% 0%, color-mix(in srgb, var(--accent) 18%, transparent) 0%, color-mix(in srgb, var(--accent-secondary, var(--accent)) 8%, transparent) 45%, transparent 100%),
@@ -167,7 +164,6 @@ const MobileTimelineCard = memo(function MobileTimelineCard({
             borderColor: 'var(--border)',
             borderBottom: 'none',
             backdropFilter: "blur(12px)",
-            boxShadow: "0 12px 36px -6px rgba(0, 0, 0, 0.65), inset 0 1px 1px rgba(255, 255, 255, 0.08)",
           }}
         >
           {/* Directional top-left rim highlight */}
@@ -206,7 +202,7 @@ const MobileTimelineCard = memo(function MobileTimelineCard({
             {/* macOS Style HUD Mockup Bar */}
             <div className="absolute top-0 left-0 right-0 h-7 bg-black/40 backdrop-blur-md border-b border-white/[0.03] flex items-center justify-between px-3 z-20">
               {/* macOS Window dots */}
-              <div className="flex items-center gap-1.2" aria-hidden="true">
+              <div className="flex items-center gap-1.5" aria-hidden="true">
                 <span className="w-2 h-2 rounded-full border border-black/10 shadow-sm" style={{ background: "radial-gradient(circle at 30% 30%, #ff7b72, #ff5f56)" }} />
                 <span className="w-2 h-2 rounded-full border border-black/10 shadow-sm" style={{ background: "radial-gradient(circle at 30% 30%, #ffde6a, #ffbd2e)" }} />
                 <span className="w-2 h-2 rounded-full border border-black/10 shadow-sm" style={{ background: "radial-gradient(circle at 30% 30%, #46e35c, #27c93f)" }} />
@@ -256,9 +252,9 @@ const MobileTimelineCard = memo(function MobileTimelineCard({
                   backdropFilter: "blur(8px)",
                 }}
               >
-                <span className="relative flex h-1.2 w-1.2">
+                <span className="relative flex h-1.5 w-1.5">
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[var(--accent)] opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-1.2 w-1.2 bg-[var(--accent)]"></span>
+                  <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-[var(--accent)]"></span>
                 </span>
                 Featured
               </div>

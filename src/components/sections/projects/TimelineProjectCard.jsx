@@ -5,18 +5,20 @@ const TimelineProjectCard = memo(function TimelineProjectCard({ project, index, 
     <div className="relative group/card transition-transform duration-[450ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-1">
       {/* Connection port indicator (outside overflow-hidden and card border so it centers cleanly on the card edge) */}
       <div
-        className={`absolute top-1/2 -translate-y-1/2 w-1 h-12 rounded-full z-20 pointer-events-none transition-all duration-250 border border-[var(--accent)]/30 ${isLeft ? "-right-[1.5px]" : "-left-[1.5px]"
+        className={`absolute top-1/2 -translate-y-1/2 w-1.5 h-8 rounded-full z-20 pointer-events-none transition-all duration-250 border border-white/25 ${isLeft ? "-right-[2.5px]" : "-left-[2.5px]"
           }`}
         style={{
-          background: "linear-gradient(to bottom, var(--accent), var(--accent-hover))",
-          boxShadow: "inset 0 1px 1px rgba(255, 255, 255, 0.3)",
+          background:
+            "linear-gradient(180deg, var(--accent-hover) 0%, var(--accent) 55%, color-mix(in srgb, var(--accent) 82%, #000) 100%)",
+          boxShadow:
+            "0 0 10px color-mix(in srgb, var(--accent) 35%, transparent), inset 0 1px 1px rgba(255, 255, 255, 0.45)",
         }}
         aria-hidden="true"
       />
 
       {/* Card container */}
       <div
-        className="relative rounded-[22px] border border-b-0 overflow-hidden transition-shadow duration-[450ms] ease-[cubic-bezier(0.22,1,0.36,1)] shadow-[0_12px_36px_-6px_rgba(0,0,0,0.65)] hover:shadow-[0_24px_55px_-10px_rgba(0,0,0,0.85)]"
+        className="relative rounded-[22px] border border-b-0 overflow-hidden transition-shadow duration-[450ms] ease-[cubic-bezier(0.22,1,0.36,1)] shadow-[0_12px_36px_-6px_rgba(0,0,0,0.65),inset_0_1px_1px_rgba(255,255,255,0.08)] hover:shadow-[0_24px_55px_-10px_rgba(0,0,0,0.85),inset_0_1px_1px_rgba(255,255,255,0.12)]"
         style={{
           background: `
             radial-gradient(ellipse 110% 70% at 0% 0%, color-mix(in srgb, var(--accent) 18%, transparent) 0%, color-mix(in srgb, var(--accent-secondary, var(--accent)) 8%, transparent) 45%, transparent 100%),
@@ -28,7 +30,6 @@ const TimelineProjectCard = memo(function TimelineProjectCard({ project, index, 
           borderColor: 'var(--border)',
           borderBottom: 'none',
           backdropFilter: "blur(12px)",
-          boxShadow: "0 12px 36px -6px rgba(0, 0, 0, 0.65), inset 0 1px 1px rgba(255, 255, 255, 0.08)",
         }}
       >
         {/* Directional top-left rim highlight */}
