@@ -219,7 +219,7 @@ export const WirePaths = memo(function WirePaths({
   const flowTrigUniform = useContext(FlowTrigContext)
   const glow = themeConfig.glowIntensity ?? 1.0
   const opacity = themeConfig.wireOpacity ?? 0.94
-  const auraScale = themeConfig.ribbonAuraScale ?? 1.0
+  const auraScale = themeConfig.ribbonAuraScale ?? 0.68
   const maxAlpha = themeConfig.ribbonMaxAlpha ?? 1.0
 
   const pCoreGeo = primaryCoreGeo || primaryFgGeo
@@ -272,8 +272,8 @@ export const WirePaths = memo(function WirePaths({
   // Merge the 5 static additive line layers into 1 single LineSegments BufferGeometry per wing
   const mergedLineGeo = useMemo(() => {
     return mergeWirePathLayers([
-      // 1. 44 Companion Silk Strands (alpha mult: 1.0 * glow via uGlowIntensity)
-      { geo: sfGeo, defaultColor: sfColor, alphaMultiplier: 1.0, silkPalette, scaleByGlow: true },
+      // 1. Companion silk strands, kept below the primary cores
+      { geo: sfGeo, defaultColor: sfColor, alphaMultiplier: 0.78, silkPalette, scaleByGlow: true },
       // 2. Hero 0, 1, 3: 6-Pass Primary Aura (alpha mult: 0.32 * auraScale * glow via uGlowIntensity)
       { geo: pHaloGeo, defaultColor: haloColor, alphaMultiplier: 0.32 * auraScale, scaleByGlow: true },
       // 3. Hero 2: 6-Pass Secondary Accent Aura (alpha mult: 0.42 * auraScale * glow via uGlowIntensity)

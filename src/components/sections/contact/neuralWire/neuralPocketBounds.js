@@ -2466,11 +2466,11 @@ function addInnerTipFeederTrunk(rawNodes, edges, sign, isoXScale, isoYScale, lut
   }
 }
 
-const SIGNAL_ROUTES_PER_WING = 60
+const SIGNAL_ROUTES_PER_WING = 48
+export const MIN_NEURAL_LAYOUT_SCALE = 0.68
 const WANDER_SCALE_MIN = 0.35
-// A node may wander at most this share of the distance to its nearest same-layer neighbour (iso units,
-// where the reference wander radius is about 0.18), so neighbours cannot cross or pile onto each other.
-const WANDER_COLLIDE_K = 2.5
+// Limit wander toward nearby projected nodes, leaving room for both nodes to move.
+const WANDER_COLLIDE_K = 1.9
 // Sky-like depth strength, 0 (flat) to 1 (strong). Near-side stars are brighter, bigger and whiter and far-side
 // stars faint, small and cool (see the point shader); here it also makes far stars wander less (parallax).
 export const NEURAL_DEPTH_CONTRAST = 0.35
@@ -2480,7 +2480,7 @@ export const NEURAL_DEPTH_CONTRAST = 0.35
  * close to home; nodes with plenty of neighbours roam freely. Measured on the projected (screen-plane)
  * layout as the distance to the 3rd-nearest visible web node, relative to this wing's own spread.
  */
-function computeWanderScales(rawNodes) {
+function computeWanderScales(rawNodes, wanderProjection) {
   const scales = new Float32Array(rawNodes.length).fill(1)
   const web = rawNodes.filter(n => n.isWeb && n.connectedCount > 0)
   if (web.length < 8) return scales
@@ -2516,20 +2516,42 @@ function computeWanderScales(rawNodes) {
   // edges and any signal on them agree exactly.
   // Neighbours that matter are the connected stars and junctions; the faint dust sits close to everything.
   const visible = rawNodes.filter(n => !n.isWeb || n.connectedCount > 0)
+  const projectedPoint = new THREE.Vector3()
+  const collisionCoords = wanderProjection ? rawNodes.map(n => {
+    projectedPoint.copy(n.pos).applyMatrix4(wanderProjection)
+    return { isoX: projectedPoint.x, isoY: projectedPoint.y }
+  }) : rawNodes
   const structureGrid = new IsotropicGrid2D(0.3)
-  for (const n of rawNodes) if (n.isWeb && n.connectedCount > 0) structureGrid.insert(n.isoX, n.isoY, n.idx)
+  const wanderPriority = new Float32Array(rawNodes.length)
+  for (const n of web) {
+    const { isoX, isoY } = collisionCoords[n.idx]
+    structureGrid.insert(isoX, isoY, n.idx)
+    const outerPocket = THREE.MathUtils.smoothstep(n.u, 0.36, 0.62)
+      * (1 - THREE.MathUtils.smoothstep(n.u, 0.83, 0.95))
+    const foreground = THREE.MathUtils.smoothstep(n.w_depth, -0.25, 0.72)
+    wanderPriority[n.idx] = outerPocket * foreground
+  }
   for (const n of visible) {
+    const { isoX, isoY } = collisionCoords[n.idx]
+    const priority = wanderPriority[n.idx]
     let nearest = 0.6
-    const count = structureGrid.queryRadius(n.isoX, n.isoY, 0.6, rawNodes)
+    let travelLimit = 1
+    const count = structureGrid.queryRadius(isoX, isoY, 0.6, collisionCoords)
     for (let q = 0; q < count; q++) {
-      const other = rawNodes[structureGrid.queryIds[q]]
-      if (other === n) continue
-      nearest = Math.min(nearest, Math.hypot(n.isoX - other.isoX, n.isoY - other.isoY, n.isoZ - other.isoZ))
+      const peer = structureGrid.queryIds[q]
+      if (peer === n.idx) continue
+      const distance = structureGrid.queryDistances[q]
+      const room = THREE.MathUtils.smoothstep(distance, 0.045, 0.15)
+      // Each pair shares the same total allowance, with more assigned to foreground nodes in open pockets.
+      const share = 1 + 0.78 * room * (priority - wanderPriority[peer])
+      travelLimit = Math.min(travelLimit, WANDER_COLLIDE_K * distance * share)
+      nearest = Math.min(nearest, distance)
     }
-    const collide = Math.min(1, WANDER_COLLIDE_K * nearest)
+    const room = THREE.MathUtils.smoothstep(nearest, 0.045, 0.15)
+    const preferredScale = THREE.MathUtils.lerp(scales[n.idx], 1, room * priority)
     const wall = 1 - 0.45 * THREE.MathUtils.smoothstep(Math.abs(n.v_funnel), 0.80, 0.97)
     const depth = 1 - 0.6 * NEURAL_DEPTH_CONTRAST * (1 - 0.5 * (n.w_depth + 1))
-    scales[n.idx] = THREE.MathUtils.clamp(Math.min(scales[n.idx], collide) * wall * depth, 0.15, 1)
+    scales[n.idx] = Math.min(preferredScale, travelLimit) * wall * depth
   }
 
   // Phase groups 120 degrees apart, chosen so each node's on-screen neighbourhood holds all three. Their
@@ -2564,6 +2586,7 @@ function computeWanderScales(rawNodes) {
   return scales
 }
 const SIGNAL_SPEED_ISO = 0.75
+const SIGNAL_TRAVEL_RATE = 0.8
 const SIGNAL_MIN_HOPS = 4
 const SIGNAL_RIPPLE_SPEED_ISO = 1.1
 // Ripple arrivals are stored as time + 32 so the shader can tell them from signal arrivals (times < 24).
@@ -2640,7 +2663,7 @@ function buildSignalRoutes(rawNodes, edges, validEdgeIndices, validEdgeCount, si
           break
         }
       }
-      const dur = Math.max(0.12, isoLen(rawNodes[cur], rawNodes[pick.other]) / (SIGNAL_SPEED_ISO * speed))
+      const dur = Math.max(0.12, isoLen(rawNodes[cur], rawNodes[pick.other]) / (SIGNAL_SPEED_ISO * speed)) / SIGNAL_TRAVEL_RATE
       if (total + dur > maxSpan) break
       path.push({ k: pick.k, from: cur, to: pick.other, dur })
       total += dur
@@ -2668,8 +2691,8 @@ function buildSignalRoutes(rawNodes, edges, validEdgeIndices, validEdgeCount, si
         size: style.size,
         heat,
       })
-      if (h === 0 && !isChild) addTo(primary, hop.from, t0, 2)
-      addTo(primary, hop.to, (t + hop.dur) % cycleSeconds, 2)
+      if (h === 0 && !isChild) addTo(primary, hop.from, t0, 4)
+      addTo(primary, hop.to, (t + hop.dur) % cycleSeconds, 4)
       t += hop.dur
       arrivals.push({ node: hop.to, time: t, heat, brightness: style.brightness, size: style.size })
     }
@@ -2682,7 +2705,8 @@ function buildSignalRoutes(rawNodes, edges, validEdgeIndices, validEdgeCount, si
     const origin = starts[Math.floor(prng() * starts.length)]
     const rank = hubRank(origin)
     const speed = 0.75 + 0.6 * prng()
-    const path = walk(origin, 8 + Math.floor(prng() * 5), speed, 0.8 * cycleSeconds)
+    // Shorter paths leave gaps between signals even with longer travel times per hop.
+    const path = walk(origin, 5 + Math.floor(prng() * 5), speed, 0.8 * cycleSeconds)
     if (path.length < SIGNAL_MIN_HOPS) continue
 
     const style = {
@@ -2701,7 +2725,7 @@ function buildSignalRoutes(rawNodes, edges, validEdgeIndices, validEdgeCount, si
       const at = arrivals[h]
       const hubChance = hubRank(at.node) >= 2 ? 0.7 : hubRank(at.node) === 1 ? 0.25 : 0
       if (hubChance === 0 || prng() > hubChance) continue
-      const childPath = walk(at.node, 3 + Math.floor(prng() * 4), 0.75 + 0.6 * prng(), 0.45 * cycleSeconds)
+      const childPath = walk(at.node, 2 + Math.floor(prng() * 2), 0.75 + 0.6 * prng(), 0.45 * cycleSeconds)
       if (childPath.length < 2) continue
       commit(childPath, at.time, { heat: at.heat, brightness: at.brightness * 0.85, size: at.size * 0.92 }, true)
       spawned++
@@ -2739,12 +2763,12 @@ function buildSignalRoutes(rawNodes, edges, validEdgeIndices, validEdgeCount, si
  * @param {object} [config={}]
  * @returns {{ linesGeo: THREE.BufferGeometry, pointsGeo: THREE.BufferGeometry, hazeGeo: THREE.BufferGeometry }}
  */
-export function generateRefinedNeuralField(side, H = H_VAL, config = {}, projectionAspect = 1.8 * (config.breadthMultiplier ?? 1), xScale = 1.0, violetPolish = false) {
+export function generateRefinedNeuralField(side, H = H_VAL, config = {}, projectionAspect = 1.8 * (config.breadthMultiplier ?? 1), xScale = 1.0, violetPolish = false, wanderProjection) {
   const isLeft = side === 'left'
   const sign = isLeft ? -1 : 1
   const seed = isLeft ? 314159 : 271828
   const prng = createPrng(seed)
-  const safeXScale = Math.max(0.75, Math.min(2.6, xScale || 1.0))
+  const safeXScale = Math.max(MIN_NEURAL_LAYOUT_SCALE, Math.min(2.6, xScale || 1.0))
   const safeAspect = Math.max(0.5, Math.min(8.0, projectionAspect || 1.8))
   const isoYScale = safeAspect * safeXScale
 
@@ -2774,7 +2798,7 @@ export function generateRefinedNeuralField(side, H = H_VAL, config = {}, project
     }
   }
   const signals = buildSignalRoutes(rawNodes, edges, validEdgeIndices, validEdgeCount, sign, SIGNAL_CYCLE_SECONDS)
-  const wanderScale = computeWanderScales(rawNodes)
+  const wanderScale = computeWanderScales(rawNodes, wanderProjection)
   const clusterOf = assignClusters(rawNodes)
 
   const lineVertCount = validEdgeCount * 2

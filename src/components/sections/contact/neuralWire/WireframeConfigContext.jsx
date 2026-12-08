@@ -19,7 +19,7 @@ export const DEFAULT_SIDE_CONFIG = {
   outerFade: 0.13,           // Soft feather fade distance at outer tips
 
   // ── Waves & Amplitude ──
-  amplitude: 1.7,            // Wave oscillation amplitude multiplier
+  amplitude: 1.8,            // Wave oscillation amplitude multiplier
   frequency: 0.85,           // Wave frequency / cycles multiplier
   zAmplitude: 1.5,           // Z-depth wave oscillation multiplier
   wingSweep: 0,              // Wing sweep curvature (outer parabolic lift)

@@ -24,6 +24,7 @@ export const WIRE_THEME_PALETTES = {
     particle: '#7dd3fc',
     wireOpacity: 0.94,
     glowIntensity: 1.15,
+    ribbonAuraScale: 0.58,
   },
   // 3. Nordic Frost: Exact --accent (#3b82f6), --accent-secondary (#6366f1), --accent-hover (#60a5fa)
   'nordic-frost': {
@@ -44,13 +45,13 @@ export const WIRE_THEME_PALETTES = {
     particle: '#d1b8f9',
     wireOpacity: 0.78,
     glowIntensity: 0.72,
-    ribbonAuraScale: 0.70,
+    ribbonAuraScale: 0.64,
     ribbonMaxAlpha: 0.72,
     neuralHazeColor: '#50396e',
     neuralBaseColor: '#46256d',
     neuralMidColor: '#8c66c4',
     neuralHotColor: '#f7f3ff',
-    neuralHazeScale: 0.40,
+    neuralHazeScale: 0.34,
     neuralHazeAlphaCap: 0.014,
     neuralLineScale: 0.92,
     neuralSignalGain: 1.04,

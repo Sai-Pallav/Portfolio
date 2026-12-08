@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import { Canvas, useThree, useFrame, useStore } from '@react-three/fiber'
 import { useThemeContext } from '@/context/ThemeContext'
 import { getWireThemeConfig } from './wireThemeConfig'
+import { calculateRibbonLayout } from './ribbonLayout'
 import { getSideWireData } from './generateWireGeometry'
 import { useWireframeConfig } from './WireframeConfigContext'
 import { WirePaths } from './WirePaths'
@@ -158,7 +159,7 @@ const RibbonGroup = memo(function RibbonGroup({ ribbon, layout, children }) {
  * Responsive 3D scene containing 4 independent ribbon groups.
  */
 function NeuralScene({ themeKey, isInView, isDocumentHidden, reducedMotion, onContextLost, sceneStoreRef }) {
-  const { gl, viewport, invalidate } = useThree()
+  const { gl, viewport, invalidate, size } = useThree()
   const store = useStore()
   const { ribbons, animationSpeeds } = useWireframeConfig()
   const timeUniform = useMemo(() => ({ value: 0 }), [])
@@ -309,35 +310,6 @@ function NeuralScene({ themeKey, isInView, isDocumentHidden, reducedMotion, onCo
     }
   }, [baseThemeConfig, viewport.width, viewport.height, ribbons, invalidate])
 
-  // Responsive layout calculation per ribbon config
-  const calculateLayout = useCallback((ribbonConfig) => {
-    const halfWidth = viewport.width / 2
-
-    let baseStart
-    if (viewport.width >= 8.5) {
-      baseStart = 2.30
-    } else if (viewport.width <= 5.5) {
-      baseStart = 1.65
-    } else {
-      baseStart = 1.65 + ((viewport.width - 5.5) / 3.0) * 0.65
-    }
-
-    const innerExt = (ribbonConfig.innerExtension ?? 0.0) - (ribbonConfig.innerGap ?? 0.0)
-    const xInner = Math.max(0.05, baseStart - innerExt)
-
-    const baseEnd = Math.max(halfWidth * 1.28, 7.2)
-    const outerExt = (ribbonConfig.outerExtension ?? 1.5) * 1.2 + (ribbonConfig.outerXOffset ?? 0.0)
-    const xOuter = Math.max(xInner + 2.0, baseEnd + outerExt)
-
-    const span = (xOuter - xInner) * (ribbonConfig.lengthMultiplier ?? 1.0)
-    const scaleX = span / 10.0
-    const scaleY = Math.max(0.60, Math.min(1.35, span * 0.18)) * (ribbonConfig.breadthMultiplier ?? 1.0)
-    const scaleZ = ribbonConfig.depthMultiplier ?? 1.0
-    const nodeScale = Math.max(0.65, Math.min(1.35, scaleY)) * (ribbonConfig.nodeScale ?? 1.0)
-
-    return { xStart: xInner, xEnd: xOuter, span, scaleX, scaleY, scaleZ, nodeScale }
-  }, [viewport.width])
-
   // Decoupled memoization: geometry, layout, and themeConfig update independently
   const wireEntries = useMemo(
     () => ribbons.map(ribbon => getSideWireData(ribbon.side, ribbon)),
@@ -345,8 +317,8 @@ function NeuralScene({ themeKey, isInView, isDocumentHidden, reducedMotion, onCo
   )
 
   const layouts = useMemo(
-    () => ribbons.map(ribbon => calculateLayout(ribbon)),
-    [ribbons, calculateLayout]
+    () => ribbons.map(ribbon => calculateRibbonLayout(viewport.width, size.width, ribbon)),
+    [ribbons, viewport.width, size.width]
   )
 
   const themeConfigs = useMemo(

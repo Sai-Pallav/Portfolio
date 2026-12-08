@@ -42,7 +42,7 @@ const StardustShader = {
 
     void main() {
       vec4 tex = texture2D(uTexture, gl_PointCoord);
-      gl_FragColor = vec4(vColor, tex.a * clamp(vAlpha * 0.90, 0.0, 1.0));
+      gl_FragColor = vec4(vColor, tex.a * clamp(vAlpha * 0.72, 0.0, 1.0));
     }
   `,
 }
