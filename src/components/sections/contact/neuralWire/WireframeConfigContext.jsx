@@ -131,6 +131,7 @@ function clampParamValue(key, num) {
 export const DEFAULT_ANIMATION_SPEEDS = {
   waveSpeed: 1,
   neuralSpeed: 1,
+  nodeWanderSpeed: 1.5,
 }
 
 // eslint-disable-next-line react-refresh/only-export-components
@@ -607,8 +608,7 @@ export function WireframeConfigProvider({ children }) {
       }
       if (
         isPlainObject(parsed.animationSpeeds) ||
-        'waveSpeed' in parsed ||
-        'neuralSpeed' in parsed ||
+        Object.keys(DEFAULT_ANIMATION_SPEEDS).some(key => key in parsed) ||
         result.hasSideChanges
       ) {
         setAnimationSpeeds(result.animationSpeeds)

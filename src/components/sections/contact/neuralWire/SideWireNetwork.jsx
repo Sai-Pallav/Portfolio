@@ -5,7 +5,7 @@ import { useThemeContext } from '@/context/ThemeContext'
 import { getWireThemeConfig } from './wireThemeConfig'
 import { calculateRibbonLayout } from './ribbonLayout'
 import { getSideWireData } from './generateWireGeometry'
-import { useWireframeConfig } from './WireframeConfigContext'
+import { DEFAULT_ANIMATION_SPEEDS, useWireframeConfig } from './WireframeConfigContext'
 import { WirePaths } from './WirePaths'
 import { BeadedStreams } from './BeadedStreams'
 import { NeuralNetworkField } from './NeuralNetworkField'
@@ -16,6 +16,7 @@ import {
   NeuralTimeContext,
   FLOW_OMEGA,
   NEURAL_TIME_SCALE,
+  NEURAL_PHASE_WINDOW_SECONDS,
   isWaveAnimationPaused,
   setCurrentWaveAnimationTime,
   isNeuralAnimationPaused,
@@ -82,15 +83,19 @@ function getReducedMotion() {
 }
 
 // The uniforms are imperative GPU values; updating them does not change React state.
+function setUniformTime(uniform, value) {
+  uniform.value = value
+}
+
 function setFlowTime(timeUniform, flowTrigUniform, value) {
-  timeUniform.value = value
+  setUniformTime(timeUniform, value)
   setCurrentWaveAnimationTime(value)
   const angle = FLOW_OMEGA * value
   flowTrigUniform.value.set(Math.cos(angle), Math.sin(angle))
 }
 
 function setNeuralTime(neuralTimeUniform, value) {
-  neuralTimeUniform.value = value
+  setUniformTime(neuralTimeUniform, value)
   setCurrentNeuralAnimationTime(value)
 }
 
@@ -164,17 +169,20 @@ function NeuralScene({ themeKey, isInView, isDocumentHidden, reducedMotion, onCo
   const { ribbons, animationSpeeds } = useWireframeConfig()
   const timeUniform = useMemo(() => ({ value: 0 }), [])
   const flowTrigUniform = useMemo(() => ({ value: new THREE.Vector2(1, 0) }), [])
-  const neuralTimeUniform = useMemo(() => ({ value: 0 }), [])
+  const neuralClocks = useMemo(() => ({ signal: { value: 0 }, wander: { value: 0 }, ambient: { value: 0 } }), [])
+  const { signal: neuralTimeUniform, wander: wanderTimeUniform, ambient: ambientTimeUniform } = neuralClocks
   const elapsed = useRef(0)
   const neuralElapsed = useRef(0)
   const waveSpeedRef = useRef(animationSpeeds?.waveSpeed ?? 1)
-  const neuralSpeedRef = useRef(animationSpeeds?.neuralSpeed ?? 1)
+  const neuralSpeedRef = useRef(animationSpeeds?.neuralSpeed ?? DEFAULT_ANIMATION_SPEEDS.neuralSpeed)
+  const wanderSpeedRef = useRef(animationSpeeds?.nodeWanderSpeed ?? DEFAULT_ANIMATION_SPEEDS.nodeWanderSpeed)
   const [isWavePaused, setIsWavePaused] = useState(() => isWaveAnimationPaused)
   const [isNeuralPaused, setIsNeuralPaused] = useState(() => isNeuralAnimationPaused)
 
   useLayoutEffect(() => {
     waveSpeedRef.current = animationSpeeds?.waveSpeed ?? 1
-    neuralSpeedRef.current = animationSpeeds?.neuralSpeed ?? 1
+    neuralSpeedRef.current = animationSpeeds?.neuralSpeed ?? DEFAULT_ANIMATION_SPEEDS.neuralSpeed
+    wanderSpeedRef.current = animationSpeeds?.nodeWanderSpeed ?? DEFAULT_ANIMATION_SPEEDS.nodeWanderSpeed
   }, [animationSpeeds])
 
   useLayoutEffect(() => {
@@ -217,7 +225,7 @@ function NeuralScene({ themeKey, isInView, isDocumentHidden, reducedMotion, onCo
       invalidate()
     }
     const handleNeuralSeek = (e) => {
-      if (typeof e.detail?.time === 'number') {
+      if (Number.isFinite(e.detail?.time)) {
         neuralElapsed.current = e.detail.time
         setNeuralTime(neuralTimeUniform, neuralElapsed.current)
         invalidate()
@@ -238,16 +246,23 @@ function NeuralScene({ themeKey, isInView, isDocumentHidden, reducedMotion, onCo
   useFrame((_, delta) => {
     if (!isInView || isDocumentHidden || reducedMotion) return
     const dt = Math.min(delta, 0.05)
-    // Keep monotonically advancing phase clocks independently for waves and neural network.
+    // Advance each clock from frame time so changing one rate preserves the other phases.
     const waveRate = waveSpeedRef.current
     if (!isWavePaused && waveRate > 0) {
       elapsed.current += dt * waveRate
       setFlowTime(timeUniform, flowTrigUniform, elapsed.current)
     }
-    const neuralRate = neuralSpeedRef.current
-    if (!isNeuralPaused && neuralRate > 0) {
-      neuralElapsed.current += dt * neuralRate * NEURAL_TIME_SCALE
-      setNeuralTime(neuralTimeUniform, neuralElapsed.current)
+    if (!isNeuralPaused) {
+      const neuralRate = neuralSpeedRef.current
+      const wanderRate = wanderSpeedRef.current
+      if (neuralRate > 0) {
+        neuralElapsed.current += dt * neuralRate * NEURAL_TIME_SCALE
+        setNeuralTime(neuralTimeUniform, neuralElapsed.current)
+      }
+      if (wanderRate > 0) setUniformTime(wanderTimeUniform, wanderTimeUniform.value + dt * wanderRate * NEURAL_TIME_SCALE)
+      if (neuralRate > 0 || wanderRate > 0) {
+        setUniformTime(ambientTimeUniform, (ambientTimeUniform.value + dt) % NEURAL_PHASE_WINDOW_SECONDS)
+      }
     }
   })
 
@@ -270,6 +285,8 @@ function NeuralScene({ themeKey, isInView, isDocumentHidden, reducedMotion, onCo
       neuralElapsed.current = 0
       setFlowTime(timeUniform, flowTrigUniform, 0)
       setNeuralTime(neuralTimeUniform, 0)
+      setUniformTime(wanderTimeUniform, 0)
+      setUniformTime(ambientTimeUniform, 0)
     }
     if (!reducedMountedRef.current) {
       reducedMountedRef.current = true
@@ -278,7 +295,7 @@ function NeuralScene({ themeKey, isInView, isDocumentHidden, reducedMotion, onCo
     if (isActiveRef.current) {
       invalidate()
     }
-  }, [reducedMotion, timeUniform, flowTrigUniform, neuralTimeUniform, invalidate])
+  }, [reducedMotion, timeUniform, flowTrigUniform, neuralTimeUniform, wanderTimeUniform, ambientTimeUniform, invalidate])
 
   // Trigger a single invalidate() when resuming from document.hidden or off-screen under demand frameloop
   // only if R3F's frameloop 'never' -> 'demand' transition has not already queued/rendered a frame.
@@ -334,7 +351,7 @@ function NeuralScene({ themeKey, isInView, isDocumentHidden, reducedMotion, onCo
   return (
     <FlowTimeContext.Provider value={timeUniform}>
       <FlowTrigContext.Provider value={flowTrigUniform}>
-        <NeuralTimeContext.Provider value={neuralTimeUniform}>
+        <NeuralTimeContext.Provider value={neuralClocks}>
           <group>
             {ribbons.map((ribbon, idx) => {
               const wireData = wireEntries[idx]
@@ -419,7 +436,10 @@ export default memo(function SideWireNetwork({ isInView = true }) {
   }, [])
 
   const waveActive = !isWavePaused && (animationSpeeds?.waveSpeed ?? 1) > 0
-  const neuralActive = !isNeuralPaused && (animationSpeeds?.neuralSpeed ?? 1) > 0
+  const neuralActive = !isNeuralPaused && (
+    (animationSpeeds?.neuralSpeed ?? DEFAULT_ANIMATION_SPEEDS.neuralSpeed) > 0 ||
+    (animationSpeeds?.nodeWanderSpeed ?? DEFAULT_ANIMATION_SPEEDS.nodeWanderSpeed) > 0
+  )
   const needsContinuousFrames = !reducedMotion && (waveActive || neuralActive)
 
   const handleContextLost = useCallback(() => {

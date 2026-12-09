@@ -29,6 +29,7 @@ import {
   isNeuralAnimationPaused,
   setNeuralAnimationPaused,
   seekNeuralAnimationTime,
+  getNeuralScrubberPhase,
   currentNeuralAnimationTime,
   SIGNAL_CYCLE_SECONDS,
 } from './animationContract'
@@ -653,17 +654,25 @@ const ANIMATION_SPEED_SPECS = [
   {
     sectionId: 'neuralAnimSpeed',
     paramKey: 'neuralSpeed',
-    title: 'Neural Network Speed',
-    label: 'Neural Speed Multiplier',
-    description: 'Controls playback rate of node orbital wander, traveling signals, flashes, and mist drift',
+    title: 'Travelling Signal Speed',
+    label: 'Signal Speed Multiplier',
+    description: 'Controls travelling pulses and arrival flashes',
     baseCycleSeconds: SIGNAL_CYCLE_SECONDS / NEURAL_TIME_SCALE,
     cycleLabel: 'signal loop',
+  },
+  {
+    sectionId: 'nodeWanderSpeed',
+    paramKey: 'nodeWanderSpeed',
+    title: 'Node Wander Speed',
+    label: 'Wander Speed Multiplier',
+    description: 'Controls how fast nodes drift along their orbits',
   },
 ]
 
 function formatCycleLabel(baseSeconds, speed, isPaused, suffix) {
   if (isPaused) return 'Paused'
   if (speed <= 0.001) return 'Frozen (0.00x)'
+  if (baseSeconds === undefined) return `${speed.toFixed(2)}x`
   return `${(baseSeconds / speed).toFixed(baseSeconds >= 10 ? 1 : 2)}s ${suffix}`
 }
 
@@ -1063,7 +1072,7 @@ export default memo(function WireframeController({ isInView = true }) {
   )
   const [isNeuralPaused, setIsNeuralPaused] = useState(() => isNeuralAnimationPaused)
   const [neuralFreezeTime, setNeuralFreezeTime] = useState(() =>
-    snapToStep(currentNeuralAnimationTime % (SIGNAL_CYCLE_SECONDS || 24.0), 0, SIGNAL_CYCLE_SECONDS || 24.0, 0.2)
+    snapToStep(getNeuralScrubberPhase(currentNeuralAnimationTime), 0, SIGNAL_CYCLE_SECONDS, 0.2)
   )
 
   useEffect(() => {
@@ -1085,13 +1094,13 @@ export default memo(function WireframeController({ isInView = true }) {
     const handleNeuralPauseChange = (e) => {
       const paused = Boolean(e.detail?.paused)
       setIsNeuralPaused(paused)
-      if (paused && typeof e.detail?.time === 'number') {
-        setNeuralFreezeTime(snapToStep(e.detail.time % neuralPeriod, 0, neuralPeriod, 0.2))
+      if (paused && Number.isFinite(e.detail?.time)) {
+        setNeuralFreezeTime(snapToStep(getNeuralScrubberPhase(e.detail.time), 0, neuralPeriod, 0.2))
       }
     }
     const handleNeuralSeekChange = (e) => {
-      if (typeof e.detail?.time === 'number') {
-        setNeuralFreezeTime(snapToStep(e.detail.time % neuralPeriod, 0, neuralPeriod, 0.2))
+      if (Number.isFinite(e.detail?.time)) {
+        setNeuralFreezeTime(snapToStep(getNeuralScrubberPhase(e.detail.time), 0, neuralPeriod, 0.2))
       }
     }
 
@@ -1127,8 +1136,9 @@ export default memo(function WireframeController({ isInView = true }) {
   }, [isNeuralPaused])
 
   const handleNeuralSeek = useCallback((time) => {
+    if (!Number.isFinite(time)) return
     const period = SIGNAL_CYCLE_SECONDS || 24.0
-    const t = Math.max(0, Math.min(period, Number(time)))
+    const t = Math.max(0, Math.min(period, time))
     setNeuralFreezeTime(t)
     seekNeuralAnimationTime(t)
   }, [])
@@ -1927,7 +1937,6 @@ export default memo(function WireframeController({ isInView = true }) {
           <div data-section-group="animation-speeds" className="space-y-2">
             <div className="px-2.5 py-1.5 rounded-lg wf-accent-bg-soft border wf-accent-border-soft text-[10px] text-neutral-300 flex items-center justify-between gap-2">
               <span>Controls temporal speed across both wings</span>
-              <span className="font-mono wf-accent-text shrink-0">2 animations</span>
             </div>
             {ANIMATION_SPEED_SPECS.map((spec) => {
               const currentSpeed = animationSpeeds?.[spec.paramKey] ?? DEFAULT_ANIMATION_SPEEDS[spec.paramKey]

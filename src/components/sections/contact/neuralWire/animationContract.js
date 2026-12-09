@@ -17,16 +17,24 @@
 import * as THREE from 'three'
 import { createContext } from 'react'
 
-// Separate uniform contexts so wave ribbon motion and neural network animation can pause/scrub independently.
+// Wave motion, signal travel, node wander and the ambient effects have separate clocks.
 export const FlowTimeContext = createContext({ value: 0 })
 export const FlowTrigContext = createContext({ value: new THREE.Vector2(1, 0) })
-export const NeuralTimeContext = createContext({ value: 0 })
+export const NeuralTimeContext = createContext({
+  signal: { value: 0 },
+  wander: { value: 0 },
+  ambient: { value: 0 },
+})
 export const FLOW_SPEED = 0.857 // radians per second at 1× playback
 export const FLOW_OMEGA = FLOW_SPEED
 export const FLOW_PERIOD = 2 * Math.PI / FLOW_SPEED
-export const NEURAL_TIME_SCALE = 0.97 // neural clock seconds per real second at 1× playback
-// Neural signal routes repeat on this cycle; it divides the shaders' 240 s precision window.
+export const NEURAL_TIME_SCALE = 0.97 // neural animation seconds per real second at 1× playback
+export const NEURAL_PHASE_WINDOW_SECONDS = 240
+// The signal cycle divides the shader precision window so both wrap together.
 export const SIGNAL_CYCLE_SECONDS = 24
+export const SIGNAL_FLASH_ATTACK_SECONDS = 0.12
+export const SIGNAL_RIPPLE_OFFSET = 32
+export const SIGNAL_FEATURE_FLASH_OFFSET = 64
 export const DEPTH_DIM_MIN = 0.60
 export const DEPTH_DIM_MAX = 1.04
 export const DEPTH_NORM_EPS = 0.015
@@ -66,6 +74,11 @@ export function setCurrentNeuralAnimationTime(time) {
   }
 }
 
+export function getNeuralScrubberPhase(time) {
+  if (time >= 0 && time <= SIGNAL_CYCLE_SECONDS) return time
+  return THREE.MathUtils.euclideanModulo(time, SIGNAL_CYCLE_SECONDS)
+}
+
 export function setNeuralAnimationPaused(paused) {
   isNeuralAnimationPaused = Boolean(paused)
   if (typeof window !== 'undefined') {
@@ -78,6 +91,7 @@ export function setNeuralAnimationPaused(paused) {
 }
 
 export function seekNeuralAnimationTime(time) {
+  if (!Number.isFinite(time)) return
   setCurrentNeuralAnimationTime(time)
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('neural-animation-seek', { detail: { time } }))

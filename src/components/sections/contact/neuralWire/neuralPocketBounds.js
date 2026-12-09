@@ -22,7 +22,7 @@ import {
   getHeroWaveProfile,
   wingSweep,
 } from './generateWireGeometry.js'
-import { SIGNAL_CYCLE_SECONDS } from './animationContract.js'
+import { SIGNAL_CYCLE_SECONDS, SIGNAL_FLASH_ATTACK_SECONDS, SIGNAL_RIPPLE_OFFSET, SIGNAL_FEATURE_FLASH_OFFSET } from './animationContract.js'
 
 /**
  * Deterministic PRNG for neural pocket geometry.
@@ -224,24 +224,7 @@ function safeMax(a, b) {
 const STATIC_WAVE_PHASES = [0, Math.PI, 0.5 * Math.PI, 1.5 * Math.PI]
 const STATIC_FLARE_SIGNS = [0.85, -0.85, -0.45, 0.45]
 
-/**
- * Bake stationary 4-strand wave harmonics and static funnel radius for GPU live-pocket masking.
- * Preserves fixed 3D vertex positions (zero vertical accordion compression or horizontal slide).
- */
-function addStaticPocketMaskAttributes(geometry, H, config, nodeIds = null, waveCache = null, isLineSegments = false, rawMeta = null, peerNodeIds = null, peerCyl = null) {
-  const positions = geometry.getAttribute('position').array
-  const relCoords = geometry.getAttribute('aRelativeCoord').array
-  const count = relCoords.length / 4
-  const bias = new Float32Array(count * 4)
-  const cos = new Float32Array(count * 4)
-  const sin = new Float32Array(count * 4)
-  // [yRest, zRest_or_yRestB, R_u, wingSide] (wingSide filled during merge)
-  const frame = new Float32Array(count * 4)
-  const scratchProfile = new Float64Array(13)
-
-  const flatData = waveCache?.data
-  const flatFlags = waveCache?.computed
-
+function createPocketWaveSampler(H, config) {
   const rAmps = [
     config.ribbon1Amp ?? 1.0,
     config.ribbon2Amp ?? 1.0,
@@ -275,7 +258,7 @@ function addStaticPocketMaskAttributes(geometry, H, config, nodeIds = null, wave
     (config.ribbonSpacingInner ?? 1) === 1
   )
 
-  function fillFourWaves(u, target, baseOff) {
+  return function fillFourWaves(u, target, baseOff) {
     const outerT = THREE.MathUtils.smootherstep(u, 0.48, 1.0)
     const e = env(u, H) * (1.0 + 0.15 * outerFlex * outerT)
     const baseBiasY = wingSweep(u, H, sweepVal)
@@ -304,6 +287,32 @@ function addStaticPocketMaskAttributes(geometry, H, config, nodeIds = null, wave
     }
     target[baseOff + 12] = Math.max(0.5 * (fMaxY - fMinY), 1e-5)
   }
+}
+
+function cachePocketWaves(waveCache, node, u, fillFourWaves) {
+  const offset = node * 13
+  if (!waveCache.computed[node]) {
+    fillFourWaves(u, waveCache.data, offset)
+    waveCache.computed[node] = 1
+  }
+  return offset
+}
+
+/**
+ * Bake stationary 4-strand wave harmonics and static funnel radius for GPU live-pocket masking.
+ * Preserves fixed 3D vertex positions (zero vertical accordion compression or horizontal slide).
+ */
+function addStaticPocketMaskAttributes(geometry, fillFourWaves, nodeIds = null, waveCache = null, isLineSegments = false, rawMeta = null, peerNodeIds = null, peerCyl = null) {
+  const positions = geometry.getAttribute('position').array
+  const relCoords = geometry.getAttribute('aRelativeCoord').array
+  const count = relCoords.length / 4
+  const bias = new Float32Array(count * 4)
+  const cos = new Float32Array(count * 4)
+  const sin = new Float32Array(count * 4)
+  // [yRest, zRest_or_yRestB, R_u, wingSide] (wingSide filled during merge)
+  const frame = new Float32Array(count * 4)
+  const scratchProfile = new Float64Array(13)
+  const flatData = waveCache?.data
 
   for (let i = 0; i < count; i++) {
     const u = relCoords[4 * i]
@@ -312,12 +321,8 @@ function addStaticPocketMaskAttributes(geometry, H, config, nodeIds = null, wave
     let off = 0
 
     if (flatData && nId >= 0) {
-      off = nId * 13
+      off = cachePocketWaves(waveCache, nId, u, fillFourWaves)
       p = flatData
-      if (!flatFlags[nId]) {
-        fillFourWaves(u, flatData, off)
-        flatFlags[nId] = 1
-      }
     } else {
       fillFourWaves(u, p, 0)
     }
@@ -367,11 +372,7 @@ function addStaticPocketMaskAttributes(geometry, H, config, nodeIds = null, wave
     for (let i = 0; i < count; i++) {
       const peer = peerNodeIds[i]
       if (peer < 0) continue
-      const off = peer * 13
-      if (!flatFlags[peer]) {
-        fillFourWaves(peerCyl[i * 4 + 3], flatData, off)
-        flatFlags[peer] = 1
-      }
+      const off = cachePocketWaves(waveCache, peer, peerCyl[i * 4 + 3], fillFourWaves)
       for (let c = 0; c < 4; c++) {
         partnerBias[i * 4 + c] = flatData[off + c]
         partnerCos[i * 4 + c] = flatData[off + 4 + c]
@@ -2589,20 +2590,187 @@ const SIGNAL_SPEED_ISO = 0.75
 const SIGNAL_TRAVEL_RATE = 0.8
 const SIGNAL_MIN_HOPS = 4
 const SIGNAL_RIPPLE_SPEED_ISO = 1.1
-// Ripple arrivals are stored as time + 32 so the shader can tell them from signal arrivals (times < 24).
-const SIGNAL_RIPPLE_FLAG = 32
+const SIGNAL_BRANCH_DELAY = 0.10
+const SIGNAL_FORK_REGIONS = [0.32, 0.54, 0.73]
+const SIGNAL_WAVE_SAMPLES = Array.from({ length: 24 }, (_, i) => {
+  const phase = i * 2 * Math.PI / 24
+  return [Math.cos(phase), Math.sin(phase)]
+})
+
+function sampleSignalViewport(rawNodes, wanderScale, viewport) {
+  if (!viewport) return null
+  const { projection, width, height, wanderPx } = viewport
+  const projected = new THREE.Vector3()
+  return rawNodes.map((node, index) => {
+    projected.copy(node.pos).applyMatrix4(projection)
+    const halfW = width * 0.5
+    const halfH = height * 0.5
+    const x = projected.x * halfW
+    const y = projected.y * halfH
+    // The orbit moves in the screen plane. Leave room for the moving head and hub halo.
+    const margin = 5 + 1.03 * wanderPx * (wanderScale[index] % 2)
+    const visible = Math.abs(x) <= halfW - margin && Math.abs(y) <= halfH - margin && Math.abs(projected.z) <= 1
+    return { x, y, visible }
+  })
+}
+
+function createSignalCoverageCheck(rawNodes, waveCache, fillFourWaves, edgeCount) {
+  const samples = new Map()
+  const edgeVisibility = new Int8Array(edgeCount)
+  const phaseCount = SIGNAL_WAVE_SAMPLES.length
+  const nodeSamples = index => {
+    if (samples.has(index)) return samples.get(index)
+    const offset = cachePocketWaves(waveCache, index, Math.fround(rawNodes[index].relativeCoord[0]), fillFourWaves)
+    const waves = new Float32Array(phaseCount * 4)
+    for (let p = 0; p < phaseCount; p++) {
+      const [cos, sin] = SIGNAL_WAVE_SAMPLES[p]
+      for (let strand = 0; strand < 4; strand++) {
+        const j = offset + strand
+        waves[p * 4 + strand] = waveCache.data[j] + waveCache.data[j + 4] * cos + waveCache.data[j + 8] * sin
+      }
+    }
+    samples.set(index, waves)
+    return waves
+  }
+
+  return (edge, from, to) => {
+    if (edgeVisibility[edge] !== 0) return edgeVisibility[edge] > 0
+    const a = nodeSamples(from)
+    const b = nodeSamples(to)
+    let clearPhases = 0
+    for (let p = 0; p < phaseCount; p++) {
+      let clear = true
+      for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+        const y = THREE.MathUtils.lerp(rawNodes[from].pos.y, rawNodes[to].pos.y, t)
+        let lo = Infinity
+        let hi = -Infinity
+        for (let strand = 0; strand < 4; strand++) {
+          const j = p * 4 + strand
+          const strandY = THREE.MathUtils.lerp(a[j], b[j], t)
+          lo = Math.min(lo, strandY)
+          hi = Math.max(hi, strandY)
+        }
+        if (y <= lo || y >= hi) {
+          clear = false
+          break
+        }
+      }
+      if (clear) clearPhases++
+    }
+    // Wave timing is independent of the neural clock, so check the edge across the cycle.
+    const visible = clearPhases >= 21
+    edgeVisibility[edge] = visible ? 1 : -1
+    return visible
+  }
+}
+
+// Balance visible travel time across the wing and within each quarter of the loop.
+function spreadBackgroundRoutes(routes, featuredHops, positions, starts, usedEdges, cycleSeconds, walkVisible, random) {
+  if (starts.length === 0) return
+  const columns = 4
+  const rows = 3
+  const quarters = 4
+  const regions = new Int8Array(positions.length).fill(-1)
+  const visible = positions.filter(point => point?.visible)
+  const minX = Math.min(...visible.map(point => point.x))
+  const maxX = Math.max(...visible.map(point => point.x))
+  const minY = Math.min(...visible.map(point => point.y))
+  const maxY = Math.max(...visible.map(point => point.y))
+  for (const [index, point] of positions.entries()) {
+    if (!point?.visible) continue
+    const column = Math.min(columns - 1, Math.floor(columns * (point.x - minX) / Math.max(maxX - minX, 1e-4)))
+    const row = Math.min(rows - 1, Math.floor(rows * (point.y - minY) / Math.max(maxY - minY, 1e-4)))
+    regions[index] = row * columns + column
+  }
+  const exposure = new Float64Array(columns * rows)
+  const recentExposure = new Float64Array(columns * rows * quarters)
+  const nodeExposure = new Float64Array(positions.length)
+
+  const hopVisits = (hop, time, visits) => {
+    const duration = hop.dur * 0.5
+    const add = (node, at) => {
+      const region = regions[node]
+      if (region < 0) return
+      const quarter = Math.floor(quarters * (at % cycleSeconds) / cycleSeconds)
+      visits.push({ node, region, quarter: region * quarters + quarter, duration })
+    }
+    add(hop.from, time + duration * 0.5)
+    add(hop.to, time + duration * 1.5)
+  }
+  const routeVisits = (path, start) => {
+    const visits = []
+    let time = start
+    for (const hop of path) {
+      time += hop.hold
+      hopVisits(hop, time, visits)
+      time += hop.dur
+    }
+    return visits
+  }
+  const record = ({ node, region, quarter, duration }, amount) => {
+    exposure[region] += amount * duration
+    recentExposure[quarter] += amount * duration
+    nodeExposure[node] += amount * duration
+  }
+  const score = visits => {
+    let total = 0
+    for (const visit of visits) {
+      const { node, region, quarter, duration } = visit
+      total += 5 * Math.log1p(duration / (5 + exposure[region]))
+        + 0.9 * Math.log1p(duration / (1.5 + recentExposure[quarter]))
+        + 0.24 * Math.log1p(duration / (0.6 + nodeExposure[node]))
+      record(visit, 1)
+    }
+    for (const visit of visits) record(visit, -1)
+    return total
+  }
+  const featuredVisits = []
+  for (const hop of featuredHops) hopVisits(hop, hop.t0, featuredVisits)
+  for (const visit of featuredVisits) record(visit, 1)
+  const originalVisits = routes.map(({ path, start }) => routeVisits(path, start))
+  for (const visits of originalVisits) {
+    for (const visit of visits) record(visit, 1)
+  }
+
+  for (const [index, route] of routes.entries()) {
+    const before = originalVisits[index]
+    for (const visit of before) record(visit, -1)
+    for (const hop of route.path) usedEdges[hop.k] = 0
+    let bestPath = route.path
+    let bestVisits = before
+    let bestScore = score(before)
+    const duration = route.path.reduce((total, hop) => total + hop.dur, 0)
+    const visibleDuration = before.reduce((total, visit) => total + visit.duration, 0)
+
+    // Replace only a mostly visible route. Its launch slot, hop count and travel time stay fixed.
+    if (visibleDuration >= 0.90 * duration) {
+      for (let attempt = 0; attempt < 12; attempt++) {
+        const origin = starts[Math.floor(random() * starts.length)]
+        const candidate = walkVisible(origin, route.path.length, route.speed)
+        if (candidate.length !== route.path.length) continue
+        const motionScale = duration / candidate.reduce((total, hop) => total + hop.dur, 0)
+        if (motionScale < 0.78 || motionScale > 1.28) continue
+        const path = candidate.map(hop => ({ ...hop, dur: hop.dur * motionScale }))
+        const visits = routeVisits(path, route.start)
+        const nextScore = score(visits)
+        if (nextScore <= bestScore + 0.05) continue
+        bestPath = path
+        bestVisits = visits
+        bestScore = nextScore
+      }
+    }
+    route.path = bestPath
+    for (const visit of bestVisits) record(visit, 1)
+    for (const hop of bestPath) usedEdges[hop.k] = 1
+  }
+}
 
 /**
  * Plans the travelling signals on an isolated PRNG stream so the node, edge and haze layout is untouched.
- * - Routes are random walks over the visible web; each edge carries at most one hop, so its comet trail is
- *   unambiguous, and launch slots are spread evenly through the signal cycle.
- * - Hub stars (Tier 1/2) can split a passing signal into child signals that leave on unused edges, starting
- *   exactly when the parent arrives.
- * - Each route has its own speed, size and brightness and starts hot, cooling as it travels; routes that
- *   start at hubs are stronger.
- * - A struck star also sends a delayed, fainter ripple to its neighbours.
+ * - Reserve the featured forks first so their incoming and outgoing pulses can use distinct connections.
+ * - Fill the remaining launch slots with quieter random walks, keeping one scheduled hop per connection.
  */
-function buildSignalRoutes(rawNodes, edges, validEdgeIndices, validEdgeCount, sign, cycleSeconds) {
+function buildSignalRoutes(rawNodes, edges, validEdgeIndices, validEdgeCount, sign, cycleSeconds, screenNodes, isClearEdge) {
   const prng = createPrng(sign < 0 ? 357913 : 386093)
   const neighbors = new Map()
   for (let k = 0; k < validEdgeCount; k++) {
@@ -2626,30 +2794,87 @@ function buildSignalRoutes(rawNodes, edges, validEdgeIndices, validEdgeCount, si
   }
 
   const edgeHop = new Int32Array(validEdgeCount).fill(-1)
+  const usedEdges = new Uint8Array(validEdgeCount)
   const hops = []
   const primary = new Map()
   const ripples = new Map()
   const addTo = (map, idx, t, cap) => {
     const list = map.get(idx) || []
-    if (list.length < cap) list.push(t)
+    if (list.length >= cap) return false
+    list.push(t)
     map.set(idx, list)
+    return true
   }
   const stepWeight = (idx) => (rawNodes[idx].w_depth > 0 ? 2 : 1)
   // Signals favour the long bridges between hubs, so they visibly hop from one cluster to the next.
   const optionWeight = (o) => stepWeight(o.other) * (o.bridge ? 3 : 1)
   const hubRank = (idx) => (rawNodes[idx].tier >= 2 ? 2 : rawNodes[idx].tier >= 1 ? 1 : 0)
   const isoLen = (a, b) => Math.hypot(a.isoX - b.isoX, a.isoY - b.isoY, a.isoZ - b.isoZ)
+  const inRouteRange = (idx) => rawNodes[idx].u >= 0.10 && rawNodes[idx].u <= 0.90
+  const visibleInViewport = idx => screenNodes === null || screenNodes[idx].visible
+  const featureEligible = idx => inRouteRange(idx) && visibleInViewport(idx)
+  const exitAngle = (from, to) => screenNodes
+    ? Math.atan2(screenNodes[to].y - screenNodes[from].y, screenNodes[to].x - screenNodes[from].x)
+    : Math.atan2(rawNodes[to].isoY - rawNodes[from].isoY, rawNodes[to].isoX - rawNodes[from].isoX)
+  const separationFrom = (angle, exitAngles) => exitAngles.reduce((gap, other) => Math.min(gap, 1 - Math.cos(angle - other)), 1)
+  const travelTime = (from, to, speed) => Math.max(0.12, isoLen(rawNodes[from], rawNodes[to]) / (SIGNAL_SPEED_ISO * speed)) / SIGNAL_TRAVEL_RATE
+
+  // Find distinct bright destinations. Score the first turn so outgoing pulses visibly fan apart.
+  const findHubPath = (fork, reserved, exitAngles, minHops) => {
+    const seen = new Set(reserved)
+    seen.add(fork)
+    const queue = [{ node: fork, path: [], angle: 0, separation: 1 }]
+    let best
+    for (let i = 0; i < queue.length; i++) {
+      const { node, path, angle, separation } = queue[i]
+      const rank = hubRank(node)
+      if (path.length >= minHops && rank > 0) {
+        const score = 0.55 * rank + 0.30 * rawNodes[node].w_depth + 0.95 * separation - 0.15 * Math.abs(path.length - 3)
+        if (!best || score > best.score) best = { path, angle, score }
+      }
+      if (path.length === 5) continue
+      for (const { k, other } of neighbors.get(node)) {
+        if (edgeHop[k] >= 0 || seen.has(other) || !featureEligible(other) || !isClearEdge(k, node, other)) continue
+        const firstAngle = path.length > 0 ? angle : exitAngle(fork, other)
+        const firstSeparation = path.length > 0 ? separation : separationFrom(firstAngle, exitAngles)
+        // Reject an overlapping exit before it can mark a destination visited for a different exit.
+        if (firstSeparation < 0.14) continue
+        seen.add(other)
+        queue.push({ node: other, path: [...path, { k, from: node, to: other }], angle: firstAngle, separation: firstSeparation })
+      }
+    }
+    return best
+  }
+
+  const buildFork = (fork, exitCount, minHops) => {
+    const approach = findHubPath(fork, new Set(), [], minHops)
+    if (!approach) return
+    const reserved = new Set(approach.path.map(hop => hop.to))
+    const angles = [approach.angle]
+    const exits = []
+    for (let i = 0; i < exitCount; i++) {
+      const exit = findHubPath(fork, reserved, angles, minHops)
+      if (!exit) break
+      for (const hop of exit.path) reserved.add(hop.to)
+      angles.push(exit.angle)
+      exits.push(exit.path)
+    }
+    if (exits.length >= 2) {
+      const inbound = approach.path.slice().reverse().map(({ k, from, to }) => ({ k, from: to, to: from }))
+      return { fork, inbound, exits }
+    }
+  }
 
   // Random walk from a node over unused edges; nothing is committed until the caller accepts the path.
-  const walk = (from, targetHops, speed, maxSpan) => {
+  const walk = (from, targetHops, speed, maxSpan, visibleOnly = false) => {
     const visited = new Set([from])
     const path = []
     let total = 0
     let cur = from
     while (path.length < targetHops) {
       const options = (neighbors.get(cur) || []).filter((o) => {
-        const next = rawNodes[o.other]
-        return edgeHop[o.k] < 0 && !visited.has(o.other) && next.u >= 0.10 && next.u <= 0.90
+        return usedEdges[o.k] === 0 && !visited.has(o.other) && inRouteRange(o.other)
+          && (!visibleOnly || (visibleInViewport(o.other) && isClearEdge(o.k, cur, o.other)))
       })
       if (options.length === 0) break
       let weightSum = 0
@@ -2663,45 +2888,101 @@ function buildSignalRoutes(rawNodes, edges, validEdgeIndices, validEdgeCount, si
           break
         }
       }
-      const dur = Math.max(0.12, isoLen(rawNodes[cur], rawNodes[pick.other]) / (SIGNAL_SPEED_ISO * speed)) / SIGNAL_TRAVEL_RATE
-      if (total + dur > maxSpan) break
-      path.push({ k: pick.k, from: cur, to: pick.other, dur })
-      total += dur
+      const dur = travelTime(cur, pick.other, speed)
+      const hold = path.length > 0 && hubRank(cur) === 2 ? SIGNAL_FLASH_ATTACK_SECONDS : 0
+      if (total + hold + dur > maxSpan) break
+      path.push({ k: pick.k, from: cur, to: pick.other, dur, hold })
+      total += hold + dur
       visited.add(pick.other)
       cur = pick.other
     }
     return path
   }
 
-  // Commits a path as hops starting at `startTime`; returns where and when each hop arrives.
-  const commit = (path, startTime, style, isChild) => {
+  // Commits a path as hops starting at `startTime`, with a brighter flash at featured destinations.
+  const commit = (path, startTime, style, { isChild = false, featured = false } = {}) => {
     let t = startTime
-    const arrivals = []
+    let flashed = false
     for (let h = 0; h < path.length; h++) {
       const hop = path[h]
+      const hold = flashed ? hop.hold : 0
+      t += hold
       const t0 = t % cycleSeconds
+      if (h === 0 && !isChild) addTo(primary, hop.from, t0, 4)
+      t += hop.dur
+      const nextHop = path[h + 1]
+      const flashOffset = featured && !nextHop ? SIGNAL_FEATURE_FLASH_OFFSET : 0
+      flashed = addTo(primary, hop.to, t % cycleSeconds + flashOffset, 4)
+      const handoff = flashed && nextHop?.hold > 0
+      const hubFade = Math.min(0.24, 0.075 / hop.dur)
+      const fadeIn = h === 0 ? (isChild ? 0.18 : 0.35) : (hold > 0 ? hubFade : 0)
+      const endFade = featured ? hubFade : 0.35
+      const fadeOut = nextHop ? (handoff ? hubFade : 0) : endFade
       const heat = Math.max(0.15, style.heat - 0.07 * h)
       edgeHop[hop.k] = hops.length
+      usedEdges[hop.k] = 1
       hops.push({
         ...hop,
         t0,
-        first: !isChild && h === 0,
-        last: h === path.length - 1,
+        fadeIn,
+        fadeOut,
         brightness: style.brightness,
         size: style.size,
         heat,
       })
-      if (h === 0 && !isChild) addTo(primary, hop.from, t0, 4)
-      addTo(primary, hop.to, (t + hop.dur) % cycleSeconds, 4)
-      t += hop.dur
-      arrivals.push({ node: hop.to, time: t, heat, brightness: style.brightness, size: style.size })
     }
-    return arrivals
+    return t
   }
 
-  let routes = 0
   let children = 0
-  for (let attempt = 0; attempt < SIGNAL_ROUTES_PER_WING * 6 && routes < SIGNAL_ROUTES_PER_WING && starts.length; attempt++) {
+  const forkCandidates = [...neighbors.keys()].filter(idx => hubRank(idx) > 0 && featureEligible(idx) && neighbors.get(idx).length >= 3)
+  const selectedForks = new Set()
+  const slot = cycleSeconds / SIGNAL_FORK_REGIONS.length
+  const timedPath = (path, speed) => path.map(hop => ({ ...hop, dur: travelTime(hop.from, hop.to, speed), hold: 0 }))
+  for (const [i, region] of SIGNAL_FORK_REGIONS.entries()) {
+    const targetExits = i === 1 ? 3 : 2
+    const candidates = forkCandidates.filter(idx => !selectedForks.has(idx)).sort((a, b) => {
+      const score = idx => Math.abs(rawNodes[idx].u - region) - 0.12 * rawNodes[idx].w_depth - 0.10 * hubRank(idx)
+      return score(a) - score(b)
+    })
+    let plan
+    for (const idx of candidates) {
+      if (hubRank(idx) !== 2) continue
+      const fork = buildFork(idx, targetExits, 2)
+      if (!fork) continue
+      plan ??= fork
+      if (fork.exits.length === targetExits) {
+        plan = fork
+        break
+      }
+    }
+    // Narrow wings can still show a clear split between closer bright nodes.
+    if (!plan) {
+      for (const idx of candidates) {
+        plan = buildFork(idx, 2, 1)
+        if (plan) break
+      }
+    }
+    if (!plan) continue
+    selectedForks.add(plan.fork)
+    const inbound = timedPath(plan.inbound, 1.02)
+    const approachTime = inbound.reduce((span, hop) => span + hop.dur, 0)
+    // Offset the wings by half a slot so their featured forks take turns.
+    const arrivingAt = (i + (sign < 0 ? 0.30 : 0.80)) * slot
+    const launchesAt = THREE.MathUtils.euclideanModulo(arrivingAt - approachTime, cycleSeconds)
+    const splitAt = commit(inbound, launchesAt, { heat: 1.0, brightness: 1.34, size: 7.5 }, { featured: true })
+    for (const [branch, path] of plan.exits.entries()) {
+      const departAt = splitAt + SIGNAL_FLASH_ATTACK_SECONDS + branch * SIGNAL_BRANCH_DELAY
+      const exit = timedPath(path, 0.98 + 0.08 * branch)
+      const style = { heat: 0.95 - 0.10 * branch, brightness: 1.25 - 0.08 * branch, size: 7.0 - 0.4 * branch }
+      commit(exit, departAt, style, { isChild: true, featured: true })
+      children++
+    }
+  }
+
+  const backgroundBudget = SIGNAL_ROUTES_PER_WING - selectedForks.size
+  const backgroundRoutes = []
+  for (let attempt = 0; attempt < SIGNAL_ROUTES_PER_WING * 6 && backgroundRoutes.length < backgroundBudget && starts.length; attempt++) {
     const origin = starts[Math.floor(prng() * starts.length)]
     const rank = hubRank(origin)
     const speed = 0.75 + 0.6 * prng()
@@ -2710,28 +2991,24 @@ function buildSignalRoutes(rawNodes, edges, validEdgeIndices, validEdgeCount, si
     if (path.length < SIGNAL_MIN_HOPS) continue
 
     const style = {
-      heat: rank >= 2 ? 1.0 : rank === 1 ? 0.85 : 0.65,
-      brightness: 0.7 + 0.4 * prng() + 0.12 * rank,
-      size: 4.4 + 2.2 * prng() + 0.4 * rank,
+      heat: 0.58 + 0.11 * rank,
+      brightness: 0.52 + 0.29 * prng() + 0.06 * rank,
+      size: 3.8 + 1.6 * prng() + 0.28 * rank,
     }
     // Jittered, evenly spread launch slots keep a steady number of signals in flight; times wrap the cycle.
-    const startTime = ((routes + 0.85 * prng()) / SIGNAL_ROUTES_PER_WING) * cycleSeconds
-    const arrivals = commit(path, startTime, style, false)
-    routes++
-
-    // Hubs split the passing signal: a child leaves on unused edges the moment the parent arrives.
-    let spawned = 0
-    for (let h = 0; h < arrivals.length - 1 && spawned < 2; h++) {
-      const at = arrivals[h]
-      const hubChance = hubRank(at.node) >= 2 ? 0.7 : hubRank(at.node) === 1 ? 0.25 : 0
-      if (hubChance === 0 || prng() > hubChance) continue
-      const childPath = walk(at.node, 2 + Math.floor(prng() * 2), 0.75 + 0.6 * prng(), 0.45 * cycleSeconds)
-      if (childPath.length < 2) continue
-      commit(childPath, at.time, { heat: at.heat, brightness: at.brightness * 0.85, size: at.size * 0.92 }, true)
-      spawned++
-      children++
-    }
+    const start = ((backgroundRoutes.length + 0.85 * prng()) / backgroundBudget) * cycleSeconds
+    backgroundRoutes.push({ path, start, style, speed })
+    for (const hop of path) usedEdges[hop.k] = 1
   }
+
+  const positions = rawNodes.map((node, index) => {
+    if (!neighbors.has(index) || !inRouteRange(index)) return null
+    return screenNodes?.[index] ?? { x: node.isoX, y: node.isoY, visible: true }
+  })
+  const visibleStarts = starts.filter(visibleInViewport)
+  const walkVisible = (origin, hopCount, speed) => walk(origin, hopCount, speed, 0.8 * cycleSeconds, true)
+  spreadBackgroundRoutes(backgroundRoutes, hops, positions, visibleStarts, usedEdges, cycleSeconds, walkVisible, prng)
+  for (const { path, start, style } of backgroundRoutes) commit(path, start, style)
 
   // Ripples: a struck star faintly lights its neighbours, delayed by distance.
   for (const hop of hops) {
@@ -2739,7 +3016,7 @@ function buildSignalRoutes(rawNodes, edges, validEdgeIndices, validEdgeCount, si
     for (const next of neighbors.get(hop.to) || []) {
       if (next.other === hop.from) continue
       const delay = isoLen(rawNodes[hop.to], rawNodes[next.other]) / SIGNAL_RIPPLE_SPEED_ISO
-      addTo(ripples, next.other, SIGNAL_RIPPLE_FLAG + ((arriveAt + delay) % cycleSeconds), 2)
+      addTo(ripples, next.other, SIGNAL_RIPPLE_OFFSET + ((arriveAt + delay) % cycleSeconds), 2)
     }
   }
 
@@ -2750,7 +3027,7 @@ function buildSignalRoutes(rawNodes, edges, validEdgeIndices, validEdgeCount, si
     while (slots.length < 4) slots.push(-1)
     nodeSlots.set(idx, slots)
   }
-  return { hops, edgeHop, nodeSlots, routes, children }
+  return { hops, edgeHop, nodeSlots, routes: selectedForks.size + backgroundRoutes.length, children }
 }
 
 /**
@@ -2763,7 +3040,7 @@ function buildSignalRoutes(rawNodes, edges, validEdgeIndices, validEdgeCount, si
  * @param {object} [config={}]
  * @returns {{ linesGeo: THREE.BufferGeometry, pointsGeo: THREE.BufferGeometry, hazeGeo: THREE.BufferGeometry }}
  */
-export function generateRefinedNeuralField(side, H = H_VAL, config = {}, projectionAspect = 1.8 * (config.breadthMultiplier ?? 1), xScale = 1.0, violetPolish = false, wanderProjection) {
+export function generateRefinedNeuralField(side, H = H_VAL, config = {}, projectionAspect = 1.8 * (config.breadthMultiplier ?? 1), xScale = 1.0, violetPolish = false, wanderProjection, signalViewport) {
   const isLeft = side === 'left'
   const sign = isLeft ? -1 : 1
   const seed = isLeft ? 314159 : 271828
@@ -2797,8 +3074,15 @@ export function generateRefinedNeuralField(side, H = H_VAL, config = {}, project
       validEdgeIndices[validEdgeCount++] = eIdx
     }
   }
-  const signals = buildSignalRoutes(rawNodes, edges, validEdgeIndices, validEdgeCount, sign, SIGNAL_CYCLE_SECONDS)
   const wanderScale = computeWanderScales(rawNodes, wanderProjection)
+  const waveCache = {
+    data: new Float64Array(rawNodes.length * 13),
+    computed: new Uint8Array(rawNodes.length),
+  }
+  const fillFourWaves = createPocketWaveSampler(H, config)
+  const screenNodes = sampleSignalViewport(rawNodes, wanderScale, signalViewport)
+  const isClearEdge = createSignalCoverageCheck(rawNodes, waveCache, fillFourWaves, validEdgeCount)
+  const signals = buildSignalRoutes(rawNodes, edges, validEdgeIndices, validEdgeCount, sign, SIGNAL_CYCLE_SECONDS, screenNodes, isClearEdge)
   const clusterOf = assignClusters(rawNodes)
 
   const lineVertCount = validEdgeCount * 2
@@ -2929,7 +3213,7 @@ export function generateRefinedNeuralField(side, H = H_VAL, config = {}, project
   const pointPositions = new Float32Array(pointCount * 3)
   const pointStyles = new Float32Array(pointCount * 4)
   const pointRelativeCoords = new Float32Array(pointCount * 4)
-  // Nodes: four arrival slots (signals, then ripples + 32); signals: [hop start, duration, first hop, last hop]
+  // Nodes: four encoded arrival slots. Signals: [hop start, duration, fade-in and fade-out fractions].
   const pointDriftParams = new Float32Array(pointCount * 4)
   const pointCylMeta = new Float32Array(pointCount * 3)
   const pointNodeIds = new Int32Array(pointCount)
@@ -2980,8 +3264,8 @@ export function generateRefinedNeuralField(side, H = H_VAL, config = {}, project
     pointStyles[pIdx * 4 + 3] = wanderScale[b.idx]
     pointDriftParams[pIdx * 4] = hop.t0
     pointDriftParams[pIdx * 4 + 1] = hop.dur
-    pointDriftParams[pIdx * 4 + 2] = hop.first ? 1 : 0
-    pointDriftParams[pIdx * 4 + 3] = hop.last ? 1 : 0
+    pointDriftParams[pIdx * 4 + 2] = hop.fadeIn
+    pointDriftParams[pIdx * 4 + 3] = hop.fadeOut
     pointCylMeta[pIdx * 3] = a.y0
     pointCylMeta[pIdx * 3 + 1] = a.z0
     pointCylMeta[pIdx * 3 + 2] = a.R_u
@@ -3117,13 +3401,9 @@ export function generateRefinedNeuralField(side, H = H_VAL, config = {}, project
     hazeGeo.computeBoundingSphere()
   }
 
-  const waveCache = {
-    data: new Float64Array(rawNodes.length * 13),
-    computed: new Uint8Array(rawNodes.length),
-  }
-  addStaticPocketMaskAttributes(pointsGeo, H, config, pointNodeIds, waveCache, false, pointCylMeta, pointPeerNodeIds, pointPeerCyl)
-  addStaticPocketMaskAttributes(linesGeo, H, config, lineNodeIds, waveCache, true, lineCylMeta)
-  addStaticPocketMaskAttributes(hazeGeo, H, config, null, null, false, null)
+  addStaticPocketMaskAttributes(pointsGeo, fillFourWaves, pointNodeIds, waveCache, false, pointCylMeta, pointPeerNodeIds, pointPeerCyl)
+  addStaticPocketMaskAttributes(linesGeo, fillFourWaves, lineNodeIds, waveCache, true, lineCylMeta)
+  addStaticPocketMaskAttributes(hazeGeo, fillFourWaves)
 
   return {
     linesGeo,
