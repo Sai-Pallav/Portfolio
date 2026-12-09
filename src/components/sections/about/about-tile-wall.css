@@ -1,7 +1,6 @@
 .about-wall {
   --mosaic-base: color-mix(in srgb, var(--bg-surface) 52%, var(--about-ground));
   --mosaic-air: color-mix(in srgb, var(--about-mist) 7%, var(--bg-surface));
-  --mosaic-polish: color-mix(in srgb, var(--text-heading) 4.5%, transparent);
   --mosaic-edge: color-mix(in srgb, var(--text-heading) 27%, transparent);
   --mosaic-glow: color-mix(in srgb, var(--accent) 36%, transparent);
   --mosaic-glint: color-mix(in srgb, var(--accent-hover) 58%, var(--text-heading));
@@ -30,87 +29,19 @@
     radial-gradient(ellipse 78% 55% at 51% 63%, var(--mosaic-base), var(--about-ground));
 }
 
-.about-wall__seams {
-  position: absolute;
-  inset: calc(var(--wall-top) - var(--wall-gap)) 0 0 calc(0px - var(--wall-gap));
-  background:
-    radial-gradient(circle at 1.75px 1.75px, var(--mosaic-glint) 0 0.52px, var(--mosaic-glow) 0.95px, transparent 2.25px),
-    linear-gradient(90deg, transparent 0.6px, var(--mosaic-glow) 1.75px, transparent 2.9px),
-    linear-gradient(180deg, transparent 0.6px, var(--mosaic-glow) 1.75px, transparent 2.9px);
-  background-size: var(--wall-pitch) var(--wall-pitch);
-  mask-image: radial-gradient(ellipse at 53% 49%, var(--text-primary) 13%, transparent 77%);
-}
-
 .about-wall__tiles {
   position: absolute;
+  z-index: 1;
   inset: 0;
   contain: layout paint style;
 }
 
-.about-wall__grid {
-  position: absolute;
-  inset-inline: 0;
-  top: var(--wall-top);
-  display: grid;
-  grid-template-columns: repeat(var(--wall-columns), var(--wall-square));
-  grid-template-rows: repeat(var(--wall-rows), var(--wall-square));
-  gap: var(--wall-gap);
-  perspective: 1200px;
-}
-
-.about-wall__tile,
-.about-wall__rotor {
-  position: relative;
-}
-
-.about-wall__rotor {
-  inline-size: 100%;
-  block-size: 100%;
-  transform-style: preserve-3d;
-}
-
-.about-wall__face {
-  --face-bevel:
-    inset 0.9px 0.75px var(--mosaic-edge),
-    inset -1.25px -1.1px var(--shadow-color),
-    inset 0 0 0 1px var(--border);
+.about-wall__gl {
   position: absolute;
   inset: 0;
-  overflow: clip;
-  border-radius: 1.5px;
-  -webkit-backface-visibility: hidden;
-  backface-visibility: hidden;
-  background-size: 100% 100%, var(--wall-width) var(--wall-height);
-  background-position: 0 0, var(--tile-x) var(--tile-y);
-  background-repeat: no-repeat;
-}
-
-.about-wall__front {
-  overflow: visible;
-  transform: translateZ(0.7px);
-  background-image:
-    linear-gradient(142deg, var(--mosaic-polish), transparent 48%, var(--shadow-color)),
-    var(--studio-field);
-  box-shadow: var(--face-bevel);
-}
-
-.about-wall__back {
-  transform: rotateY(180deg) translateZ(0.7px);
-  background-image:
-    linear-gradient(143deg, color-mix(in srgb, var(--mosaic-polish) 72%, transparent), transparent 54%, color-mix(in srgb, var(--shadow-color) 52%, transparent)),
-    var(--studio-field);
-}
-
-.about-wall__back::after {
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  box-shadow: var(--face-bevel);
-  content: '';
-}
-
-.about-wall__tile[data-portrait='false'] .about-wall__back::after {
-  opacity: 0.58;
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 .about-wall__slice {
@@ -119,17 +50,6 @@
   background-image: var(--portrait-image);
   background-size: var(--portrait-size);
   background-repeat: no-repeat;
-}
-
-.about-wall__settled-slice {
-  visibility: hidden;
-}
-
-:is(.about-wall__grid, .about-wall__turn-layer) .about-wall__slice {
-  background-position:
-    calc(var(--slice-x) + var(--face-bleed, 0px))
-    calc(var(--slice-y) + var(--face-bleed, 0px));
-  mask-position: 0 calc(var(--slice-y) + var(--face-bleed, 0px));
 }
 
 .about-wall__slice[data-feather='true'],
@@ -141,164 +61,9 @@
 
 .about-wall__portrait-rest {
   position: absolute;
-  z-index: 1;
-  opacity: 0;
+  z-index: 0;
   background: var(--portrait-image) center / 100% 100% no-repeat;
-}
-
-.about-scene[data-scrubbed='false'] .about-wall__portrait-rest {
-  opacity: 1 !important;
-  transition: none !important;
-}
-
-.about-wall__portrait-mask,
-.about-wall__portrait-grid-mask,
-.about-wall__portrait-light {
-  position: absolute;
-}
-
-.about-wall__portrait-mask {
-  z-index: 1;
-  mask-image: var(--portrait-image);
   mask-size: 100% 100%;
-  mask-repeat: no-repeat;
-}
-
-.about-wall[data-mapped='false'] .about-wall__portrait-mask {
-  visibility: hidden;
-}
-
-.about-wall__portrait-grid-mask,
-.about-wall__portrait-light {
-  inset: 0;
-}
-
-.about-wall__portrait-grid-mask {
-  mask-image:
-    repeating-linear-gradient(90deg, var(--text-primary) 0 var(--wall-square), transparent var(--wall-square) var(--wall-pitch)),
-    repeating-linear-gradient(180deg, var(--text-primary) 0 var(--wall-square), transparent var(--wall-square) var(--wall-pitch));
-  mask-size: calc(var(--wall-width) + var(--wall-pitch)) calc(var(--wall-height) + 2 * var(--wall-pitch));
-  mask-position: var(--portrait-grid-x) var(--portrait-grid-y);
-  mask-repeat: no-repeat;
-  mask-composite: intersect;
-}
-
-.about-wall__portrait-light {
-  opacity: 0;
-  background: linear-gradient(
-    111deg,
-    transparent 31%,
-    color-mix(in srgb, var(--accent-hover) 9%, transparent) 45%,
-    color-mix(in srgb, var(--text-heading) 22%, transparent) 51%,
-    transparent 65%
-  );
-}
-
-@media (min-width: 768px) and (hover: hover) and (pointer: fine) {
-  .about-wall__tiles,
-  .about-wall__text-pose {
-    /* Slight overlap covers fractional-pixel gaps between coplanar faces. */
-    --face-bleed: calc(var(--wall-gap) / 2 + 1.55px);
-    --slab-depth: clamp(0.55rem, calc(var(--wall-square) * 0.16), 0.95rem);
-    --slab-half: calc(var(--slab-depth) / 2);
-    --slab-edge: color-mix(in srgb, var(--mosaic-base) 85%, var(--mosaic-glint));
-  }
-
-  .about-wall__grid {
-    perspective: none;
-    background: var(--studio-field) 0 calc(0px - var(--wall-top)) / var(--wall-width) var(--wall-height) no-repeat;
-  }
-
-  /* The wall surface already draws flat faces. Only composite moving geometry and image slices. */
-  .about-wall__turn-layer {
-    position: absolute;
-    inset: 0;
-  }
-
-  .about-wall__text-pose {
-    position: absolute;
-    inset: 0;
-    visibility: hidden;
-  }
-
-  .about-wall__text-pose[data-held] {
-    visibility: visible;
-  }
-
-  .about-wall__turn-slot {
-    position: absolute;
-    inset: 0 auto auto 0;
-    inline-size: var(--wall-square);
-    block-size: var(--wall-square);
-  }
-
-  .about-wall__turn-slot:not(.is-angled) {
-    visibility: hidden;
-  }
-
-  .about-scene[data-revealed='false'] .about-wall__turn-layer[data-near-viewport] .about-wall__rotor {
-    will-change: transform;
-  }
-
-  .is-open > .about-wall__settled-slice {
-    visibility: visible;
-    inset: calc(-1 * var(--face-bleed));
-  }
-
-  .about-wall__seams,
-  .about-wall__portrait-mask {
-    display: none;
-  }
-
-  .about-wall__rotor {
-    translate: 0 0 calc(-1 * var(--slab-half));
-  }
-
-  .about-wall__face {
-    inset: calc(-1 * var(--face-bleed));
-    overflow: visible;
-    border-radius: 0;
-    background: var(--mosaic-base);
-  }
-
-  .about-wall__slab-face {
-    transform: translateZ(var(--slab-half));
-  }
-
-  .about-wall__slab-face[data-facing-back] {
-    transform: rotateY(180deg) translateZ(var(--slab-half));
-  }
-
-  /* Paint ordinary portrait slices into the back face. Only the bottom fade needs a clipped child. */
-  .about-wall__slab-face[data-facing-back][data-feather='false'] {
-    background:
-      var(--portrait-image, none) calc(var(--slice-x) + var(--face-bleed)) calc(var(--slice-y) + var(--face-bleed))
-      / var(--portrait-size) no-repeat var(--mosaic-base);
-  }
-
-  .about-wall__slab-face[data-facing-back][data-feather='true'] {
-    overflow: clip;
-  }
-
-  .about-wall__slab-face:not([data-facing-back][data-feather='true']) .about-wall__slice {
-    display: none;
-  }
-
-  .about-wall__turn-slot[data-slice='false'] .about-wall__slab-face {
-    transform: none;
-    backface-visibility: visible;
-  }
-
-  .about-wall__rotor::before {
-    position: absolute;
-    inset-block: calc(-1 * var(--face-bleed));
-    left: calc(-1 * (var(--face-bleed) + var(--slab-half)));
-    width: var(--slab-depth);
-    transform: rotateY(-90deg);
-    backface-visibility: hidden;
-    background: var(--slab-edge);
-    content: '';
-  }
 }
 
 .about-wall__lifts {
@@ -326,8 +91,8 @@
   }
 
   .about-wall__lift {
-    width: var(--wall-square);
-    height: var(--wall-square);
+    width: var(--cube-size);
+    height: var(--cube-size);
   }
 
   .about-wall__recess {
@@ -356,12 +121,6 @@
   }
 }
 
-@supports not (perspective: 1200px) {
-  .about-wall__front {
-    display: none;
-  }
-
-  .about-wall__back {
-    transform: none;
-  }
-}
+/* Everything below derives from --yaw / --turn, written per slot by JS. It fades to
+   exactly zero at 0deg and 180deg, so resting faces, the seamless portrait and the
+   1:1 handoff are never touched. */

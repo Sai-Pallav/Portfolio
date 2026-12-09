@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import gsap from 'gsap'
 import { personal } from '@/data/personal'
 import { CAMPUS_CONNECT_ANCHOR } from '@/data/projects'
 import AboutTileWall from './AboutTileWall'
+import { supportsWebGL } from './cubeWall/support'
 import PhotoCard from './PhotoCard'
 import './about-scene.css'
 
@@ -14,18 +15,22 @@ const profileDetails = [
 
 export default function About() {
   const sectionRef = useRef(/** @type {HTMLElement | null} */ (null))
+  const contentRef = useRef(/** @type {HTMLDivElement | null} */ (null))
   const introRef = useRef(/** @type {HTMLDivElement | null} */ (null))
   const portraitRef = useRef(/** @type {HTMLElement | null} */ (null))
   const [portrait, setPortrait] = useState(/** @type {import('./PhotoCard').PortraitAsset | null} */ (null))
-  const [scrubEnabled, setScrubEnabled] = useState(() => (
-    CSS.supports('perspective', '1200px') && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  ))
+  // The cube wall is drawn with WebGL. Without WebGL, or with reduced motion, the portrait and
+  // copy are simply shown settled from the start.
+  const [motionAllowed, setMotionAllowed] = useState(() => !window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+  const [glFailed, setGlFailed] = useState(() => !supportsWebGL())
+  const scrubEnabled = motionAllowed && !glFailed
   const [settled, setSettled] = useState(false)
+  const markUnsupported = useCallback(() => setGlFailed(true), [])
 
   useEffect(() => {
     const media = gsap.matchMedia()
     media.add({ reduced: '(prefers-reduced-motion: reduce)', any: 'all' }, ({ conditions }) => {
-      setScrubEnabled(CSS.supports('perspective', '1200px') && !conditions?.reduced)
+      setMotionAllowed(!conditions?.reduced)
     })
     return () => media.revert()
   }, [])
@@ -39,7 +44,7 @@ export default function About() {
       data-revealed={!scrubEnabled || settled}
       data-scrubbed={scrubEnabled}
     >
-      <div id="about-content" className="about-scene__content">
+      <div ref={contentRef} id="about-content" className="about-scene__content">
         <div ref={introRef} className="about-scene__intro">
           <header data-about-line="headline">
             <p className="about-scene__eyebrow">About</p>
@@ -82,11 +87,13 @@ export default function About() {
 
       <AboutTileWall
         sectionRef={sectionRef}
+        contentRef={contentRef}
         introRef={introRef}
         portraitRef={portraitRef}
         portrait={portrait}
         scrubEnabled={scrubEnabled}
         onSettled={setSettled}
+        onUnsupported={markUnsupported}
       />
     </section>
   )

@@ -447,7 +447,6 @@ export default memo(function SideWireNetwork({ isInView = true }) {
     <div className="w-full h-full pointer-events-none relative flex items-center justify-center">
       <CanvasErrorBoundary>
         <Canvas
-          frameloop={isInView && !isDocumentHidden ? (reducedMotion ? 'demand' : 'always') : 'never'}
           frameloop={isInView && !isDocumentHidden ? (needsContinuousFrames ? 'always' : 'demand') : 'never'}
           dpr={[1, 1.5]}
           gl={CANVAS_GL_CONFIG}

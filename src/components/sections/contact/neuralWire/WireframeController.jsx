@@ -1571,7 +1571,6 @@ export default memo(function WireframeController({ isInView = true }) {
   return renderWithPortal(
     <div
       ref={panelRef}
-      data-lenis-prevent="true"
       data-lenis-prevent
       style={{
         ...(panelPos
@@ -1884,7 +1883,6 @@ export default memo(function WireframeController({ isInView = true }) {
       {/* ── SCROLLABLE CONTROLS BODY ── */}
       <div
         ref={scrollContainerRef}
-        data-lenis-prevent="true"
         data-lenis-prevent
         className="wf-scroll flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-2 py-2 space-y-2 text-xs overscroll-contain"
       >
