@@ -26,8 +26,9 @@
   position: relative;
   z-index: 2;
   display: grid;
-  --mobile-portrait-row: min(31rem, calc((100vw - clamp(0.85rem, 5vw, 2.75rem)) * 1024 / 894));
-  grid-template-rows: minmax(max(12rem, calc(var(--mobile-portrait-row) - var(--portrait-row-trim, 0px))), 1fr) auto;
+  /* The portrait takes whatever height the copy leaves, so the scene fits the screen; the portrait
+     scales down inside its row (container units) instead of pushing the scene past the viewport. */
+  grid-template-rows: minmax(12rem, 1fr) auto;
   gap: clamp(0.55rem, 1.4svh, 0.95rem);
   inline-size: min(100%, 82rem);
   min-block-size: var(--scene-height);
@@ -79,6 +80,9 @@
 .about-scene__intro {
   /* Leave room for the fixed site controls on narrow screens. */
   padding-inline-end: max(0px, calc(5.25rem - var(--scene-gutter)));
+  /* Set by AboutTileWall when the copy is taller than the scene (wide, short screens): scales
+     its type and spacing together so the section fits the screen. 1 = no change. */
+  zoom: var(--about-fit, 1);
 }
 
 .about-scene__eyebrow,
@@ -211,12 +215,6 @@
   .about-scene__lead { margin-block-start: 0.9rem; }
   .about-scene__facts { margin-block-start: 0.55rem; padding-block-start: 0.42rem; }
   .about-scene__details { row-gap: 0.45rem; }
-}
-
-@media (max-width: 767px) and (max-height: 680px) and (orientation: portrait) {
-  .about-scene {
-    --portrait-row-trim: clamp(2.25rem, 8svh, 3.5rem);
-  }
 }
 
 @media (min-width: 768px), (min-width: 560px) and (orientation: landscape) {

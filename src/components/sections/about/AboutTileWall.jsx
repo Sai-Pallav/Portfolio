@@ -2,26 +2,52 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import { CubeWallGL } from './cubeWall/CubeWallGL'
-import { cubeState, SEQUENCE_SPACING, START_JITTER } from './cubeWall/cubeMotion'
+import { cubeState, END_YAW, SEQUENCE_SPACING, START_JITTER } from './cubeWall/cubeMotion'
 import './about-tile-wall.css'
 
 gsap.registerPlugin(ScrollTrigger)
 
 const GAP = 3.5
+// The copy never scales below this when the screen is too short for it at full size.
+const MIN_COPY_FIT = 0.6
 const HOVER = '(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)'
 const DESKTOP = '(min-width: 768px)'
-// The last cube finishes its turn here; the rest of the scroll range lets the portrait settle.
-const LAST_TILE_END = 0.93
+// The scrub runs from the section entering the viewport to the section's bottom edge reaching the
+// viewport's bottom edge. The last cube is gone just before that point, so the wall is only fully
+// open once the whole section has been scrolled into view.
+const LAST_TILE_END = 0.97
 const MIN_TILE_TURN = 0.04
 const MAX_TILE_TURN = 0.2
 const SETTLED_AT = 0.985
-const HOVER_FADE_START = 0.96
-const COPY_WINDOWS = {
-  headline: [0.32, 0.57],
-  lead: [0.48, 0.62],
-  bio: [0.62, 0.75],
-  details: [0.7, 0.83],
-}
+const HOVER_FADE_START = LAST_TILE_END
+// A line of copy fades in only once every cube standing over it is on its way out: this far into
+// the last covering cube's turn (see cubeMotion: the dissolve runs from 0.88 to 0.99 of a turn).
+const TEXT_AFTER_TURN = 0.95
+const TEXT_FADE = 0.05
+// A ribbon of real cubes is left standing once the reveal is complete: it sweeps from the
+// top-left of the wall diagonally down to near the middle of the bottom edge, in an irregular,
+// staggered band. These cubes flip like the rest, then ease out of the turn into a resting pose:
+// pitched forward so the top face shows, turned a little left so the right face catches the light.
+// Positions are fractions of the wall width; nothing is left over the portrait (x > RIBBON_MAX_X,
+// or any cell under the portrait image). No two ribbon cubes are ever in neighbouring cells, so
+// the pitched cubes (which overhang their cell) can never touch one another.
+const RIBBON_TOP_X = 0.13
+const RIBBON_BOTTOM_X = 0.4
+const RIBBON_MAX_X = 0.54
+/** Half the band's width, in columns. */
+const RIBBON_HALF_COLUMNS = 2.2
+/**
+ * Resting pose, applied after the turn: pitch about the horizontal axis (top face toward the
+ * viewer) and then a turn about the vertical axis (right face toward the viewer), in degrees. The
+ * pitch comes first, so the ridge between the front and top faces stays level (no roll). Each cube
+ * varies a little around these. Recess is a share of the cube's size.
+ */
+const REST_PITCH = 35
+const REST_YAW = -17
+const REST_RECESS = [0.05, 0.16]
+/** Extra recess and dimming for cubes directly behind the copy, so every word stays sharp. */
+const BEHIND_COPY_RECESS = 0.1
+const BEHIND_COPY_TONE = 0.42
 
 const NEUTRAL_POSE = { z: 0, rotationX: 0, rotationY: 0, transformPerspective: 650, opacity: 0 }
 const HOVER_RECESS_IN = { opacity: 1, duration: 0.2, ease: 'power2.out', overwrite: true }
@@ -29,10 +55,49 @@ const HOVER_BLOCK_IN = { z: 11, rotationX: -4, rotationY: 5, opacity: 1, duratio
 
 /** @typedef {{ x: number, y: number }} Point */
 /** @typedef {Point & { width: number, height: number }} Plane */
-/** @typedef {Plane & { stage: keyof typeof COPY_WINDOWS }} LineBox */
+/** @typedef {Plane} LineBox */
 /** @typedef {ReturnType<typeof measure>} WallLayout */
 /** @typedef {import('./PhotoCard').PortraitAsset} PortraitAsset */
 /** @typedef {import('react').CSSProperties & Record<`--${string}`, string | number | undefined>} WallStyle */
+
+/**
+ * The copy's type, margins and gaps are sized from the viewport's width (vw) and rem, while the
+ * scene's height is the viewport's height, so on a wide, short screen the copy is taller than the
+ * scene and the section overflows the screen. This scales the copy (the CSS `zoom` on the intro,
+ * which scales type, spacing and layout together) by exactly the factor that makes it fit the
+ * height the scene has for it, and leaves it at 1 whenever it already fits.
+ *
+ * Side by side, the copy has the scene's full height; stacked, it has what the portrait row
+ * leaves (the portrait's own minimum is kept).
+ *
+ * @param {HTMLElement} section
+ * @param {HTMLDivElement} content
+ * @param {HTMLDivElement} intro
+ */
+function fitCopy(section, content, intro) {
+  const style = getComputedStyle(content)
+  const sideBySide = style.gridTemplateColumns.trim().split(/\s+/).length > 1
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
+  const sceneHeight = parseFloat(style.minHeight) || 0
+  const available = sideBySide
+    ? sceneHeight
+    : sceneHeight - 12 * rem - (parseFloat(style.rowGap) || 0)
+  const apply = (/** @type {number} */ value) => section.style.setProperty('--about-fit', String(Math.round(value * 1000) / 1000))
+
+  apply(1)
+  const natural = intro.getBoundingClientRect().height
+  if (!(natural > 0) || !(available > 0) || natural <= available) return 1
+  let fit = Math.max(MIN_COPY_FIT, available / natural)
+  apply(fit)
+  // The zoomed copy has more room to wrap in, so it is usually a little shorter than predicted;
+  // if it is somehow still too tall, scale it down once more by the remaining excess.
+  const scaled = intro.getBoundingClientRect().height
+  if (scaled > available + 1) {
+    fit = Math.max(MIN_COPY_FIT, fit * available / scaled)
+    apply(fit)
+  }
+  return fit
+}
 
 /**
  * @param {HTMLElement} section
@@ -41,6 +106,7 @@ const HOVER_BLOCK_IN = { z: 11, rotationX: -4, rotationY: 5, opacity: 1, duratio
  * @param {HTMLDivElement} intro
  */
 function measure(section, content, figure, intro, desktop = false, scrubEnabled = true) {
+  const fit = fitCopy(section, content, intro)
   let bounds = section.getBoundingClientRect()
   const { width } = bounds
   const styles = getComputedStyle(section)
@@ -50,24 +116,34 @@ function measure(section, content, figure, intro, desktop = false, scrubEnabled 
   const naturalHeight = contentBox.height + paddingTop + paddingBottom
 
   const target = desktop ? 96 : 80
-  const columns = Math.max(5, Math.round((width - GAP) / (target + GAP)))
-  const size = (width - (columns + 1) * GAP) / columns
-  const pitch = size + GAP
-  const left = (width - (columns * pitch - GAP)) / 2
+  let columns = Math.max(5, Math.round((width - GAP) / (target + GAP)))
+  let size = (width - (columns + 1) * GAP) / columns
+  let pitch = size + GAP
 
   let rows
   let appliedHeight = 0
   if (scrubEnabled) {
-    // Leave a clean 16px framing margin at top and bottom so Row 1 has breathing room below
-    // the Hero boundary and rotating cubes stay clear of the top edge, while sizing the
-    // section height to an exact integer number of square rows.
+    // The section is exactly as tall as the screen allows (its copy's natural height, which is at
+    // least one viewport), never rounded up to a whole extra row. The cubes are then sized so a
+    // whole number of square rows fills that height between 16px framing margins; any width left
+    // over becomes an even margin at the sides.
     const outerGapY = 16
-    const minGridHeight = Math.max(naturalHeight - 2 * outerGapY, size)
-    rows = Math.max(3, Math.ceil((minGridHeight + GAP) / pitch))
-    const sectionHeight = rows * pitch - GAP + 2 * outerGapY
+    const sectionHeight = Math.round(naturalHeight)
+    const gridHeight = Math.max(sectionHeight - 2 * outerGapY, target)
+    rows = Math.max(3, Math.round((gridHeight + GAP) / (target + GAP)))
+    const fitSize = (gridHeight - (rows - 1) * GAP) / rows
+    const fitColumns = Math.floor((width + GAP) / (fitSize + GAP))
+    if (fitColumns >= 5) {
+      size = fitSize
+      pitch = size + GAP
+      columns = fitColumns
+    } else {
+      // A narrow screen keeps its width-fitted cubes; the rows that fit are centred vertically.
+      rows = Math.max(3, Math.floor((gridHeight + GAP) / pitch))
+    }
     appliedHeight = sectionHeight
     if (Math.abs(bounds.height - sectionHeight) > 0.5) {
-      section.style.setProperty('--about-section-height', `${sectionHeight.toFixed(2)}px`)
+      section.style.setProperty('--about-section-height', `${sectionHeight}px`)
       bounds = section.getBoundingClientRect()
     }
   } else {
@@ -75,6 +151,7 @@ function measure(section, content, figure, intro, desktop = false, scrubEnabled 
     bounds = section.getBoundingClientRect()
     rows = Math.max(3, Math.floor((bounds.height - GAP) / pitch))
   }
+  const left = (width - (columns * pitch - GAP)) / 2
 
   const { height } = bounds
   const docLeft = bounds.left + window.scrollX
@@ -91,10 +168,9 @@ function measure(section, content, figure, intro, desktop = false, scrubEnabled 
   const lineBoxes = []
   for (const line of intro.querySelectorAll('[data-about-line]')) {
     const r = line.getBoundingClientRect()
-    const stage = /** @type {keyof typeof COPY_WINDOWS} */ (line.getAttribute('data-about-line'))
-    lineBoxes.push({ x: r.left - bounds.left, y: r.top - bounds.top, width: r.width, height: r.height, stage })
+    lineBoxes.push({ x: r.left - bounds.left, y: r.top - bounds.top, width: r.width, height: r.height })
   }
-  const key = [Number(desktop), Number(scrubEnabled), width, height, left, top, ...Object.values(portrait), ...Object.values(copy)]
+  const key = [Number(desktop), Number(scrubEnabled), fit, width, height, left, top, ...Object.values(portrait), ...Object.values(copy)]
     .map((value) => value.toFixed(2)).join(':')
 
   return {
@@ -166,7 +242,7 @@ function hash(n) {
  * @param {WallLayout} layout
  */
 function makeSchedule(layout) {
-  const { columns, rows, desktop, portrait, copy, heading, size, pitch, left, top } = layout
+  const { columns, rows, desktop, width, portrait, copy, left: gridLeft, top: gridTop, size, pitch } = layout
   const axis = /** @type {'x' | 'y'} */ (desktop ? 'x' : 'y')
   const sequenced = axis === 'x' ? rows : columns
   const across = axis === 'x' ? columns : rows
@@ -177,18 +253,10 @@ function makeSchedule(layout) {
   )
   const stepAlong = SEQUENCE_SPACING * tileTurn
   const stepAcross = across > 1 ? (sequenced - 1) * stepAlong / (across - 1) : 0
-  // Fractional coordinates are allowed so the headline's position can be queried too.
   const startAt = (/** @type {number} */ column, /** @type {number} */ row) => {
     const fromRight = columns - 1 - column
     return axis === 'x' ? row * stepAlong + fromRight * stepAcross : fromRight * stepAlong + row * stepAcross
   }
-  const canHoldText = desktop && copy.x < portrait.x && copy.y < portrait.y + portrait.height
-  const headingColumn = (heading.x + heading.width / 2 - left - size / 2) / pitch
-  const headingRow = (heading.y + heading.height / 2 - top - size / 2) / pitch
-  const textHold = canHoldText ? gsap.utils.clamp(
-    COPY_WINDOWS.headline[0], COPY_WINDOWS.headline[1],
-    startAt(headingColumn, headingRow) + tileTurn / 2,
-  ) : null
   const count = columns * rows
   const starts = new Float32Array(count)
   const seeds = new Float32Array(count)
@@ -200,7 +268,61 @@ function makeSchedule(layout) {
     starts[index] = startAt(index % columns, Math.floor(index / columns)) + (seed - 0.5) * START_JITTER * tileTurn
       + START_JITTER * tileTurn / 2
   }
-  return { axis, tileTurn, starts, seeds, textHold }
+
+  // The ribbon. Cells near a diagonal path (its centre wandering a little row to row) are
+  // candidates, weighted towards the path's centre; they are taken best-first, skipping any cell
+  // beside one already taken, which gives an irregular, spaced-out diagonal rather than a block.
+  const keep = new Uint8Array(count)
+  const tiltY = new Float32Array(count)
+  const tiltX = new Float32Array(count)
+  const recess = new Float32Array(count)
+  const tone = new Float32Array(count).fill(1)
+  let hasLeftovers = false
+  const half = RIBBON_HALF_COLUMNS * pitch / width
+  const reach = size * 0.25
+  const candidates = /** @type {{ index: number, row: number, column: number, weight: number, x: number, y: number }[]} */ ([])
+  for (let row = 0; row < rows; row += 1) {
+    const along = rows > 1 ? row / (rows - 1) : 0
+    const wander = (hash(row * 7 + 3) - 0.5) * 0.8 * pitch / width
+    const centre = RIBBON_TOP_X + (RIBBON_BOTTOM_X - RIBBON_TOP_X) * along + wander
+    for (let column = 0; column < columns; column += 1) {
+      const x = gridLeft + column * pitch
+      const y = gridTop + row * pitch
+      const fx = (x + size / 2) / width
+      if (fx > RIBBON_MAX_X) continue
+      const underPortrait = x < portrait.x + portrait.width && x + size > portrait.x &&
+        y < portrait.y + portrait.height && y + size > portrait.y
+      if (underPortrait) continue
+      const closeness = 1 - Math.abs(fx - centre) / half
+      if (closeness <= 0) continue
+      const index = row * columns + column
+      candidates.push({ index, row, column, weight: closeness * (0.55 + 0.45 * hash(index * 11 + 6)), x, y })
+    }
+  }
+  candidates.sort((a, b) => b.weight - a.weight)
+  for (const { index, row, column, weight, x, y } of candidates) {
+    if (weight < 0.12) break
+    let crowded = false
+    for (let dr = -1; dr <= 1 && !crowded; dr += 1) {
+      for (let dc = -1; dc <= 1; dc += 1) {
+        const r = row + dr
+        const c = column + dc
+        if (r < 0 || r >= rows || c < 0 || c >= columns) continue
+        if (keep[r * columns + c]) { crowded = true; break }
+      }
+    }
+    if (crowded) continue
+    const behindCopy = x + size > copy.x - reach && x < copy.x + copy.width + reach &&
+      y + size > copy.y - reach && y < copy.y + copy.height + reach
+    keep[index] = 1
+    tiltX[index] = REST_PITCH * (0.93 + 0.14 * hash(index * 5 + 2))
+    tiltY[index] = REST_YAW * (0.88 + 0.24 * hash(index * 3 + 1))
+    recess[index] = REST_RECESS[0] + (REST_RECESS[1] - REST_RECESS[0]) * hash(index * 7 + 4) +
+      (behindCopy ? BEHIND_COPY_RECESS : 0)
+    tone[index] = behindCopy ? BEHIND_COPY_TONE : 1
+    hasLeftovers = true
+  }
+  return { axis, tileTurn, starts, seeds, keep, tiltY, tiltX, recess, tone, hasLeftovers }
 }
 
 /**
@@ -289,6 +411,7 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
     return () => {
       media.revert()
       section.style.removeProperty('--about-section-height')
+      section.style.removeProperty('--about-fit')
     }
   }, [contentRef, introRef, portraitRef, scrubEnabled, sectionRef])
 
@@ -391,7 +514,7 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
     const lifts = liftsRef.current
     const lines = intro.querySelectorAll('[data-about-line]')
     const { desktop, size, pitch, left: gridLeft, top: gridTop, lineBoxes } = layout
-    const { tileTurn, textHold, starts, seeds, axis } = schedule
+    const { tileTurn, starts, seeds, keep, tiltY, tiltX, recess, tone, hasLeftovers, axis } = schedule
     const stacked = layout.copy.y >= layout.portrait.y + layout.portrait.height
 
     gl.setLayout({ ...layout, gap: GAP, axis, desktop })
@@ -405,11 +528,10 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
 
     const count = starts.length
     const invTurn = 1 / tileTurn
-    const cube = { yaw: 0, lift: 0, alpha: 1 }
-    // 0 = unwritten, 1 = settled at 0 (yaw=0, alpha=1), 2 = active (0<t<1), 3 = settled at 1 (yaw=180, alpha=0).
+    const cube = { yaw: 0, lift: 0, alpha: 1, settle: 0 }
+    // 0 = unwritten, 1 = settled at 0 (yaw=0, alpha=1), 2 = active (0<t<1), 3 = settled at 1 (yaw=END_YAW, alpha=0, or the resting pose for a kept cube).
     // gl.setLayout initialized all cubes to the closed 0 pose.
     const writtenPhase = new Uint8Array(count).fill(1)
-    const scheduleOrder = Array.from({ length: count }, (_, index) => index).sort((a, b) => starts[a] - starts[b])
     const hoverGate = hover.current
 
     const context = gsap.context(() => {
@@ -417,34 +539,36 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
       const wave = { progress: 0 }
       timeline.to(wave, { progress: 1, duration: 1, ease: 'none' }, 0)
 
+      // Each line of copy appears only after the cubes standing over it have cleared, not while
+      // they are still turning, so the text is never revealed ahead of the wave.
       let previousEntrance = 0
       for (let i = 0; i < lines.length; i += 1) {
         const line = lines[i]
         const box = lineBoxes[i]
         if (!box) continue
-        const left = box.x
-        const topEdge = box.y
-        const crossing = scheduleOrder.filter((index) => {
+        let lastCover = -1
+        for (let index = 0; index < count; index += 1) {
           const x = gridLeft + (index % layout.columns) * pitch
           const y = gridTop + Math.floor(index / layout.columns) * pitch
-          return x + size > left && x < left + box.width && y + size > topEdge && y < topEdge + box.height
-        }).map((index) => starts[index] + tileTurn * 0.52)
-        const stage = box.stage
-        const [earliest, latest] = COPY_WINDOWS[stage]
-        const localOpening = crossing[Math.floor(crossing.length * 0.35)] ?? earliest
-        const entrance = stage === 'headline' && textHold !== null
-          ? textHold
-          : Math.min(latest, Math.max(earliest, previousEntrance + 0.045, localOpening))
+          if (x + size > box.x && x < box.x + box.width && y + size > box.y && y < box.y + box.height) {
+            lastCover = Math.max(lastCover, starts[index])
+          }
+        }
+        const cleared = lastCover < 0 ? 0 : lastCover + tileTurn * TEXT_AFTER_TURN
+        const entrance = Math.min(SETTLED_AT - 0.02, Math.max(cleared, previousEntrance + 0.01))
         timeline.fromTo(line, { opacity: 0, x: stacked ? 0 : 8, y: -6 }, {
-          opacity: 1, x: 0, y: 0, duration: 0.16, ease: 'sine.out', immediateRender: false,
+          opacity: 1, x: 0, y: 0, duration: Math.min(TEXT_FADE, SETTLED_AT - entrance), ease: 'sine.out', immediateRender: false,
         }, entrance)
         previousEntrance = entrance
       }
 
       // Every cube has dissolved into the DOM portrait well before this; the layer is then switched off.
-      timeline.to(wall, {
-        autoAlpha: 0, duration: 0.065, ease: 'sine.inOut',
-      }, SETTLED_AT - 0.065)
+      // With leftover cubes behind the copy the wall stays on screen (it is static by then).
+      if (!hasLeftovers) {
+        timeline.to(wall, {
+          autoAlpha: 0, duration: SETTLED_AT - LAST_TILE_END, ease: 'none',
+        }, LAST_TILE_END)
+      }
       if (lifts) timeline.to(lifts, { opacity: 1, duration: SETTLED_AT - HOVER_FADE_START, ease: 'sine.inOut' }, HOVER_FADE_START)
 
       let lastSettled = /** @type {boolean | null} */ (null)
@@ -495,11 +619,26 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
           } else if (t >= 1) {
             if (writtenPhase[index] === 3) continue
             writtenPhase[index] = 3
-            gl.setCube(index, 180, 0, 0, 0)
+            if (keep[index]) {
+              gl.setCube(index, END_YAW, -recess[index] * size, 1, 0, tiltY[index], tiltX[index], tone[index], 1)
+            } else {
+              gl.setCube(index, END_YAW, 0, 0, 0)
+            }
           } else {
             writtenPhase[index] = 2
-            cubeState(t, seeds[index], cube)
-            gl.setCube(index, cube.yaw, cube.lift * size, cube.alpha, cube.alpha)
+            if (keep[index]) {
+              cubeState(t, seeds[index], cube, true)
+              // Flush with the wall again, the cube eases into its recessed, tilted pose. The
+              // plate behind it goes then, so the recessed cube is not hidden behind it.
+              const settle = cube.settle
+              gl.setCube(
+                index, cube.yaw, cube.lift * size * (1 - settle) - recess[index] * size * settle,
+                1, settle > 0 ? 0 : 1, tiltY[index] * settle, tiltX[index] * settle, 1 + (tone[index] - 1) * settle, settle,
+              )
+            } else {
+              cubeState(t, seeds[index], cube)
+              gl.setCube(index, cube.yaw, cube.lift * size, cube.alpha, cube.alpha)
+            }
           }
         }
         gl.render()
@@ -522,7 +661,7 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
         animation: timeline,
         trigger: section,
         start: desktop ? 'top 80%' : 'top 85%',
-        end: desktop ? 'center center' : 'center 46%',
+        end: 'bottom bottom',
         scrub: 0.6,
         invalidateOnRefresh: true,
         onUpdate: (self) => syncHover(self.progress),
