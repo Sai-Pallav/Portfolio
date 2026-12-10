@@ -1,6 +1,7 @@
 import {
   BufferGeometry,
   ClampToEdgeWrapping,
+  Euler,
   Float32BufferAttribute,
   InstancedBufferAttribute,
   InstancedMesh,
@@ -9,6 +10,7 @@ import {
   Matrix4,
   PerspectiveCamera,
   PlaneGeometry,
+  Quaternion,
   Scene,
   ShaderMaterial,
   Texture,
@@ -34,8 +36,8 @@ const BEVEL_SIZE = 0.03
 const FEATHER_START = 0.91
 
 const DEG_TO_RAD = Math.PI / 180
-/** Floats of cached pose per cube: yaw, lift, tiltY, tiltX, tone, rest. */
-const STATE_STRIDE = 6
+/** Floats of cached pose per cube: yaw, lift, pitch, roll, tiltY, tiltX, tone, rest, seal. */
+const STATE_STRIDE = 9
 const RGB_REGEX = /^rgba?\(\s*([\d.]+)[ ,]+([\d.]+)[ ,]+([\d.]+)/
 const SRGB_REGEX = /^color\(\s*srgb\s+([\d.-]+)\s+([\d.-]+)\s+([\d.-]+)/
 
@@ -166,11 +168,13 @@ const VERTEX = /* glsl */ `
   varying float vSeed;
   varying float vClipZ;
   varying vec2 vTone;
+  varying float vSettledPortrait;
 
   void main() {
     vec4 world = instanceMatrix * vec4(position, 1.0);
-    // Uniform scale + a rotation about one axis, so the upper 3x3 is a valid normal matrix.
-    vN = normalize(mat3(instanceMatrix) * normal);
+    // Uniform scale + rigid rotation, so the upper 3x3 is a valid normal matrix.
+    mat3 m3 = mat3(instanceMatrix);
+    vN = normalize(m3 * normal);
     vP = world.xyz;
     vFace = aFace;
     vUV = aUV;
@@ -179,12 +183,15 @@ const VERTEX = /* glsl */ `
     vSeed = aSeed;
     vClipZ = aClipZ;
     vTone = aTone;
-    // Where this point of the cube lands on the page (CSS px, y down) once the quarter turn is
-    // complete. About X (desktop) the top face comes round to the front and a point (x, y, z)
-    // lands at page offset (x, z); about Y (mobile) the left face does and it lands at (z, -y).
-    // World y is up and page y is down, hence the signs.
-    vec2 land = uAxis > 0.5 ? vec2(position.x, position.z) : vec2(position.z, -position.y);
-    vLand = aCenter + land * uSize;
+    vec3 backN = normalize(m3 * vec3(0.0, 0.0, -1.0));
+    vSettledPortrait = smoothstep(0.9965, 1.0, backN.z) * aPortrait;
+    // Where this point of the cube lands on the page (CSS px, y down) once the 180 deg Y turn
+    // (0 -> -Math.PI) is complete: world (x, y, z) maps to (-x, y, -z), so page offset is
+    // (-x, -y) since world y is up and page y is down. Using xyScale keeps portrait UVs 1:1
+    // even as settled portrait tiles seal the inter-tile gap (size -> size + gap).
+    vec2 land = vec2(-position.x, -position.y);
+    vec2 xyScale = vec2(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz));
+    vLand = aCenter + land * xyScale;
     // Position inside the cell with y down: the front face as it is, the landing face where it lands.
     vec2 front = vec2(position.x + 0.5, 0.5 - position.y);
     vec2 landed = (vLand - aCenter) / uSize + 0.5;
@@ -237,6 +244,7 @@ const FRAGMENT = /* glsl */ `
   varying float vSeed;
   varying float vClipZ;
   varying vec2 vTone;
+  varying float vSettledPortrait;
   ${SHARED}
 
   float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -251,92 +259,88 @@ const FRAGMENT = /* glsl */ `
   void main() {
     if (vAlpha < 0.004) discard;
     vec3 N = normalize(vN);
-    // The two faces that sit square to the wall at rest: the original front and the landing
-    // face (the 2nd face of the turn), which carries the portrait. The landing face only counts
-    // once it has actually come round to face the viewer: before the turn it is the cube's top
-    // (or side) face, and the camera, which sits a little above and to the side of the wall, must
-    // not see it, or every cube on the wall's top row would show a sliver of it.
+    // The two faces that sit square to the wall at rest: Face 1 (FRONT) and Face 2 (BACK).
+    // At t = 0 BACK faces away (-Z) and is back-face culled, so treating both as facing avoids
+    // any albedo discontinuity as BACK swings past 90 deg toward the viewer.
     bool isLand = abs(vFace - uLand) < 0.5;
-    bool facing = vFace < 0.5 || (isLand && N.z > 0.5);
+    bool facing = vFace < 0.5 || isLand;
     if (!facing && vP.z < vClipZ) discard;
 
     vec3 V = normalize(cameraPosition - vP);
     vec3 L = normalize(uLightDir);
 
     // 1 only when a front/landing face is exactly square to the wall: every lighting effect
-    // below is multiplied out at rest, so a settled face is its flat albedo and nothing else.
+    // below fades out at rest so settled faces match the flat DOM portrait/wall 1:1.
     float rest = facing ? smoothstep(0.9965, 1.0, abs(N.z)) : 0.0;
 
-    // Albedo. Front and landing face share the page's 145deg gradient, so the landing face settles identical.
+    // Albedo per face: deep matte obsidian Front, medium charcoal Top, brighter metallic Sides.
     float g = clamp(vCell.x * 0.412 + vCell.y * 0.588, 0.0, 1.0);
     vec3 metal = mix(mix(uHead, uBase, clamp(g / 0.58, 0.0, 1.0)), uGround, clamp((g - 0.58) / 0.42, 0.0, 1.0));
     vec3 albedo = metal;
     bool portrait = false;
+    bool isSide = vFace > 1.5 && vFace < 3.5;
+    bool isTop = vFace > 3.5 && vFace < 4.5;
+    bool isBevel = vFace > 5.5;
+    vec3 portraitAlbedo = metal;
+    if ((isLand || isBevel) && vPortrait > 0.5 && uHasPortrait > 0.5) {
+      vec2 uvp = (vLand - uRect.xy) / uRect.zw;
+      vec4 tex = texture2D(uPortrait, vec2(uvp.x, 1.0 - uvp.y));
+      float inside = step(0.0, uvp.x) * step(uvp.x, 1.0) * step(0.0, uvp.y) * step(uvp.y, 1.0);
+      float feather = 1.0 - clamp((uvp.y - uFeather) / (1.0 - uFeather), 0.0, 1.0);
+      portraitAlbedo = mix(studio(vLand), tex.rgb, tex.a * feather * inside);
+    }
     if (facing) {
       if (isLand && vPortrait > 0.5 && uHasPortrait > 0.5) {
-        vec2 uvp = (vLand - uRect.xy) / uRect.zw;
-        vec4 tex = texture2D(uPortrait, vec2(uvp.x, 1.0 - uvp.y));
-        float inside = step(0.0, uvp.x) * step(uvp.x, 1.0) * step(0.0, uvp.y) * step(uvp.y, 1.0);
-        float feather = 1.0 - clamp((uvp.y - uFeather) / (1.0 - uFeather), 0.0, 1.0);
-        albedo = mix(metal, tex.rgb, tex.a * feather * inside);
+        albedo = portraitAlbedo;
         portrait = true;
       }
-    } else if (vFace < 1.5) {
-      // The original back face: it ends up on top (desktop) or turned away (mobile).
-      albedo = uAxis > 0.5 ? mix(uTop * 1.04, uTop * 0.9, vUV.y) : mix(uSide * 1.1, uSide * 0.86, vUV.x);
-    } else if (vFace < 3.5) {
-      albedo = mix(uSide * 1.1, uSide * 0.86, vUV.x);
-    } else if (vFace < 4.5) {
-      albedo = mix(uTop * 1.04, uTop * 0.9, vUV.y);
+    } else if (isSide) {
+      albedo = mix(uSide * 1.14, uSide * 0.9, vUV.x);
+    } else if (isTop) {
+      albedo = mix(uTop * 1.08, uTop * 0.9, vUV.y);
     } else if (vFace < 5.5) {
       albedo = uBottom;
     } else {
-      albedo = mix(uSide, uTop, 0.7) * 1.12;
+      albedo = mix(uSide, uSpec, 0.32);
     }
 
-    // Directional light, normalised so a face square to the wall keeps its albedo.
-    float lit = 0.5 + 0.75 * max(dot(N, L), 0.0);
-    float litRest = 0.5 + 0.75 * max(L.z, 0.0);
+    // Directional key + balanced fill so angled obsidian/charcoal faces never crush to #000000.
+    float lit = 0.64 + 0.66 * max(dot(N, L), 0.0);
+    float litRest = 0.64 + 0.66 * max(L.z, 0.0);
     float shade = mix(lit / litRest, 1.0, rest);
-    if (portrait) shade = mix(1.0, shade, 0.5);
+    if (portrait) shade = mix(1.0, shade, 0.18);
     vec3 col = albedo * shade;
 
-    // Ambient occlusion along the inner edges of every face (not on the portrait itself).
+    // Subtle inner-edge AO on flat faces (never on the portrait or chamfers).
     if (!portrait && vFace < 5.5) {
       float edge = min(min(vUV.x, 1.0 - vUV.x), min(vUV.y, 1.0 - vUV.y));
-      col *= mix(0.72, 1.0, smoothstep(0.0, mix(0.14, 0.04, rest), edge));
+      col *= mix(0.8, 1.0, smoothstep(0.0, mix(0.12, 0.04, rest), edge));
     }
 
-    // Micro-grain: fine and isotropic on the front/back, brushed (stretched) on the sides.
+    // Material response: matte obsidian Front, brushed charcoal Top, metallic Side, crisp Bevel.
     if (!portrait) {
       vec2 gs = facing ? vec2(360.0) : vec2(520.0, 9.0);
       float gr = noise(vUV * gs + vSeed * 40.0);
       col *= 1.0 + (gr - 0.5) * 0.06 * (1.0 - rest);
       float k = 1.0 - rest;
       vec3 H = normalize(L + V);
-      float spec = pow(max(dot(N, H), 0.0), 38.0);
-      float fres = pow(1.0 - max(dot(N, V), 0.0), 3.0);
+      float specExp = isBevel ? 20.0 : 34.0;
+      float spec = pow(max(dot(N, H), 0.0), specExp);
+      float fres = pow(1.0 - max(dot(N, V), 0.0), 2.6);
       vec3 R = reflect(-V, N);
       vec3 env = mix(uGround, uSpec, smoothstep(-0.3, 0.9, R.y));
-      col += k * (uSpec * spec * 0.34 * (0.45 + gr) + env * 0.1 * (0.5 + fres) + uRim * fres * 0.5);
+      float specWeight = isBevel ? 0.48 : (isSide ? 0.42 : (isTop ? 0.22 : 0.14));
+      float rimWeight = isBevel ? 0.42 : (isSide ? 0.55 : (isTop ? 0.26 : 0.22));
+      float envWeight = isSide ? 0.16 : 0.08;
+      col += k * (uSpec * spec * specWeight * (0.55 + 0.45 * gr) + env * envWeight * (0.5 + fres) + uRim * fres * rimWeight);
+      if (isBevel) {
+        col += k * uSpec * 0.14 * (0.4 + 0.6 * max(dot(N, L), 0.0));
+        col = mix(col, portraitAlbedo, vSettledPortrait);
+      }
     }
 
-    // A cube easing into its resting pose (vTone.y = 0 -> 1) takes the 3-face hierarchy: the face
-    // toward the viewer is the deepest, the pitched top face a shade lighter, and the right-hand
-    // face the brightest brushed-metal catchlight. World-normal based, so it holds on both axes.
-    float w = portrait ? 0.0 : vTone.y;
-    if (w > 0.0) {
-      float right = smoothstep(0.55, 0.9, N.x);
-      float up = smoothstep(0.5, 0.8, N.y);
-      float front = (1.0 - right) * (1.0 - up);
-      col *= 1.0 - w * (0.32 * front + 0.4 * up);
-      col += w * right * (uSpec * 0.3 + uRim * 0.12) * (0.55 + 0.45 * N.x);
-      // Chamfers catch the light along their upper and right-hand edges.
-      float edgeLight = vFace > 5.5 ? max(dot(N, L), 0.0) : 0.0;
-      col += w * edgeLight * uSpec * 0.3;
-    }
-    // Cubes behind the copy are pulled towards the page's dark so every word stays sharp.
-    gl_FragColor = vec4(col * vTone.x, vAlpha);
+    // Cubes behind copy are softly dimmed so text stays crisp; premultiply alpha for WebGL blend.
+    gl_FragColor = vec4(col * vTone.x * vAlpha, vAlpha);
   }
 `
 
@@ -368,7 +372,8 @@ const SOCKET_FRAGMENT = /* glsl */ `
 
   void main() {
     if (vAlpha < 0.004) discard;
-    gl_FragColor = vec4(vPortrait > 0.5 ? studio(vPage) : uGround, vAlpha);
+    vec3 col = vPortrait > 0.5 ? studio(vPage) : uGround;
+    gl_FragColor = vec4(col * vAlpha, vAlpha);
   }
 `
 
@@ -436,9 +441,12 @@ export class CubeWallGL {
       premultipliedAlpha: true,
     })
     this.renderer.setClearColor(0x000000, 0)
+    this.renderer.autoClear = false
     this.scene = new Scene()
+    this.activeScene = new Scene()
     this.camera = new PerspectiveCamera()
     this.geometry = buildBeveledCube()
+    this.activeGeometry = /** @type {BufferGeometry | null} */ (null)
     this.socketGeometry = new PlaneGeometry(1, 1)
     const shared = {
       uBase: { value: new Vector3() },
@@ -455,15 +463,15 @@ export class CubeWallGL {
       uRim: { value: new Vector3() },
       uSpec: { value: new Vector3() },
       // Key light from the upper right, where the wave starts and the camera sits.
-      uLightDir: { value: new Vector3(0.55, 0.62, 0.56).normalize() },
+      uLightDir: { value: new Vector3(0.62, 0.58, 0.53).normalize() },
       uPortrait: { value: null },
       uRect: { value: new Vector4() },
       uHasPortrait: { value: 0 },
       uFeather: { value: FEATHER_START },
       uSize: { value: 1 },
       uAxis: { value: 0 },
-      // The face that comes round to the front: TOP when tipping forward, LEFT when turning sideways.
-      uLand: { value: LEFT },
+      // Face 2 is always BACK (180 deg Y-turn brings BACK to +Z).
+      uLand: { value: BACK },
     }
     this.socketUniforms = { ...shared, uHeight: { value: 1 } }
     this.material = new ShaderMaterial({
@@ -473,6 +481,7 @@ export class CubeWallGL {
       uniforms: this.socketUniforms, vertexShader: SOCKET_VERTEX, fragmentShader: SOCKET_FRAGMENT, transparent: true,
     })
     this.mesh = /** @type {InstancedMesh | null} */ (null)
+    this.activeMesh = /** @type {InstancedMesh | null} */ (null)
     this.sockets = /** @type {InstancedMesh | null} */ (null)
     this.texture = /** @type {Texture | null} */ (null)
     this.cubeAlphaAttr = /** @type {InstancedBufferAttribute | null} */ (null)
@@ -481,6 +490,12 @@ export class CubeWallGL {
     this.cubePortraitAttr = /** @type {InstancedBufferAttribute | null} */ (null)
     this.cubeCenterAttr = /** @type {InstancedBufferAttribute | null} */ (null)
     this.cubeSeedAttr = /** @type {InstancedBufferAttribute | null} */ (null)
+    this.activeCenterAttr = /** @type {InstancedBufferAttribute | null} */ (null)
+    this.activeSeedAttr = /** @type {InstancedBufferAttribute | null} */ (null)
+    this.activeAlphaAttr = /** @type {InstancedBufferAttribute | null} */ (null)
+    this.activeClipZAttr = /** @type {InstancedBufferAttribute | null} */ (null)
+    this.activeToneAttr = /** @type {InstancedBufferAttribute | null} */ (null)
+    this.activePortraitAttr = /** @type {InstancedBufferAttribute | null} */ (null)
     this.socketAlphaAttr = /** @type {InstancedBufferAttribute | null} */ (null)
     this.socketPortraitAttr = /** @type {InstancedBufferAttribute | null} */ (null)
 
@@ -494,10 +509,13 @@ export class CubeWallGL {
     this.cubeClipZDirty = false
     this.cubeToneDirty = false
     this.socketAlphaDirty = false
+    this.activeDirty = false
+    this.portraitFade = 1
 
     this.layout = /** @type {any} */ (null)
     this.portrait = /** @type {{ x: number, y: number, width: number, height: number } | null} */ (null)
     this.size = 1
+    this.gap = 0
     this.width = 0
     this.height = 1
     this.dpr = 0
@@ -511,13 +529,33 @@ export class CubeWallGL {
     this.centerY = new Float32Array(0)
     this.seed = new Float32Array(0)
     this.alpha = new Float32Array(0)
+    this.meshAlpha = new Float32Array(0)
+    this.rawAlpha = new Float32Array(0)
+    this.rawSocket = new Float32Array(0)
+    this.sealAmount = new Float32Array(0)
+    this.holdPortrait = new Uint8Array(0)
+    this.activeFlag = new Uint8Array(0)
     this.clipZ = new Float32Array(0)
     this.tone = new Float32Array(0)
     this.socketAlpha = new Float32Array(0)
     this.portraitFlag = new Float32Array(0)
     this.state = new Float32Array(0)
+    this.activeCenter = new Float32Array(0)
+    this.activeSeed = new Float32Array(0)
+    this.activeAlpha = new Float32Array(0)
+    this.activeClipZ = new Float32Array(0)
+    this.activeTone = new Float32Array(0)
+    this.activePortrait = new Float32Array(0)
 
     this._place = new Matrix4()
+    this._euler = new Euler(0, 0, 0, 'ZXY')
+    this._quat = new Quaternion()
+    this._restEuler = new Euler(0, 0, 0, 'YXZ')
+    this._restQuat = new Quaternion()
+    this._pos = new Vector3()
+    this._scale = new Vector3(1, 1, 1)
+    this._mat = new Matrix4()
+    this.bleedY = 0
     this._colorScratch = { ctx: /** @type {CanvasRenderingContext2D | null} */ (null) }
     this._probe = /** @type {HTMLSpanElement | null} */ (null)
     this._tBase = new Vector3()
@@ -590,10 +628,12 @@ export class CubeWallGL {
     changed = assignVec3(this.uniforms.uGround.value, this._tGround) || changed
     changed = assignVec3(this.uniforms.uAir.value, this._tAir) || changed
 
-    this._tMixA.copy(this._tBase).lerp(this._tHeading, 0.2).lerp(this._tGlint, 0.16)
+    // Brighter theme-tinted metallic right & left side faces.
+    this._tMixA.copy(this._tBase).lerp(this._tHeading, 0.34).lerp(this._tGlint, 0.32)
     changed = assignVec3(this.uniforms.uSide.value, this._tMixA) || changed
 
-    this._tMixA.copy(this._tBase).lerp(this._tHeading, 0.36).lerp(this._tGlint, 0.12)
+    // Medium-dark charcoal top face (clearly lighter than obsidian Front, darker than Side).
+    this._tMixA.copy(this._tBase).lerp(this._tHeading, 0.19).lerp(this._tGlint, 0.08)
     changed = assignVec3(this.uniforms.uTop.value, this._tMixA) || changed
 
     this._tMixA.copy(this._tBase).lerp(this._tGround, 0.5)
@@ -616,7 +656,9 @@ export class CubeWallGL {
     const { columns, rows, size, pitch, left = 0, top, width, height, gap, axis, desktop = true } = layout
     this.layout = layout
     this.size = size
+    this.gap = gap
     this.axis = axis === 'x' ? 1 : 0
+    const bleed = Math.ceil(size * 0.5)
 
     const isTouchOrMobile = !desktop || Boolean(this.coarseMedia?.matches)
     const maxDpr = isTouchOrMobile ? 1.5 : 2
@@ -626,27 +668,22 @@ export class CubeWallGL {
       this.dpr = dpr
       this.renderer.setPixelRatio(dpr)
     }
-    if (width !== this.width || height !== this.height || dprChanged || !this.mesh) {
+    if (width !== this.width || height !== this.height || bleed !== this.bleedY || dprChanged || !this.mesh) {
       this.width = width
       this.height = height
-      this.renderer.setSize(width, height, false)
+      this.bleedY = bleed
+      this.canvas.style.top = `${-bleed}px`
+      this.canvas.style.height = `${height + 2 * bleed}px`
+      this.renderer.setSize(width, height + 2 * bleed, false)
       this.isCanvasClear = true
     }
 
-    // World units are CSS pixels, +y up. The page plane (z = 0) spans x 0..W, y 0..H. An
-    // off-axis frustum keeps the z = 0 plane mapped exactly 1:1 to the canvas for any camera
-    // position, so the camera can be placed purely for how the turning cubes read.
-    //
-    // The camera must look square-on to the axis the cubes turn about. A camera raised by e degrees
-    // makes a face turned by yaw look turned by yaw + e: at 23 degrees the arriving face is
-    // face-on at 60 degrees of a 90 degree turn, and the cube seems to keep turning after it has
-    // arrived (and the cube's opposite face rises into view as a third face). So across the turn
-    // axis the camera stays within a few degrees of the wall's centre line, and only along
-    // it is it offset, which shows the cube's constant side face without skewing the turn.
-    // The distance is large, so a cube pulled one edge-length forward grows by only ~1.6%.
-    const d = Math.max(6000, width * 4.5)
-    const cameraX = this.axis === 1 ? width : width * 0.5
-    const cameraY = height / 2 + d * (this.axis === 1 ? 0.09 : 0.2)
+    // World units are CSS pixels, +y up. The page plane (z = 0) spans x 0..W, y 0..H, while
+    // the canvas extends by `bleed` px above and below so Row 1's tilted top corner never clips
+    // at the canvas edge. An off-axis frustum keeps z = 0 mapped 1:1 to wall CSS pixels.
+    const d = Math.max(5200, width * 4)
+    const cameraX = width * 0.5
+    const cameraY = height / 2 + d * 0.1
     const near = d * 0.2
     const far = d * 1.6
     const camera = this.camera
@@ -655,7 +692,7 @@ export class CubeWallGL {
     camera.far = far
     camera.projectionMatrix.makePerspective(
       (0 - cameraX) * near / d, (width - cameraX) * near / d,
-      (height - cameraY) * near / d, (0 - cameraY) * near / d,
+      (height + bleed - cameraY) * near / d, (-bleed - cameraY) * near / d,
       near, far,
     )
     camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert()
@@ -663,7 +700,7 @@ export class CubeWallGL {
 
     this.uniforms.uSize.value = size
     this.uniforms.uAxis.value = this.axis
-    this.uniforms.uLand.value = this.axis === 1 ? TOP : LEFT
+    this.uniforms.uLand.value = BACK
     this.uniforms.uWall.value.set(width, height)
     this.socketUniforms.uWall.value.set(width, height)
     this.socketUniforms.uHeight.value = height
@@ -671,11 +708,21 @@ export class CubeWallGL {
     const count = columns * rows
     const reuseBuffers = count === this.count && this.mesh && this.sockets
     if (!reuseBuffers) {
-      if (this.mesh || this.sockets) {
+      if (this.mesh || this.sockets || this.activeMesh) {
         for (const oldMesh of [this.mesh, this.sockets]) {
           if (!oldMesh) continue
           this.scene.remove(oldMesh)
           oldMesh.dispose()
+        }
+        if (this.activeMesh) {
+          this.activeScene.remove(this.activeMesh)
+          this.activeMesh.dispose()
+          this.activeMesh = null
+        }
+        if (this.activeGeometry) {
+          for (const key of ['position', 'normal', 'aFace', 'aUV']) this.activeGeometry.deleteAttribute(key)
+          this.activeGeometry.dispose()
+          this.activeGeometry = null
         }
         this.geometry.dispose()
         this.socketGeometry.dispose()
@@ -689,6 +736,12 @@ export class CubeWallGL {
       this.centerY = new Float32Array(count)
       this.seed = new Float32Array(count)
       this.alpha = new Float32Array(count).fill(1)
+      this.meshAlpha = new Float32Array(count).fill(1)
+      this.rawAlpha = new Float32Array(count).fill(1)
+      this.rawSocket = new Float32Array(count).fill(1)
+      this.sealAmount = new Float32Array(count)
+      this.holdPortrait = new Uint8Array(count)
+      this.activeFlag = new Uint8Array(count)
       this.clipZ = new Float32Array(count).fill(-(BEVEL_SIZE - 0.001) * size)
       this.tone = new Float32Array(count * 2)
       for (let i = 0; i < count; i += 1) this.tone[i * 2] = 1
@@ -696,20 +749,43 @@ export class CubeWallGL {
       this.portraitFlag = new Float32Array(count)
       this.state = new Float32Array(count * STATE_STRIDE).fill(Number.NaN)
 
+      this.activeCenter = new Float32Array(count * 2)
+      this.activeSeed = new Float32Array(count)
+      this.activeAlpha = new Float32Array(count)
+      this.activeClipZ = new Float32Array(count)
+      this.activeTone = new Float32Array(count * 2)
+      this.activePortrait = new Float32Array(count)
+
       const mesh = new InstancedMesh(this.geometry, this.material, count)
       mesh.frustumCulled = false
       const sockets = new InstancedMesh(this.socketGeometry, this.socketMaterial, count)
       sockets.frustumCulled = false
       sockets.renderOrder = -1
 
+      const activeGeometry = new BufferGeometry()
+      activeGeometry.setAttribute('position', this.geometry.getAttribute('position'))
+      activeGeometry.setAttribute('normal', this.geometry.getAttribute('normal'))
+      activeGeometry.setAttribute('aFace', this.geometry.getAttribute('aFace'))
+      activeGeometry.setAttribute('aUV', this.geometry.getAttribute('aUV'))
+      const activeMesh = new InstancedMesh(activeGeometry, this.material, count)
+      activeMesh.frustumCulled = false
+      activeMesh.count = 0
+
       this.cubeCenterAttr = new InstancedBufferAttribute(this.center, 2)
       this.cubeSeedAttr = new InstancedBufferAttribute(this.seed, 1)
-      this.cubeAlphaAttr = new InstancedBufferAttribute(this.alpha, 1)
+      this.cubeAlphaAttr = new InstancedBufferAttribute(this.meshAlpha, 1)
       this.cubeClipZAttr = new InstancedBufferAttribute(this.clipZ, 1)
       this.cubeToneAttr = new InstancedBufferAttribute(this.tone, 2)
       this.cubePortraitAttr = new InstancedBufferAttribute(this.portraitFlag, 1)
       this.socketAlphaAttr = new InstancedBufferAttribute(this.socketAlpha, 1)
       this.socketPortraitAttr = new InstancedBufferAttribute(this.portraitFlag, 1)
+
+      this.activeCenterAttr = new InstancedBufferAttribute(this.activeCenter, 2)
+      this.activeSeedAttr = new InstancedBufferAttribute(this.activeSeed, 1)
+      this.activeAlphaAttr = new InstancedBufferAttribute(this.activeAlpha, 1)
+      this.activeClipZAttr = new InstancedBufferAttribute(this.activeClipZ, 1)
+      this.activeToneAttr = new InstancedBufferAttribute(this.activeTone, 2)
+      this.activePortraitAttr = new InstancedBufferAttribute(this.activePortrait, 1)
 
       mesh.geometry.setAttribute('aCenter', this.cubeCenterAttr)
       mesh.geometry.setAttribute('aSeed', this.cubeSeedAttr)
@@ -720,12 +796,29 @@ export class CubeWallGL {
       sockets.geometry.setAttribute('aAlpha', this.socketAlphaAttr)
       sockets.geometry.setAttribute('aPortrait', this.socketPortraitAttr)
 
+      activeGeometry.setAttribute('aCenter', this.activeCenterAttr)
+      activeGeometry.setAttribute('aSeed', this.activeSeedAttr)
+      activeGeometry.setAttribute('aAlpha', this.activeAlphaAttr)
+      activeGeometry.setAttribute('aClipZ', this.activeClipZAttr)
+      activeGeometry.setAttribute('aTone', this.activeToneAttr)
+      activeGeometry.setAttribute('aPortrait', this.activePortraitAttr)
+
       this.mesh = mesh
+      this.activeMesh = activeMesh
+      this.activeGeometry = activeGeometry
       this.sockets = sockets
       this.scene.add(sockets)
       this.scene.add(mesh)
+      this.activeScene.add(activeMesh)
     } else {
       this.alpha.fill(1)
+      this.meshAlpha.fill(1)
+      this.rawAlpha.fill(1)
+      this.rawSocket.fill(1)
+      this.sealAmount.fill(0)
+      this.holdPortrait.fill(0)
+      this.activeFlag.fill(0)
+      if (this.activeMesh) this.activeMesh.count = 0
       this.clipZ.fill(-(BEVEL_SIZE - 0.001) * size)
       for (let i = 0; i < count; i += 1) {
         this.tone[i * 2] = 1
@@ -755,10 +848,10 @@ export class CubeWallGL {
       if (!reuseBuffers) {
         this.seed[index] = Math.abs(Math.sin(index * 12.9898 + 78.233) * 43758.5453) % 1
       }
-      // A cell-sized plate one pixel behind the wall: it fills the seams like the page's
-      // dark joints and is what is left in the cell while its cube is out of the wall.
+      // Place the socket plate strictly behind the full chamfer bevel depth (BEVEL_SIZE * size)
+      // so the socket never occludes a settled cube's outer bevel in the depth buffer.
       place.makeScale(socketScale, socketScale, 1)
-      place.setPosition(cx, height - cy, -1)
+      place.setPosition(cx, height - cy, -(BEVEL_SIZE * size + 2))
       sockets.setMatrixAt(index, place)
     }
     sockets.instanceMatrix.needsUpdate = true
@@ -813,23 +906,40 @@ export class CubeWallGL {
     }
     if (this.cubePortraitAttr) this.cubePortraitAttr.needsUpdate = true
     if (this.socketPortraitAttr) this.socketPortraitAttr.needsUpdate = true
+    this.syncPortraitHold()
   }
 
-  /**
-   * Place one cube. `yaw` is the turn in degrees about the layout's flip axis, `lift` is the
-   * pull-out toward the viewer in pixels (negative = recessed behind the wall plane). The cube is
-   * moved along +z only (never sideways), so it can never slide into a neighbour; the camera's
-   * distance keeps the perspective growth of a lifted cube to a couple of percent.
-   *
-   * A cube that stays on the wall afterwards also takes a small resting tilt (degrees about the
-   * vertical axis, then the horizontal one) applied after the turn, and a `tone` that darkens it.
-   * @param {number} index @param {number} yaw @param {number} lift
-   * @param {number} alpha cube opacity @param {number} socket opacity of the plate behind it
-   * @param {number} [tiltY] @param {number} [tiltX] @param {number} [tone]
-   * @param {number} [rest] 0 -> 1 as the cube takes its resting lighting
-   */
-  setCube(index, yaw, lift, alpha, socket, tiltY = 0, tiltX = 0, tone = 1, rest = 0) {
-    if (!this.mesh || !this.sockets) return
+  /** @param {number} fade 1 = settled portrait cubes hold solid, 0 = dissolved into DOM handoff */
+  setPortraitFade(fade) {
+    if (this.portraitFade === fade) return
+    this.portraitFade = fade
+    this.syncPortraitHold()
+  }
+
+  syncPortraitHold() {
+    if (!this.mesh) return
+    const fade = this.portraitFade
+    const array = /** @type {Float32Array} */ (this.mesh.instanceMatrix.array)
+    for (let index = 0; index < this.count; index += 1) {
+      if (!this.holdPortrait[index]) continue
+      const isPortrait = this.portraitFlag[index] > 0.5
+      const nextAlpha = isPortrait ? Math.max(this.rawAlpha[index], fade) : this.rawAlpha[index]
+      const nextSocket = isPortrait ? Math.max(this.rawSocket[index], fade) : this.rawSocket[index]
+      this.applyVisibility(index, nextAlpha, nextSocket)
+      if (isPortrait && nextAlpha > 0.004 && this.sealAmount[index] > 0 && !this.activeFlag[index]) {
+        const scaleXY = this.size + (this.gap + 0.75) * this.sealAmount[index]
+        const o = index * 16
+        if (array[o + 5] > 0 && array[o + 5] !== scaleXY) {
+          array[o] = -scaleXY
+          array[o + 5] = scaleXY
+          this.matrixDirty = true
+        }
+      }
+    }
+  }
+
+  /** @param {number} index @param {number} alpha @param {number} socket */
+  applyVisibility(index, alpha, socket) {
     const prevSocket = this.socketAlpha[index]
     if (prevSocket !== socket) {
       this.socketAlpha[index] = socket
@@ -843,17 +953,91 @@ export class CubeWallGL {
     }
 
     const prevAlpha = this.alpha[index]
+    if (prevAlpha !== alpha) {
+      this.alpha[index] = alpha
+      const wasVisible = prevAlpha > 0.004
+      const isVisible = alpha > 0.004
+      if (wasVisible !== isVisible) {
+        this.visibleCubeCount += isVisible ? 1 : -1
+      }
+      if (!this.activeFlag[index] && this.meshAlpha[index] !== alpha) {
+        this.meshAlpha[index] = alpha
+        this.cubeAlphaDirty = true
+      } else if (this.activeFlag[index]) {
+        this.activeDirty = true
+      }
+      if (this.mesh && !this.activeFlag[index]) {
+        const array = /** @type {Float32Array} */ (this.mesh.instanceMatrix.array)
+        const o = index * 16
+        if (!isVisible && array[o + 5] !== 0) {
+          array.fill(0, o, o + 16)
+          array[o + 15] = 1
+          this.matrixDirty = true
+        } else if (isVisible && array[o + 5] === 0 && this.holdPortrait[index]) {
+          const size = this.size
+          const scaleXY = this.portraitFlag[index] > 0.5 ? size + (this.gap + 0.75) * this.sealAmount[index] : size
+          array.fill(0, o, o + 16)
+          array[o] = -scaleXY
+          array[o + 5] = scaleXY
+          array[o + 10] = -size
+          array[o + 12] = this.centerX[index]
+          array[o + 13] = this.height - this.centerY[index]
+          array[o + 14] = -size / 2
+          array[o + 15] = 1
+          this.matrixDirty = true
+        }
+      }
+      this.dirty = true
+    }
+  }
+
+  /**
+   * Place one cube using Three.js Euler `'ZXY'` order (`R_z(roll) * R_x(pitch) * R_y(yaw)`),
+   * with zero per-frame object allocations. `lift` is the forward `+Z` offset in pixels
+   * (negative = recessed behind `z = 0`).
+   *
+   * @param {number} index @param {number} yaw @param {number} lift
+   * @param {number} alpha cube opacity @param {number} socket opacity of the plate behind it
+   * @param {number} [pitch] @param {number} [roll]
+   * @param {number} [tiltY] @param {number} [tiltX] @param {number} [tone]
+   * @param {number} [rest] @param {boolean} [holdPortrait] @param {number} [seal]
+   */
+  setCube(index, yaw, lift, alpha, socket, pitch = 0, roll = 0, tiltY = 0, tiltX = 0, tone = 1, rest = 0, holdPortrait = false, seal = 0) {
+    if (!this.mesh || !this.sockets) return
+    this.rawAlpha[index] = alpha
+    this.rawSocket[index] = socket
+    this.sealAmount[index] = seal
+    this.holdPortrait[index] = holdPortrait ? 1 : 0
+    const isPortraitCube = this.portraitFlag[index] > 0.5
+    const effectiveAlpha = holdPortrait && isPortraitCube ? Math.max(alpha, this.portraitFade) : alpha
+    const effectiveSocket = holdPortrait && isPortraitCube ? Math.max(socket, this.portraitFade) : socket
+    this.applyVisibility(index, effectiveAlpha, effectiveSocket)
+
+    const isActive = (lift > 0 || pitch !== 0 || roll !== 0) && effectiveAlpha > 0.004 ? 1 : 0
+    if (this.activeFlag[index] !== isActive) {
+      this.activeFlag[index] = isActive
+      this.meshAlpha[index] = isActive ? 0 : this.alpha[index]
+      this.cubeAlphaDirty = true
+      this.activeDirty = true
+      this.dirty = true
+    }
+
+    const effectiveSeal = holdPortrait && isPortraitCube ? seal : 0
     const sIdx = index * STATE_STRIDE
     const state = this.state
-    if (state[sIdx] === yaw && state[sIdx + 1] === lift && state[sIdx + 2] === tiltY &&
-      state[sIdx + 3] === tiltX && state[sIdx + 4] === tone && state[sIdx + 5] === rest &&
-      prevAlpha === alpha) return
+    if (state[sIdx] === yaw && state[sIdx + 1] === lift && state[sIdx + 2] === pitch &&
+      state[sIdx + 3] === roll && state[sIdx + 4] === tiltY && state[sIdx + 5] === tiltX &&
+      state[sIdx + 6] === tone && state[sIdx + 7] === rest && state[sIdx + 8] === effectiveSeal &&
+      !(effectiveAlpha > 0.004 && this.mesh.instanceMatrix.array[index * 16 + 5] === 0)) return
     state[sIdx] = yaw
     state[sIdx + 1] = lift
-    state[sIdx + 2] = tiltY
-    state[sIdx + 3] = tiltX
-    state[sIdx + 4] = tone
-    state[sIdx + 5] = rest
+    state[sIdx + 2] = pitch
+    state[sIdx + 3] = roll
+    state[sIdx + 4] = tiltY
+    state[sIdx + 5] = tiltX
+    state[sIdx + 6] = tone
+    state[sIdx + 7] = rest
+    state[sIdx + 8] = effectiveSeal
 
     if (this.tone[index * 2] !== tone || this.tone[index * 2 + 1] !== rest) {
       this.tone[index * 2] = tone
@@ -864,84 +1048,54 @@ export class CubeWallGL {
     const array = /** @type {Float32Array} */ (this.mesh.instanceMatrix.array)
     const o = index * 16
     const tilted = tiltY !== 0 || tiltX !== 0
-    if (alpha <= 0.004) {
+    if (effectiveAlpha <= 0.004) {
       array.fill(0, o, o + 16)
       array[o + 15] = 1
     } else {
       const size = this.size
-      // Snap the exact end poses so a settled cube is axis-aligned to the last bit.
-      const isZero = yaw === 0
-      const isEndTurn = yaw === END_YAW
-      let c = 1
-      let s = 0
-      if (!isZero) {
-        if (isEndTurn) {
-          c = 0
-          s = 1
-        } else {
-          const radians = yaw * DEG_TO_RAD
-          c = Math.cos(radians)
-          s = Math.sin(radians)
-        }
-      }
-      // Columns of the turn rotation T (column-major 3x3, unit scale).
-      let m0 = 1; let m1 = 0; let m2 = 0
-      let m3 = 0; let m4 = 1; let m5 = 0
-      let m6 = 0; let m7 = 0; let m8
-      if (this.axis === 1) {
-        // Turn about the horizontal axis: the front face tips down, the top face toward the viewer.
-        m4 = c; m5 = s
-        m7 = -s; m8 = c
+      const scaleXY = size + (this.gap + 0.75) * effectiveSeal
+      const cx = this.centerX[index]
+      const cy = this.height - this.centerY[index]
+      const cz = lift - size / 2
+
+      // Snap exact endpoints so settled cubes at 0 and -180 deg are bit-exact axis-aligned.
+      if (!tilted && pitch === 0 && roll === 0 && (yaw === 0 || yaw === END_YAW)) {
+        const sx = yaw === 0 ? scaleXY : -scaleXY
+        const sz = yaw === 0 ? size : -size
+        array.fill(0, o, o + 16)
+        array[o] = sx
+        array[o + 5] = scaleXY
+        array[o + 10] = sz
+        array[o + 12] = cx
+        array[o + 13] = cy
+        array[o + 14] = cz
+        array[o + 15] = 1
       } else {
-        // Turn about the vertical axis.
-        m0 = c; m2 = -s
-        m6 = s; m8 = c
+        this._euler.set(pitch * DEG_TO_RAD, yaw * DEG_TO_RAD, roll * DEG_TO_RAD, 'ZXY')
+        this._quat.setFromEuler(this._euler)
+        if (tilted) {
+          this._restEuler.set(tiltX * DEG_TO_RAD, tiltY * DEG_TO_RAD, 0, 'YXZ')
+          this._restQuat.setFromEuler(this._restEuler)
+          this._quat.premultiply(this._restQuat)
+        }
+        this._pos.set(cx, cy, cz)
+        this._scale.set(scaleXY, scaleXY, size)
+        this._mat.compose(this._pos, this._quat, this._scale)
+        this._mat.toArray(array, o)
       }
-      if (tilted) {
-        // M = Ry(tiltY) * Rx(tiltX) * T
-        const cy = Math.cos(tiltY * DEG_TO_RAD)
-        const sy = Math.sin(tiltY * DEG_TO_RAD)
-        const cx = Math.cos(tiltX * DEG_TO_RAD)
-        const sx = Math.sin(tiltX * DEG_TO_RAD)
-        // Rx * T, column by column.
-        const a0x = m0; const a0y = cx * m1 - sx * m2; const a0z = sx * m1 + cx * m2
-        const a1x = m3; const a1y = cx * m4 - sx * m5; const a1z = sx * m4 + cx * m5
-        const a2x = m6; const a2y = cx * m7 - sx * m8; const a2z = sx * m7 + cx * m8
-        // Ry * (Rx * T).
-        m0 = cy * a0x + sy * a0z; m1 = a0y; m2 = -sy * a0x + cy * a0z
-        m3 = cy * a1x + sy * a1z; m4 = a1y; m5 = -sy * a1x + cy * a1z
-        m6 = cy * a2x + sy * a2z; m7 = a2y; m8 = -sy * a2x + cy * a2z
-      }
-      array.fill(0, o, o + 16)
-      array[o] = m0 * size; array[o + 1] = m1 * size; array[o + 2] = m2 * size
-      array[o + 4] = m3 * size; array[o + 5] = m4 * size; array[o + 6] = m5 * size
-      array[o + 8] = m6 * size; array[o + 9] = m7 * size; array[o + 10] = m8 * size
-      array[o + 12] = this.centerX[index]
-      array[o + 13] = this.height - this.centerY[index]
-      array[o + 14] = lift - size / 2
-      array[o + 15] = 1
-    }
-    if (prevAlpha !== alpha) {
-      this.alpha[index] = alpha
-      const wasVisible = prevAlpha > 0.004
-      const isVisible = alpha > 0.004
-      if (wasVisible !== isVisible) {
-        this.visibleCubeCount += isVisible ? 1 : -1
-      }
-      this.cubeAlphaDirty = true
     }
 
     const absYaw = yaw < 0 ? -yaw : yaw
+    const absEnd = END_YAW < 0 ? -END_YAW : END_YAW
     let nextClipZ
     const restClipZ = -(BEVEL_SIZE - 0.001) * this.size
-    if (tilted) {
-      // A tilted resting cube shows its side faces: nothing is hidden inside the wall.
+    if (rest > 0 || tilted || pitch !== 0 || roll !== 0 || effectiveSeal > 0) {
+      // Any tilted, mid-flip, or gap-sealing cube shows its outer bevel/side cleanly without clipping.
       nextClipZ = -2 * this.size
-    } else if (absYaw === 0 || absYaw >= END_YAW) {
+    } else if (absYaw === 0 || absYaw >= absEnd) {
       nextClipZ = restClipZ
     } else {
-      // The cube is square to the wall every quarter turn, so the clip relaxes in between.
-      const spin = Math.sin(absYaw * (180 / END_YAW) * DEG_TO_RAD)
+      const spin = Math.sin(absYaw * (180 / absEnd) * DEG_TO_RAD)
       const spinBlend = spin * 4 >= 1 ? 1 : spin * 4
       nextClipZ = restClipZ * (1 - spinBlend) + (-2 * this.size) * spinBlend
     }
@@ -950,6 +1104,7 @@ export class CubeWallGL {
       this.cubeClipZDirty = true
     }
     this.matrixDirty = true
+    if (isActive) this.activeDirty = true
     this.dirty = true
   }
 
@@ -1005,7 +1160,45 @@ export class CubeWallGL {
       this.socketAlphaDirty = false
     }
 
+    const activeMesh = this.activeMesh
+    if (activeMesh && this.activeDirty) {
+      this.activeDirty = false
+      const srcMat = /** @type {Float32Array} */ (this.mesh.instanceMatrix.array)
+      const dstMat = /** @type {Float32Array} */ (activeMesh.instanceMatrix.array)
+      let slot = 0
+      for (let index = 0; index < this.count; index += 1) {
+        if (!this.activeFlag[index]) continue
+        const sOff = index * 16
+        const dOff = slot * 16
+        for (let k = 0; k < 16; k += 1) dstMat[dOff + k] = srcMat[sOff + k]
+        this.activeCenter[slot * 2] = this.center[index * 2]
+        this.activeCenter[slot * 2 + 1] = this.center[index * 2 + 1]
+        this.activeSeed[slot] = this.seed[index]
+        this.activeAlpha[slot] = this.alpha[index]
+        this.activeClipZ[slot] = this.clipZ[index]
+        this.activeTone[slot * 2] = this.tone[index * 2]
+        this.activeTone[slot * 2 + 1] = this.tone[index * 2 + 1]
+        this.activePortrait[slot] = this.portraitFlag[index]
+        slot += 1
+      }
+      activeMesh.count = slot
+      if (slot > 0) {
+        activeMesh.instanceMatrix.needsUpdate = true
+        if (this.activeCenterAttr) this.activeCenterAttr.needsUpdate = true
+        if (this.activeSeedAttr) this.activeSeedAttr.needsUpdate = true
+        if (this.activeAlphaAttr) this.activeAlphaAttr.needsUpdate = true
+        if (this.activeClipZAttr) this.activeClipZAttr.needsUpdate = true
+        if (this.activeToneAttr) this.activeToneAttr.needsUpdate = true
+        if (this.activePortraitAttr) this.activePortraitAttr.needsUpdate = true
+      }
+    }
+
+    this.renderer.clear()
     this.renderer.render(this.scene, this.camera)
+    if (activeMesh && activeMesh.count > 0) {
+      this.renderer.clearDepth()
+      this.renderer.render(this.activeScene, this.camera)
+    }
     this.isCanvasClear = false
   }
 
@@ -1018,16 +1211,30 @@ export class CubeWallGL {
     this._probe = null
     this._colorScratch.ctx = null
     this.scene.clear()
+    this.activeScene.clear()
     this.mesh?.dispose()
+    this.activeMesh?.dispose()
     this.sockets?.dispose()
     this.mesh = null
+    this.activeMesh = null
     this.sockets = null
+    if (this.activeGeometry) {
+      for (const key of ['position', 'normal', 'aFace', 'aUV']) this.activeGeometry.deleteAttribute(key)
+      this.activeGeometry.dispose()
+      this.activeGeometry = null
+    }
     this.cubeAlphaAttr = null
     this.cubeClipZAttr = null
     this.cubeToneAttr = null
     this.cubePortraitAttr = null
     this.cubeCenterAttr = null
     this.cubeSeedAttr = null
+    this.activeCenterAttr = null
+    this.activeSeedAttr = null
+    this.activeAlphaAttr = null
+    this.activeClipZAttr = null
+    this.activeToneAttr = null
+    this.activePortraitAttr = null
     this.socketAlphaAttr = null
     this.socketPortraitAttr = null
     this.geometry.dispose()

@@ -49,9 +49,9 @@ const REST_RECESS = [0.05, 0.16]
 const BEHIND_COPY_RECESS = 0.1
 const BEHIND_COPY_TONE = 0.42
 
-const NEUTRAL_POSE = { z: 0, rotationX: 0, rotationY: 0, transformPerspective: 650, opacity: 0 }
-const HOVER_RECESS_IN = { opacity: 1, duration: 0.2, ease: 'power2.out', overwrite: true }
-const HOVER_BLOCK_IN = { z: 11, rotationX: -4, rotationY: 5, opacity: 1, duration: 0.24, ease: 'power2.out', overwrite: true }
+const NEUTRAL_POSE = { z: 0, rotationX: 0, rotationY: 0, transformPerspective: 650, autoAlpha: 0 }
+const HOVER_RECESS_IN = { autoAlpha: 1, duration: 0.2, ease: 'power2.out', overwrite: true }
+const HOVER_BLOCK_IN = { z: 11, rotationX: -4, rotationY: 5, autoAlpha: 1, duration: 0.24, ease: 'power2.out', overwrite: true }
 
 /** @typedef {{ x: number, y: number }} Point */
 /** @typedef {Point & { width: number, height: number }} Plane */
@@ -229,44 +229,32 @@ function hash(n) {
 }
 
 /**
- * The wave runs from the top-right corner to the bottom-left. A turning cube sweeps a circle wider
- * than its grid pitch, so two cubes that are neighbours *along the axis it sweeps* must never turn
- * together: each one waits until the previous has been pushed back flush (SEQUENCE_SPACING of a
- * turn). Cubes that are neighbours across that axis can turn side by side.
- *
- * So the flip axis is chosen to put that sequencing along the shorter side of the grid: a
- * horizontal axis (cubes tip forward and down) on wide desktop walls, a vertical axis on the
- * narrow mobile wall. The wave then covers the whole grid in the scroll range with the longest
- * turn that still keeps neighbours apart.
+ * The diagonal wave runs from top-right to bottom-left. Because every cube executes a 3D
+ * diagonal tumble (ZXY yaw + pitch + roll), adjacent cubes along both axes wait by
+ * SEQUENCE_SPACING of a turn so lifted/rotating corners clear every neighbor cleanly.
  *
  * @param {WallLayout} layout
  */
 function makeSchedule(layout) {
   const { columns, rows, desktop, width, portrait, copy, left: gridLeft, top: gridTop, size, pitch } = layout
   const axis = /** @type {'x' | 'y'} */ (desktop ? 'x' : 'y')
-  const sequenced = axis === 'x' ? rows : columns
-  const across = axis === 'x' ? columns : rows
-  // Along the sequenced axis: (sequenced - 1) steps. The other axis spans the same duration so the
-  // front reads as a diagonal; the last cube's turn must still end by LAST_TILE_END.
+  const totalSteps = Math.max(0, rows - 1) + Math.max(0, columns - 1)
   const tileTurn = gsap.utils.clamp(
-    MIN_TILE_TURN, MAX_TILE_TURN, LAST_TILE_END / (1 + 2 * (sequenced - 1) * SEQUENCE_SPACING),
+    MIN_TILE_TURN, MAX_TILE_TURN, LAST_TILE_END / (1 + totalSteps * SEQUENCE_SPACING + START_JITTER),
   )
-  const stepAlong = SEQUENCE_SPACING * tileTurn
-  const stepAcross = across > 1 ? (sequenced - 1) * stepAlong / (across - 1) : 0
-  const startAt = (/** @type {number} */ column, /** @type {number} */ row) => {
-    const fromRight = columns - 1 - column
-    return axis === 'x' ? row * stepAlong + fromRight * stepAcross : fromRight * stepAlong + row * stepAcross
-  }
+  const step = SEQUENCE_SPACING * tileTurn
+  const startAt = (/** @type {number} */ column, /** @type {number} */ row) => (
+    (row + (columns - 1 - column)) * step
+  )
   const count = columns * rows
   const starts = new Float32Array(count)
   const seeds = new Float32Array(count)
   for (let index = 0; index < count; index += 1) {
     const seed = hash(index)
     seeds[index] = seed
-    // Per-cube timing variance. Its range stays inside the margin SEQUENCE_SPACING leaves, so
-    // it can never bring two neighbours' turns into contact.
-    starts[index] = startAt(index % columns, Math.floor(index / columns)) + (seed - 0.5) * START_JITTER * tileTurn
-      + START_JITTER * tileTurn / 2
+    // Per-cube timing variance kept strictly inside [0, START_JITTER * tileTurn] so every cube
+    // finishes by LAST_TILE_END and never contacts a neighbor.
+    starts[index] = startAt(index % columns, Math.floor(index / columns)) + seed * START_JITTER * tileTurn
   }
 
   // The ribbon. Cells near a diagonal path (its centre wandering a little row to row) are
@@ -322,7 +310,33 @@ function makeSchedule(layout) {
     tone[index] = behindCopy ? BEHIND_COPY_TONE : 1
     hasLeftovers = true
   }
-  return { axis, tileTurn, starts, seeds, keep, tiltY, tiltX, recess, tone, hasLeftovers }
+  let portraitStart = Infinity
+  let portraitEnd = 0
+  for (let row = 0; row < rows; row += 1) {
+    const y = gridTop + row * pitch
+    for (let column = 0; column < columns; column += 1) {
+      const x = gridLeft + column * pitch
+      if (x < portrait.x + portrait.width && x + size > portrait.x &&
+        y < portrait.y + portrait.height && y + size > portrait.y) {
+        const start = starts[row * columns + column]
+        portraitStart = Math.min(portraitStart, start)
+        portraitEnd = Math.max(portraitEnd, start + tileTurn)
+      }
+    }
+  }
+  if (!Number.isFinite(portraitStart) || portraitEnd <= portraitStart) {
+    portraitStart = 0
+    portraitEnd = LAST_TILE_END
+  }
+  const portraitHandoffStart = Math.min(
+    portraitEnd - 0.004,
+    Math.max(portraitStart + 0.98 * (portraitEnd - portraitStart), portraitEnd - 0.12 * tileTurn),
+  )
+
+  return {
+    axis, tileTurn, starts, seeds, keep, tiltY, tiltX, recess, tone, hasLeftovers,
+    portraitHandoffStart, portraitHandoffEnd: portraitEnd,
+  }
 }
 
 /**
@@ -339,6 +353,7 @@ function makeSchedule(layout) {
  */
 export default function AboutTileWall({ sectionRef, contentRef, introRef, portraitRef, portrait, scrubEnabled, onSettled, onUnsupported }) {
   const wallRef = useRef(/** @type {HTMLDivElement | null} */ (null))
+  const portraitRestRef = useRef(/** @type {HTMLDivElement | null} */ (null))
   const liftsRef = useRef(/** @type {HTMLDivElement | null} */ (null))
   const glRef = useRef(/** @type {CubeWallGL | null} */ (null))
   const canvasRef = useRef(/** @type {HTMLCanvasElement | null} */ (null))
@@ -512,9 +527,10 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
     if (!section || !intro || !wall) return
 
     const lifts = liftsRef.current
+    const portraitRest = portraitRestRef.current
     const lines = intro.querySelectorAll('[data-about-line]')
     const { desktop, size, pitch, left: gridLeft, top: gridTop, lineBoxes } = layout
-    const { tileTurn, starts, seeds, keep, tiltY, tiltX, recess, tone, hasLeftovers, axis } = schedule
+    const { tileTurn, starts, seeds, keep, tiltY, tiltX, recess, tone, hasLeftovers, axis, portraitHandoffStart, portraitHandoffEnd } = schedule
     const stacked = layout.copy.y >= layout.portrait.y + layout.portrait.height
 
     gl.setLayout({ ...layout, gap: GAP, axis, desktop })
@@ -528,7 +544,7 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
 
     const count = starts.length
     const invTurn = 1 / tileTurn
-    const cube = { yaw: 0, lift: 0, alpha: 1, settle: 0 }
+    const cube = { yaw: 0, pitch: 0, roll: 0, lift: 0, alpha: 1, settle: 0, seal: 0 }
     // 0 = unwritten, 1 = settled at 0 (yaw=0, alpha=1), 2 = active (0<t<1), 3 = settled at 1 (yaw=END_YAW, alpha=0, or the resting pose for a kept cube).
     // gl.setLayout initialized all cubes to the closed 0 pose.
     const writtenPhase = new Uint8Array(count).fill(1)
@@ -562,8 +578,13 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
         previousEntrance = entrance
       }
 
-      // Every cube has dissolved into the DOM portrait well before this; the layer is then switched off.
-      // With leftover cubes behind the copy the wall stays on screen (it is static by then).
+      // Keep the DOM portrait hidden until portrait-zone WebGL cubes finish flipping and sealing
+      // (portraitHandoffStart -> portraitHandoffEnd), then swap seamlessly without waiting for 100%.
+      if (portraitRest) {
+        timeline.fromTo(portraitRest, { opacity: 0 }, {
+          opacity: 1, duration: 0.001, ease: 'none', immediateRender: true,
+        }, portraitHandoffStart)
+      }
       if (!hasLeftovers) {
         timeline.to(wall, {
           autoAlpha: 0, duration: SETTLED_AT - LAST_TILE_END, ease: 'none',
@@ -607,6 +628,10 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
 
         const isSettled = progress >= SETTLED_AT
         gl.setSettled(isSettled)
+        const portraitFade = 1 - gsap.utils.clamp(
+          0, 1, (progress - portraitHandoffStart) / Math.max(0.001, portraitHandoffEnd - portraitHandoffStart),
+        )
+        gl.setPortraitFade(portraitFade)
 
         // The whole wall is a pure function of the scrub position, so it reverses exactly.
         // Cubes already settled at 0 or 1 skip matrix/trig recalculation entirely.
@@ -620,24 +645,48 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
             if (writtenPhase[index] === 3) continue
             writtenPhase[index] = 3
             if (keep[index]) {
-              gl.setCube(index, END_YAW, -recess[index] * size, 1, 0, tiltY[index], tiltX[index], tone[index], 1)
+              gl.setCube(index, 0, -recess[index] * size, 1, 0, 0, 0, tiltY[index], tiltX[index], tone[index], 1, false)
             } else {
-              gl.setCube(index, END_YAW, 0, 0, 0)
+              gl.setCube(index, END_YAW, 0, 0, 0, 0, 0, 0, 0, 1, 0, true, 1)
             }
           } else {
             writtenPhase[index] = 2
             if (keep[index]) {
               cubeState(t, seeds[index], cube, true)
-              // Flush with the wall again, the cube eases into its recessed, tilted pose. The
-              // plate behind it goes then, so the recessed cube is not hidden behind it.
+              // Resting cubes glide directly from (0,0,0) @ z=0 into their final tilted/recessed pose.
               const settle = cube.settle
+              const socketAlpha = Math.max(0, 1 - settle * 4)
               gl.setCube(
-                index, cube.yaw, cube.lift * size * (1 - settle) - recess[index] * size * settle,
-                1, settle > 0 ? 0 : 1, tiltY[index] * settle, tiltX[index] * settle, 1 + (tone[index] - 1) * settle, settle,
+                index,
+                0,
+                -recess[index] * size * settle,
+                1,
+                socketAlpha,
+                0,
+                0,
+                tiltY[index] * settle,
+                tiltX[index] * settle,
+                1 + (tone[index] - 1) * settle,
+                settle,
+                false,
               )
             } else {
               cubeState(t, seeds[index], cube)
-              gl.setCube(index, cube.yaw, cube.lift * size, cube.alpha, cube.alpha)
+              gl.setCube(
+                index,
+                cube.yaw,
+                cube.lift * size,
+                cube.alpha,
+                cube.alpha,
+                cube.pitch,
+                cube.roll,
+                0,
+                0,
+                1,
+                0,
+                true,
+                cube.seal,
+              )
             }
           }
         }
@@ -661,7 +710,7 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
         animation: timeline,
         trigger: section,
         start: desktop ? 'top 80%' : 'top 85%',
-        end: 'bottom bottom',
+        end: desktop ? 'bottom 106%' : 'bottom 105%',
         scrub: 0.6,
         invalidateOnRefresh: true,
         onUpdate: (self) => syncHover(self.progress),
@@ -751,7 +800,7 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
       for (const slot of lifts) {
         if (!slot.active || slot.index === index) continue
         slot.active = false
-        gsap.to(slot.recess, { opacity: 0, duration: 0.26, ease: 'power2.out', overwrite: true })
+        gsap.to(slot.recess, { autoAlpha: 0, duration: 0.26, ease: 'power2.out', overwrite: true })
         gsap.to(slot.block, {
           ...NEUTRAL_POSE,
           duration: 0.26,
@@ -771,7 +820,7 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
       if (slot.index !== index) {
         gsap.killTweensOf([slot.recess, slot.block])
         gsap.set(slot.root, { x, y, '--lift-surface-x': `${-x}px`, '--lift-surface-y': `${-y}px` })
-        gsap.set(slot.recess, { opacity: 0 })
+        gsap.set(slot.recess, { autoAlpha: 0 })
         gsap.set(slot.block, NEUTRAL_POSE)
         gsap.set(slot.slice, { backgroundPosition: `${imgRect.x - x}px ${imgRect.y - y}px`, maskPosition: `0 ${imgRect.y - y}px` })
         slot.index = index
@@ -796,7 +845,7 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
       for (const slot of lifts) {
         slot.active = false
         gsap.killTweensOf([slot.recess, slot.block])
-        gsap.set(slot.recess, { opacity: 0 })
+        gsap.set(slot.recess, { autoAlpha: 0 })
         gsap.set(slot.block, NEUTRAL_POSE)
         slot.recess.style.willChange = ''
         slot.block.style.willChange = ''
@@ -875,6 +924,7 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
       {schedule && <div ref={wallRef} className="about-wall__tiles" />}
       {frame && (
         <div
+          ref={portraitRestRef}
           className="about-wall__portrait-rest"
           style={{ left: frame.x, top: frame.y, width: frame.width, height: frame.height }}
         />

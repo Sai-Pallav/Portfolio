@@ -12,7 +12,7 @@
   align-items: start;
   min-block-size: var(--about-section-height, 100svh);
   padding-block: var(--scene-top) var(--scene-bottom);
-  overflow: clip;
+  overflow-x: clip;
   background: var(--about-ground);
 }
 
