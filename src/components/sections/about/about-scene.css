@@ -1,8 +1,20 @@
 .about-scene {
   --about-ground: var(--bg);
   --about-mist: color-mix(in srgb, var(--text-secondary) 67%, var(--accent-hover));
-  --scene-top: max(clamp(3.25rem, 6.3svh, 4.5rem), env(safe-area-inset-top));
-  --scene-bottom: max(0.9rem, env(safe-area-inset-bottom));
+  --mosaic-base: color-mix(in srgb, var(--bg-surface) 52%, var(--about-ground));
+  --mosaic-air: color-mix(in srgb, var(--about-mist) 7%, var(--bg-surface));
+  --mosaic-glint: color-mix(in srgb, var(--accent-hover) 58%, var(--text-heading));
+  --studio-field:
+    linear-gradient(180deg, var(--about-ground) 0%, transparent 22%, transparent 78%, var(--about-ground) 100%),
+    radial-gradient(
+      ellipse farthest-corner at 54% 48%,
+      var(--mosaic-air) 0%,
+      color-mix(in srgb, var(--mosaic-air) 38%, var(--mosaic-base)) 27%,
+      var(--mosaic-base) 52%,
+      var(--about-ground) 84%
+    );
+  --scene-top: max(clamp(4.75rem, 9.5svh, 6.5rem), env(safe-area-inset-top));
+  --scene-bottom: max(clamp(3.5rem, 7.5svh, 5rem), env(safe-area-inset-bottom));
   --scene-height: calc(100svh - var(--scene-top) - var(--scene-bottom));
   --scene-gutter: clamp(0.9rem, 4.5vw, 3.75rem);
   position: relative;
@@ -11,20 +23,22 @@
   align-content: center;
   align-items: start;
   min-block-size: var(--about-section-height, 100svh);
+  margin-block: clamp(4.5rem, 9svh, 7rem);
   padding-block: var(--scene-top) var(--scene-bottom);
   overflow-x: clip;
   background: var(--about-ground);
 }
 
-@supports (color: rgb(from currentColor r g b)) {
-  .about-scene {
-    --about-ground: rgb(from var(--bg) calc(r * 0.72) calc(g * 0.72) calc(b * 0.72));
-  }
+.about-scene__environment {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: var(--studio-field);
 }
 
 .about-scene__content {
   position: relative;
-  z-index: 2;
   display: grid;
   /* The portrait takes whatever height the copy leaves, so the scene fits the screen; the portrait
      scales down inside its row (container units) instead of pushing the scene past the viewport. */
@@ -38,6 +52,7 @@
 
 .about-scene__portrait {
   position: relative;
+  z-index: 1;
   isolation: isolate;
   display: grid;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
@@ -51,10 +66,13 @@
 .about-portrait {
   --portrait-ratio: calc(894 / 1024);
   position: relative;
-  inset-block-start: calc(-1 * clamp(0.75rem, 2.8svh, 1.5rem));
   inline-size: min(94%, 51rem);
   inline-size: min(94%, 51rem, calc(90cqh * var(--portrait-ratio)));
   aspect-ratio: var(--portrait-ratio);
+}
+
+.about-scene[data-scrubbed='true'] .about-portrait {
+  opacity: 0;
 }
 
 .about-portrait__image {
@@ -64,10 +82,8 @@
   height: 100%;
   object-fit: contain;
   object-position: center;
-}
-
-.about-scene:has(.about-wall__portrait-rest) .about-portrait__image {
-  opacity: 0;
+  -webkit-mask-image: linear-gradient(#000 0 90%, transparent);
+  mask-image: linear-gradient(#000 0 90%, transparent);
 }
 
 .about-portrait__unavailable {
@@ -78,6 +94,8 @@
 }
 
 .about-scene__intro {
+  position: relative;
+  z-index: 3;
   /* Leave room for the fixed site controls on narrow screens. */
   padding-inline-end: max(0px, calc(5.25rem - var(--scene-gutter)));
   /* Set by AboutTileWall when the copy is taller than the scene (wide, short screens): scales
@@ -219,7 +237,7 @@
 
 @media (min-width: 768px), (min-width: 560px) and (orientation: landscape) {
   .about-scene {
-    --scene-clearance: max(clamp(3.5rem, 7svh, 5.5rem), env(safe-area-inset-top), env(safe-area-inset-bottom));
+    --scene-clearance: max(clamp(5.5rem, 11svh, 8.5rem), env(safe-area-inset-top), env(safe-area-inset-bottom));
     --scene-top: var(--scene-clearance);
     --scene-bottom: var(--scene-clearance);
     --scene-outer-gutter: clamp(3.5rem, 6vw, 4.5rem);
@@ -251,7 +269,7 @@
     --portrait-width: min(
       calc(100cqw + clamp(1rem, 4.5vw, 4rem)),
       51rem,
-      calc((100cqh + 2 * var(--scene-clearance) - clamp(3.5rem, 12.5svh, 7.25rem)) * var(--portrait-ratio))
+      calc(100cqh * var(--portrait-ratio))
     );
     inline-size: var(--portrait-width);
     inset-inline-start: min(
@@ -266,7 +284,7 @@
     --portrait-width: min(
       calc(100cqw + clamp(1rem, 4.5vw, 4rem)),
       51rem,
-      calc((100svh - clamp(3.5rem, 12.5svh, 7.25rem)) * var(--portrait-ratio))
+      calc((100svh - 2 * var(--scene-clearance)) * var(--portrait-ratio))
     );
   }
 }
@@ -287,6 +305,7 @@
   }
 }
 
+.about-scene[data-scrubbed='false'] .about-portrait,
 .about-scene[data-scrubbed='false'] [data-about-line],
 .about-scene[data-scrubbed='false'] .about-portrait__unavailable {
   opacity: 1 !important;

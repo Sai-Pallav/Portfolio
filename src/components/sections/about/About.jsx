@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import gsap from 'gsap'
 import { personal } from '@/data/personal'
 import { CAMPUS_CONNECT_ANCHOR } from '@/data/projects'
 import AboutTileWall from './AboutTileWall'
@@ -28,11 +27,11 @@ export default function About() {
   const markUnsupported = useCallback(() => setGlFailed(true), [])
 
   useEffect(() => {
-    const media = gsap.matchMedia()
-    media.add({ reduced: '(prefers-reduced-motion: reduce)', any: 'all' }, ({ conditions }) => {
-      setMotionAllowed(!conditions?.reduced)
-    })
-    return () => media.revert()
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const sync = () => setMotionAllowed(!media.matches)
+    sync()
+    media.addEventListener('change', sync)
+    return () => media.removeEventListener('change', sync)
   }, [])
 
   return (
@@ -44,6 +43,7 @@ export default function About() {
       data-revealed={!scrubEnabled || settled}
       data-scrubbed={scrubEnabled}
     >
+      <div className="about-scene__environment" aria-hidden="true" />
       <div ref={contentRef} id="about-content" className="about-scene__content">
         <div ref={introRef} className="about-scene__intro">
           <header data-about-line="headline">
