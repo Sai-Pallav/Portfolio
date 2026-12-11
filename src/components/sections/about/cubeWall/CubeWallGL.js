@@ -35,8 +35,8 @@ const BEVEL_SIZE = 0.03
 const FEATHER_START = 0.90
 
 const DEG_TO_RAD = Math.PI / 180
-/** Floats of cached pose per cube: yaw, lift, pitch, roll, tiltY, tiltX, tone, rest, seal. */
-const STATE_STRIDE = 9
+/** Floats of cached pose per cube: yaw, lift, pitch, roll, tiltY, tiltX, tone, rest, seal, offsetX, offsetY, scaleMul. */
+const STATE_STRIDE = 12
 const RGB_REGEX = /^rgba?\(\s*([\d.]+)[ ,]+([\d.]+)[ ,]+([\d.]+)/
 const SRGB_REGEX = /^color\(\s*srgb\s+([\d.-]+)\s+([\d.-]+)\s+([\d.-]+)/
 
@@ -329,60 +329,58 @@ const FRAGMENT = /* glsl */ `
         portrait = true;
       }
     } else if (isSide) {
-      albedo = mix(uSide * 1.06, uSide * 0.84, vUV.x);
+      albedo = mix(uSide * 1.14, uSide * 0.9, vUV.x);
     } else if (isTop) {
-      albedo = mix(uTop * 1.05, uTop * 0.88, vUV.y);
+      albedo = mix(uTop * 1.08, uTop * 0.9, vUV.y);
     } else if (vFace < 5.5) {
       albedo = uBottom;
     } else {
-      // Closed wall bevel stays dark obsidian/slate; active/resting bevel picks up metallic catchlight.
+      // Closed wall bevel stays dark obsidian/slate; active/resting bevel picks up crisp metallic catchlight.
       vec3 restBevel = mix(uHead, uTop, 0.45);
-      vec3 litBevel = mix(uTop, uSide, 0.55);
+      vec3 litBevel = mix(uSide, uSpec, 0.32);
       albedo = mix(litBevel, restBevel, vFlatRest);
     }
 
-    // Balanced key + ambient fill so dark faces retain sculptural depth without crushing or blowing out.
+    // Directional key + balanced fill so matte obsidian Front stays deep while Top/Side/Bevels catch crisp light.
     float ndl = max(dot(N, L), 0.0);
-    float lit = 0.68 + 0.44 * ndl;
-    float litRest = 0.68 + 0.44 * max(L.z, 0.0);
+    float lit = 0.64 + 0.66 * ndl;
+    float litRest = 0.64 + 0.66 * max(L.z, 0.0);
     float shade = mix(lit / litRest, 1.0, rest);
     if (portrait) shade = mix(1.0, shade, 0.16);
     vec3 col = albedo * shade;
 
-    // Subtle inner-edge definition on non-portrait flat faces.
+    // Subtle inner-edge AO on non-portrait flat faces.
     if (!portrait && vFace < 5.5) {
       float edge = min(min(vUV.x, 1.0 - vUV.x), min(vUV.y, 1.0 - vUV.y));
-      col *= mix(0.86, 1.0, smoothstep(0.0, mix(0.12, 0.05, rest), edge));
+      col *= mix(0.8, 1.0, smoothstep(0.0, mix(0.12, 0.04, rest), edge));
     }
 
-    // Restrained, low-key brushed-metallic catchlight on active/resting cubes only.
+    // Brushed-metallic catchlight and crisp bevel specular on active/resting cubes only.
     if (!portrait) {
       float activeK = 1.0 - vFlatRest;
-      vec2 gs = facing ? vec2(320.0) : vec2(480.0, 9.0);
+      vec2 gs = facing ? vec2(360.0) : vec2(520.0, 9.0);
       float gr = noise(vUV * gs + vSeed * 40.0);
-      col *= 1.0 + (gr - 0.5) * 0.05 * activeK;
+      col *= 1.0 + (gr - 0.5) * 0.06 * activeK;
 
       vec3 H = normalize(L + V);
-      float specExp = isBevel ? 26.0 : 38.0;
+      float specExp = isBevel ? 20.0 : 34.0;
       float spec = pow(max(dot(N, H), 0.0), specExp);
-      float fres = pow(1.0 - max(dot(N, V), 0.0), 2.8);
+      float fres = pow(1.0 - max(dot(N, V), 0.0), 2.6);
       vec3 R = reflect(-V, N);
-      vec3 env = mix(uGround, uSide, smoothstep(-0.2, 0.9, R.y));
+      vec3 env = mix(uGround, uSpec, smoothstep(-0.3, 0.9, R.y));
 
-      float specWeight = isBevel ? 0.22 : (isSide ? 0.20 : (isTop ? 0.12 : 0.06));
-      float rimWeight = isBevel ? 0.20 : (isSide ? 0.22 : (isTop ? 0.14 : 0.08));
-      float envWeight = isSide ? 0.08 : 0.03;
+      float specWeight = isBevel ? 0.48 : (isSide ? 0.42 : (isTop ? 0.22 : 0.06));
+      float rimWeight = isBevel ? 0.42 : (isSide ? 0.55 : (isTop ? 0.26 : 0.10));
+      float envWeight = isSide ? 0.16 : (facing ? 0.02 : 0.08);
 
       col += activeK * (
-        uSpec * spec * specWeight * (0.65 + 0.35 * gr) +
-        env * envWeight * (0.4 + 0.6 * fres) +
+        uSpec * spec * specWeight * (0.55 + 0.45 * gr) +
+        env * envWeight * (0.5 + fres) +
         uRim * fres * rimWeight
       );
 
-      // Soft highlight roll-off so side faces and bevels never clip into glaring white slabs.
-      col = col / (1.0 + max(col - vec3(0.62), vec3(0.0)) * 1.15);
-
       if (isBevel) {
+        col += activeK * uSpec * 0.14 * (0.4 + 0.6 * ndl);
         col = mix(col, portraitAlbedo, vSettledPortrait);
       }
     }
@@ -471,8 +469,8 @@ export class CubeWallGL {
       uBottom: { value: new Vector3() },
       uRim: { value: new Vector3() },
       uSpec: { value: new Vector3() },
-      // Key light from upper-right to illuminate top and right faces cleanly.
-      uLightDir: { value: new Vector3(0.58, 0.62, 0.53).normalize() },
+      // Key light from upper-right to illuminate top, right faces, and bevel ridges crisply.
+      uLightDir: { value: new Vector3(0.55, 0.62, 0.56).normalize() },
       uPortrait: { value: null },
       uRect: { value: new Vector4() },
       uHasPortrait: { value: 0 },
@@ -652,21 +650,21 @@ export class CubeWallGL {
     changed = assignVec3(this.uniforms.uGround.value, this._tGround) || changed
     changed = assignVec3(this.uniforms.uAir.value, this._tAir) || changed
 
-    // Restrained low-key brushed-metallic right & left faces (never glaring white-silver).
-    this._tMixA.copy(this._tBase).lerp(this._tHeading, 0.20).lerp(this._tGlint, 0.18)
+    // Brighter theme-tinted metallic right & left faces.
+    this._tMixA.copy(this._tBase).lerp(this._tHeading, 0.34).lerp(this._tGlint, 0.32)
     changed = assignVec3(this.uniforms.uSide.value, this._tMixA) || changed
 
-    // Dark charcoal top face (subtly lighter than obsidian front, darker than right catchlight).
-    this._tMixA.copy(this._tBase).lerp(this._tHeading, 0.13).lerp(this._tGlint, 0.05)
+    // Medium-dark charcoal top face (clearly lighter than obsidian front, darker than right catchlight).
+    this._tMixA.copy(this._tBase).lerp(this._tHeading, 0.19).lerp(this._tGlint, 0.08)
     changed = assignVec3(this.uniforms.uTop.value, this._tMixA) || changed
 
     this._tMixA.copy(this._tBase).lerp(this._tGround, 0.5)
     changed = assignVec3(this.uniforms.uBottom.value, this._tMixA) || changed
 
-    this._tMixA.copy(this._tAccent).lerp(this._tHeading, 0.2)
+    this._tMixA.copy(this._tAccent).lerp(this._tHeading, 0.25)
     changed = assignVec3(this.uniforms.uRim.value, this._tMixA) || changed
 
-    this._tMixA.copy(this._tHeading).lerp(this._tGlint, 0.25)
+    this._tMixA.copy(this._tHeading).lerp(this._tGlint, 0.3)
     changed = assignVec3(this.uniforms.uSpec.value, this._tMixA) || changed
 
     if (changed) this.dirty = true
@@ -681,7 +679,7 @@ export class CubeWallGL {
     this.layout = layout
     this.size = size
     this.gap = gap
-    const bleed = Math.ceil(size * 0.65)
+    const bleed = Math.ceil(size * 0.9)
 
     const isTouchOrMobile = !desktop || Boolean(this.coarseMedia?.matches)
     const maxDpr = isTouchOrMobile ? 1.5 : 2
@@ -852,6 +850,13 @@ export class CubeWallGL {
     this.syncPortraitHold()
   }
 
+  /** @param {number} feather */
+  setFeather(feather) {
+    if (this.uniforms.uFeather.value === feather) return
+    this.uniforms.uFeather.value = feather
+    this.dirty = true
+  }
+
   /** @param {number} fade 1 = settled portrait cubes hold solid, 0 = culled after DOM handoff */
   setPortraitFade(fade) {
     if (this.portraitFade === fade) return
@@ -924,8 +929,9 @@ export class CubeWallGL {
    * @param {number} [pitch] @param {number} [roll]
    * @param {number} [tiltY] @param {number} [tiltX] @param {number} [tone]
    * @param {number} [rest] @param {boolean} [holdPortrait] @param {number} [seal]
+   * @param {number} [offsetX] @param {number} [offsetY] @param {number} [scaleMul]
    */
-  setCube(index, yaw, lift, alpha, pitch = 0, roll = 0, tiltY = 0, tiltX = 0, tone = 1, rest = 0, holdPortrait = false, seal = 0) {
+  setCube(index, yaw, lift, alpha, pitch = 0, roll = 0, tiltY = 0, tiltX = 0, tone = 1, rest = 0, holdPortrait = false, seal = 0, offsetX = 0, offsetY = 0, scaleMul = 1) {
     if (!this.mesh) return
     this.rawAlpha[index] = alpha
     this.holdPortrait[index] = holdPortrait ? 1 : 0
@@ -946,6 +952,9 @@ export class CubeWallGL {
       state[sIdx + 6] === tone &&
       state[sIdx + 7] === rest &&
       state[sIdx + 8] === effectiveSeal &&
+      state[sIdx + 9] === offsetX &&
+      state[sIdx + 10] === offsetY &&
+      state[sIdx + 11] === scaleMul &&
       !(effectiveAlpha > 0.004 && this.mesh.instanceMatrix.array[index * 16 + 5] === 0)
     ) {
       return
@@ -959,6 +968,9 @@ export class CubeWallGL {
     state[sIdx + 6] = tone
     state[sIdx + 7] = rest
     state[sIdx + 8] = effectiveSeal
+    state[sIdx + 9] = offsetX
+    state[sIdx + 10] = offsetY
+    state[sIdx + 11] = scaleMul
 
     if (this.sealAmount[index] !== effectiveSeal) {
       this.sealAmount[index] = effectiveSeal
@@ -988,11 +1000,11 @@ export class CubeWallGL {
     } else {
       const size = this.size
       const scaleXY = size + (this.gap + 0.6) * effectiveSeal
-      const cx = this.centerX[index]
-      const cy = this.height - this.centerY[index]
+      const cx = this.centerX[index] + offsetX
+      const cy = this.height - (this.centerY[index] + offsetY)
       const cz = lift - size / 2
 
-      if (!tilted && pitch === 0 && roll === 0 && (yaw === 0 || yaw === END_YAW)) {
+      if (!tilted && pitch === 0 && roll === 0 && offsetX === 0 && offsetY === 0 && scaleMul === 1 && (yaw === 0 || yaw === END_YAW)) {
         const sx = yaw === 0 ? scaleXY : -scaleXY
         const sz = yaw === 0 ? size : -size
         array.fill(0, o, o + 16)
@@ -1012,7 +1024,7 @@ export class CubeWallGL {
           this._quat.premultiply(this._restQuat)
         }
         this._pos.set(cx, cy, cz)
-        this._scale.set(scaleXY, scaleXY, size)
+        this._scale.set(scaleXY * scaleMul, scaleXY * scaleMul, size * scaleMul)
         this._mat.compose(this._pos, this._quat, this._scale)
         this._mat.toArray(array, o)
       }

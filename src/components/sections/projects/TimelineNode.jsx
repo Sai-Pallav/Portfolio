@@ -1,8 +1,9 @@
-import { memo, useEffect, useId } from "react";
+import { memo, useEffect, useId, useRef } from "react";
 import { motion, useTransform, useMotionValue, animate } from "framer-motion";
 
 const TimelineNode = memo(function TimelineNode({ scrollYProgress, hasAwakened }) {
   const uid = useId().replace(/:/g, "");
+  const nodeRef = useRef(null);
   // Always call useMotionValue unconditionally to satisfy the Rules of Hooks
   const fallback = useMotionValue(0.5);
   const progress = scrollYProgress || fallback;
@@ -35,10 +36,27 @@ const TimelineNode = memo(function TimelineNode({ scrollYProgress, hasAwakened }
   );
   const haloScale = useTransform(focusStrength, v => (0.9 + v * 0.35));
 
+  useEffect(() => {
+    if (!hasAwakened || !nodeRef.current || typeof IntersectionObserver === "undefined") {
+      return undefined;
+    }
+
+    const el = nodeRef.current;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        el.classList.toggle("timeline-node-paused", !entry.isIntersecting);
+      },
+      { rootMargin: "100px 0px" }
+    );
+
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasAwakened]);
+
   if (!hasAwakened) return null;
 
   return (
-    <div className="relative w-12 h-12 flex items-center justify-center select-none pointer-events-none" aria-hidden="true">
+    <div ref={nodeRef} className="relative w-12 h-12 flex items-center justify-center select-none pointer-events-none" aria-hidden="true">
       <style>
         {`
           @keyframes spin-ring {
@@ -71,6 +89,11 @@ const TimelineNode = memo(function TimelineNode({ scrollYProgress, hasAwakened }
           }
           .core-pin {
             animation: breathe-pin 3.5s ease-in-out infinite;
+          }
+          .timeline-node-paused .outer-dashed-ring,
+          .timeline-node-paused .core-glow,
+          .timeline-node-paused .core-pin {
+            animation-play-state: paused;
           }
         `}
       </style>

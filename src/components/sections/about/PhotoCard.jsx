@@ -10,10 +10,11 @@ const portraitSources = [portraitWebp, portraitPng]
 /**
  * @param {{
  *   portraitRef: import('react').RefObject<HTMLElement | null>,
- *   onReady: (portrait: PortraitAsset) => void
+ *   onReady: (portrait: PortraitAsset) => void,
+ *   imageConfig?: { scale: number, x: number, y: number, feather: number }
  * }} props
  */
-export default function PhotoCard({ portraitRef, onReady }) {
+export default function PhotoCard({ portraitRef, onReady, imageConfig }) {
   const imageRef = useRef(/** @type {HTMLImageElement | null} */ (null))
   const [sourceIndex, setSourceIndex] = useState(0)
   const src = portraitSources[sourceIndex]
@@ -36,8 +37,17 @@ export default function PhotoCard({ portraitRef, onReady }) {
     return () => { current = false }
   }, [onReady, sourceIndex, src])
 
+  const style = imageConfig
+    ? /** @type {import('react').CSSProperties} */ ({
+      '--portrait-scale': String(imageConfig.scale ?? 1),
+      '--portrait-x': `${imageConfig.x ?? 0}px`,
+      '--portrait-y': `${imageConfig.y ?? 0}px`,
+      '--portrait-feather': `${Math.round((imageConfig.feather ?? 0.9) * 100)}%`,
+    })
+    : undefined
+
   return (
-    <figure ref={portraitRef} className="about-portrait">
+    <figure ref={portraitRef} className="about-portrait" style={style}>
       {src ? (
         <img
           key={src}

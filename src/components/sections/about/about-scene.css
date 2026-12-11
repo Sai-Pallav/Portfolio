@@ -13,8 +13,8 @@
       var(--mosaic-base) 52%,
       var(--about-ground) 84%
     );
-  --scene-top: max(clamp(4.75rem, 9.5svh, 6.5rem), env(safe-area-inset-top));
-  --scene-bottom: max(clamp(3.5rem, 7.5svh, 5rem), env(safe-area-inset-bottom));
+  --scene-top: max(clamp(2.5rem, 5svh, 3.5rem), env(safe-area-inset-top));
+  --scene-bottom: max(clamp(2rem, 4svh, 3rem), env(safe-area-inset-bottom));
   --scene-height: calc(100svh - var(--scene-top) - var(--scene-bottom));
   --scene-gutter: clamp(0.9rem, 4.5vw, 3.75rem);
   position: relative;
@@ -23,7 +23,7 @@
   align-content: center;
   align-items: start;
   min-block-size: var(--about-section-height, 100svh);
-  margin-block: clamp(4.5rem, 9svh, 7rem);
+  margin-block: clamp(1.25rem, 2.5svh, 2.25rem);
   padding-block: var(--scene-top) var(--scene-bottom);
   overflow-x: clip;
   background: var(--about-ground);
@@ -69,6 +69,7 @@
   inline-size: min(94%, 51rem);
   inline-size: min(94%, 51rem, calc(90cqh * var(--portrait-ratio)));
   aspect-ratio: var(--portrait-ratio);
+  transform-origin: center center;
 }
 
 .about-scene[data-scrubbed='true'] .about-portrait {
@@ -82,8 +83,8 @@
   height: 100%;
   object-fit: contain;
   object-position: center;
-  -webkit-mask-image: linear-gradient(#000 0 90%, transparent);
-  mask-image: linear-gradient(#000 0 90%, transparent);
+  -webkit-mask-image: linear-gradient(#000 0 var(--portrait-feather, 90%), transparent);
+  mask-image: linear-gradient(#000 0 var(--portrait-feather, 90%), transparent);
 }
 
 .about-portrait__unavailable {
@@ -237,7 +238,7 @@
 
 @media (min-width: 768px), (min-width: 560px) and (orientation: landscape) {
   .about-scene {
-    --scene-clearance: max(clamp(5.5rem, 11svh, 8.5rem), env(safe-area-inset-top), env(safe-area-inset-bottom));
+    --scene-clearance: max(clamp(2.75rem, 5.5svh, 4.25rem), env(safe-area-inset-top), env(safe-area-inset-bottom));
     --scene-top: var(--scene-clearance);
     --scene-bottom: var(--scene-clearance);
     --scene-outer-gutter: clamp(3.5rem, 6vw, 4.5rem);
@@ -276,6 +277,8 @@
       clamp(1.125rem, calc(6vw - 1.5rem), 4rem),
       calc(max(0px, (100vw - 82rem) / 2) + var(--scene-outer-gutter) + (100cqw - var(--portrait-width)) / 2 - 0.375rem)
     );
+    translate: var(--portrait-x, 0px) var(--portrait-y, 0px);
+    scale: var(--portrait-scale, 1);
   }
 }
 

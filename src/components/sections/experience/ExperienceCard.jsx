@@ -5,7 +5,7 @@ import { memo } from 'react'
  * Represents a single career milestone.
  * 
  * @param {{
- *   exp: Object,
+ *   exp: import('@/data/experience').ExperienceItem,
  *   index: number,
  *   total: number
  * }} props
@@ -13,23 +13,20 @@ import { memo } from 'react'
 const ExperienceCard = memo(function ExperienceCard({ exp, index, total }) {
   return (
     <article
-      className="group relative rounded-3xl p-8 md:p-10 bg-gradient-to-br from-surface/80 via-raised/60 to-surface/80 backdrop-blur-2xl border border-white/10 overflow-hidden shadow-2xl shadow-black/40"
+      className="group relative rounded-3xl p-8 md:p-10 bg-gradient-to-br from-surface/85 via-raised/70 to-surface/85 backdrop-blur-md border border-white/10 overflow-hidden shadow-2xl shadow-black/40"
       aria-label={`${exp.role} at ${exp.company}`}
     >
       {/* Animated gradient background on hover */}
       <div className="absolute inset-0 bg-gradient-to-br from-accent/5 via-transparent to-accent-hover/5 opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
 
-      {/* Animated glowing border */}
+      {/* Glowing border on hover (compositor opacity transition only) */}
       <div
-        className="absolute inset-0 rounded-3xl opacity-0 group-hover:opacity-100 transition-opacity duration-500"
+        className="absolute inset-0 rounded-3xl opacity-0 group-hover:opacity-100 transition-opacity duration-500 pointer-events-none"
         style={{
-          background: 'gradientShift 3s linear infinite',
           backgroundImage: 'linear-gradient(45deg, var(--accent), var(--accent-hover), var(--accent))',
-          backgroundSize: '200% 200%',
-          animation: 'gradientShift 3s linear infinite',
         }}
       >
-        <div className="absolute inset-[1px] rounded-3xl bg-surface/90" />
+        <div className="absolute inset-[1px] rounded-3xl bg-surface/95" />
       </div>
 
       {/* Card number indicator */}
@@ -51,10 +48,10 @@ const ExperienceCard = memo(function ExperienceCard({ exp, index, total }) {
             </div>
           </div>
 
-          {/* Duration badge */}
-          <div className="flex items-center gap-3 px-5 py-3 rounded-2xl bg-gradient-to-r from-accent/10 to-accent-hover/10 border border-accent/20 text-secondary text-sm font-mono flex-shrink-0 self-start backdrop-blur-xl">
+          {/* Duration badge (solid theme surface without nested backdrop-blur) */}
+          <div className="flex items-center gap-3 px-5 py-3 rounded-2xl bg-raised/85 bg-gradient-to-r from-accent/10 to-accent-hover/10 border border-accent/20 text-secondary text-sm font-mono flex-shrink-0 self-start">
             <svg
-              className="w-5 h-5 text-accent animate-[wiggle_4s_ease-in-out_infinite]"
+              className="w-5 h-5 text-accent"
               fill="none"
               stroke="currentColor"
               viewBox="0 0 24 24"
@@ -62,7 +59,7 @@ const ExperienceCard = memo(function ExperienceCard({ exp, index, total }) {
             >
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
             </svg>
-            <time dateTime={exp.duration} className="font-medium">{exp.duration}</time>
+            <time className="font-medium">{exp.duration}</time>
           </div>
         </div>
 
@@ -71,13 +68,10 @@ const ExperienceCard = memo(function ExperienceCard({ exp, index, total }) {
 
         {/* Bullet points */}
         <ul className="space-y-4 mb-8" role="list">
-          {exp.bullets.map((bullet, idx) => (
+          {exp.bullets.map((bullet) => (
             <li key={bullet} className="flex items-start gap-4 text-secondary text-base md:text-lg leading-relaxed">
-              <div
-                className="flex-shrink-0 mt-1"
-                style={{ animationDelay: `${idx * 0.1 + 0.3}s` }}
-              >
-                <div className="w-6 h-6 rounded-full bg-gradient-to-br from-accent to-accent-hover flex items-center justify-center animate-[scaleIn_0.6s_ease-out_forwards]">
+              <div className="flex-shrink-0 mt-1">
+                <div className="w-6 h-6 rounded-full bg-gradient-to-br from-accent to-accent-hover flex items-center justify-center">
                   <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
                   </svg>
@@ -90,12 +84,11 @@ const ExperienceCard = memo(function ExperienceCard({ exp, index, total }) {
 
         {/* Technologies */}
         <div className="flex flex-wrap gap-3" role="list" aria-label="Technologies used">
-          {exp.tech.map((tech, idx) => (
+          {exp.tech.map((tech) => (
             <span
               key={tech}
               role="listitem"
-              style={{ animationDelay: `${idx * 0.05 + 0.5}s` }}
-              className="inline-flex items-center px-4 py-2 bg-gradient-to-r from-accent/10 to-accent-hover/10 text-accent text-sm font-medium rounded-xl border border-accent/20 backdrop-blur-sm hover:border-accent/40 animate-[scaleIn_0.6s_ease-out_forwards]"
+              className="inline-flex items-center px-4 py-2 bg-raised/75 bg-gradient-to-r from-accent/10 to-accent-hover/10 text-accent text-sm font-medium rounded-xl border border-accent/20 hover:border-accent/40 transition-colors duration-300"
             >
               {tech}
             </span>

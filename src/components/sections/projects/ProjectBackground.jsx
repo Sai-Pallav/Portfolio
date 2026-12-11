@@ -159,22 +159,29 @@ function ProjectBackground({ activeCategory }) {
     };
   }, [activeCategory, isMobileView]);
 
-  // Compute card proximity focus values on scroll (Selective static illumination)
+  // Compute card proximity focus values on scroll only while #projects is in or near the viewport
   useEffect(() => {
+    const section = document.getElementById("projects");
+    if (!section) return undefined;
+
     let ticking = false;
+    let rafId = 0;
+    let isListenersAttached = false;
+    let isIntersecting = false;
 
     const checkProximity = () => {
-      const section = document.getElementById("projects");
-      if (!section) {
-        ticking = false;
-        return;
-      }
+      ticking = false;
+      rafId = 0;
+      if (!isIntersecting) return;
+
+      const currentSection = document.getElementById("projects");
+      if (!currentSection) return;
 
       const centerY = window.innerHeight / 2;
 
       // Use pre-measured itemPositions to calculate vertical centers
       if (itemPositions && itemPositions.length > 0) {
-        const currentSectionRelativeTop = section.getBoundingClientRect().top;
+        const currentSectionRelativeTop = currentSection.getBoundingClientRect().top;
 
         itemPositions.forEach((pos, index) => {
           const focusVal = focusValues[index];
@@ -199,24 +206,60 @@ function ProjectBackground({ activeCategory }) {
         const clampedCenterY = Math.min(endY, Math.max(startY, viewportCenterInTimeline));
         energyGlowY.set(clampedCenterY - 192);
       }
-
-      ticking = false;
     };
 
     const onScroll = () => {
-      if (!ticking) {
-        window.requestAnimationFrame(checkProximity);
-        ticking = true;
-      }
+      if (!isIntersecting || ticking) return;
+      ticking = true;
+      rafId = window.requestAnimationFrame(checkProximity);
     };
 
-    window.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", onScroll);
-    checkProximity();
+    const attachListeners = () => {
+      if (isListenersAttached) return;
+      window.addEventListener("scroll", onScroll, { passive: true });
+      window.addEventListener("resize", onScroll, { passive: true });
+      isListenersAttached = true;
+    };
 
-    return () => {
+    const detachListeners = () => {
+      if (!isListenersAttached) return;
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", onScroll);
+      isListenersAttached = false;
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      ticking = false;
+    };
+
+    if (typeof IntersectionObserver === "undefined") {
+      isIntersecting = true;
+      attachListeners();
+      checkProximity();
+      return () => detachListeners();
+    }
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        const nextIntersecting = Boolean(entry?.isIntersecting);
+        if (nextIntersecting === isIntersecting) return;
+        isIntersecting = nextIntersecting;
+        if (isIntersecting) {
+          attachListeners();
+          checkProximity();
+        } else {
+          detachListeners();
+        }
+      },
+      { rootMargin: "100px 0px" }
+    );
+
+    observer.observe(section);
+
+    return () => {
+      observer.disconnect();
+      detachListeners();
     };
   }, [itemPositions, focusValues, timelineBounds, energyGlowY]);
 

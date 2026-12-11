@@ -1,23 +1,35 @@
-import { motion } from 'framer-motion'
-import { memo, useId } from 'react'
+import { motion, useReducedMotion } from 'framer-motion'
+import { memo, useId, useRef, useEffect } from 'react'
 
 /**
  * Energy Beam - Animated laser connection from core to the experience node.
- * Uses a straight path and scales dynamically via SVG.
+ * Uses layered translucent SVG strokes and radial gradients (zero feGaussianBlur).
  * 
- * @param {{
  * @param {{
  *   startX: number,
  *   startY: number,
  *   endX: number,
  *   endY: number,
  *   width: number,
- *   height: number
+ *   height: number,
+ *   isViewportActive?: boolean
  * }} props
  */
-const EnergyBeam = memo(function EnergyBeam({ startX, startY, endX, endY, width, height }) {
+const EnergyBeam = memo(function EnergyBeam({ startX, startY, endX, endY, width, height, isViewportActive = true }) {
   const idSuffix = useId().replace(/:/g, '')
   const uid = `energy-beam-${idSuffix}`
+  const prefersReducedMotion = Boolean(useReducedMotion())
+  const isMotionPaused = prefersReducedMotion || !isViewportActive
+  const svgRef = useRef(null)
+
+  useEffect(() => {
+    if (!svgRef.current) return
+    if (isMotionPaused) {
+      svgRef.current.pauseAnimations()
+    } else {
+      svgRef.current.unpauseAnimations()
+    }
+  }, [isMotionPaused])
 
   const centerX = startX
   const centerY = startY
@@ -29,6 +41,7 @@ const EnergyBeam = memo(function EnergyBeam({ startX, startY, endX, endY, width,
 
   return (
     <motion.svg
+      ref={svgRef}
       className="absolute inset-0 pointer-events-none"
       viewBox={`0 0 ${width} ${height}`}
       style={{
@@ -38,9 +51,9 @@ const EnergyBeam = memo(function EnergyBeam({ startX, startY, endX, endY, width,
         overflow: 'visible'
       }}
       aria-hidden="true"
-      initial={{ opacity: 0 }}
+      initial={prefersReducedMotion ? false : { opacity: 0 }}
       animate={{ opacity: 1 }}
-      transition={{ duration: 0.3, ease: "easeOut" }}
+      transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.3, ease: "easeOut" }}
     >
       <defs>
         {/* Beam gradient - stronger at core, fading at node */}
@@ -57,34 +70,66 @@ const EnergyBeam = memo(function EnergyBeam({ startX, startY, endX, endY, width,
           <stop offset="100%" stopColor="var(--accent)" stopOpacity="0.3" />
         </linearGradient>
 
-        {/* Glow filter */}
-        <filter id={`beamGlow-${uid}`} filterUnits="userSpaceOnUse">
-          <feGaussianBlur stdDeviation="3" result="blur" />
-          <feMerge>
-            <feMergeNode in="blur" />
-            <feMergeNode in="SourceGraphic" />
-          </feMerge>
-        </filter>
+        {/* Wide bloom gradient - soft outer aura without SVG blur filters */}
+        <linearGradient
+          id={`beamBloom-${uid}`}
+          gradientUnits="userSpaceOnUse"
+          x1={centerX}
+          y1={centerY}
+          x2={targetX}
+          y2={targetY}
+        >
+          <stop offset="0%" stopColor="var(--accent-hover)" stopOpacity="0.32" />
+          <stop offset="50%" stopColor="var(--accent)" stopOpacity="0.18" />
+          <stop offset="100%" stopColor="var(--accent-dim)" stopOpacity="0.06" />
+        </linearGradient>
 
-        {/* Pulse gradient */}
+        {/* Pulse radial gradient */}
         <radialGradient id={`pulseGradient-${uid}`}>
-          <stop offset="0%" stopColor="var(--accent)" stopOpacity="1" />
+          <stop offset="0%" stopColor="#ffffff" stopOpacity="1" />
+          <stop offset="35%" stopColor="var(--accent-hover)" stopOpacity="0.85" />
+          <stop offset="70%" stopColor="var(--accent)" stopOpacity="0.3" />
+          <stop offset="100%" stopColor="var(--accent)" stopOpacity="0" />
+        </radialGradient>
+
+        {/* Secondary pulse radial gradient */}
+        <radialGradient id={`pulseSecondaryGradient-${uid}`}>
+          <stop offset="0%" stopColor="var(--accent-hover)" stopOpacity="0.95" />
+          <stop offset="55%" stopColor="var(--accent)" stopOpacity="0.45" />
+          <stop offset="100%" stopColor="var(--accent)" stopOpacity="0" />
+        </radialGradient>
+
+        {/* Soft halo around emitter / target dots */}
+        <radialGradient id={`dotGlow-${uid}`}>
+          <stop offset="0%" stopColor="var(--accent-hover)" stopOpacity="0.7" />
+          <stop offset="45%" stopColor="var(--accent)" stopOpacity="0.3" />
           <stop offset="100%" stopColor="var(--accent)" stopOpacity="0" />
         </radialGradient>
       </defs>
 
-      {/* Outer glow layer (diffuse blur) */}
+      {/* Outer diffuse bloom layer */}
+      <motion.path
+        d={beamPath}
+        stroke={`url(#beamBloom-${uid})`}
+        strokeWidth="12"
+        fill="none"
+        strokeLinecap="round"
+        initial={prefersReducedMotion ? false : { pathLength: 0 }}
+        animate={{ pathLength: 1 }}
+        transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.42, ease: "easeOut" }}
+      />
+
+      {/* Mid soft halo layer */}
       <motion.path
         d={beamPath}
         stroke="var(--accent)"
         strokeWidth="7"
-        strokeOpacity="0.15"
+        strokeOpacity="0.18"
         fill="none"
         strokeLinecap="round"
-        initial={{ pathLength: 0 }}
+        initial={prefersReducedMotion ? false : { pathLength: 0 }}
         animate={{ pathLength: 1 }}
-        transition={{ duration: 0.42, ease: "easeOut" }}
-        filter={`url(#beamGlow-${uid})`}
+        transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.42, ease: "easeOut" }}
       />
 
       {/* Mid glow layer (ambient laser color) */}
@@ -92,12 +137,12 @@ const EnergyBeam = memo(function EnergyBeam({ startX, startY, endX, endY, width,
         d={beamPath}
         stroke={`url(#beamGradient-${uid})`}
         strokeWidth="3.5"
-        strokeOpacity="0.65"
+        strokeOpacity="0.7"
         fill="none"
         strokeLinecap="round"
-        initial={{ pathLength: 0 }}
+        initial={prefersReducedMotion ? false : { pathLength: 0 }}
         animate={{ pathLength: 1 }}
-        transition={{ duration: 0.36, ease: "easeOut", delay: 0.02 }}
+        transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.36, ease: "easeOut", delay: 0.02 }}
       />
 
       {/* Inner hot core (high intensity laser center) */}
@@ -108,23 +153,22 @@ const EnergyBeam = memo(function EnergyBeam({ startX, startY, endX, endY, width,
         strokeOpacity="0.95"
         fill="none"
         strokeLinecap="round"
-        initial={{ pathLength: 0 }}
+        initial={prefersReducedMotion ? false : { pathLength: 0 }}
         animate={{ pathLength: 1 }}
-        transition={{ duration: 0.32, ease: "easeOut", delay: 0.04 }}
+        transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.32, ease: "easeOut", delay: 0.04 }}
       />
 
       {/* Energy pulse 1 traveling along beam */}
       <motion.circle
-        r="3"
-        fill="#ffffff"
-        initial={{ opacity: 0 }}
-        animate={{ opacity: [0, 1, 1, 0] }}
-        transition={{
+        r="7"
+        fill={`url(#pulseGradient-${uid})`}
+        initial={prefersReducedMotion ? false : { opacity: 0 }}
+        animate={isMotionPaused ? { opacity: 0 } : { opacity: [0, 1, 1, 0] }}
+        transition={isMotionPaused ? { duration: 0 } : {
           duration: 1.8,
           repeat: Infinity,
           ease: "linear"
         }}
-        filter={`url(#beamGlow-${uid})`}
       >
         <animateMotion
           dur="1.8s"
@@ -135,11 +179,11 @@ const EnergyBeam = memo(function EnergyBeam({ startX, startY, endX, endY, width,
 
       {/* Energy pulse 2 (staggered delay) */}
       <motion.circle
-        r="2.5"
-        fill="var(--accent)"
-        initial={{ opacity: 0 }}
-        animate={{ opacity: [0, 0.8, 0.8, 0] }}
-        transition={{
+        r="5.5"
+        fill={`url(#pulseSecondaryGradient-${uid})`}
+        initial={prefersReducedMotion ? false : { opacity: 0 }}
+        animate={isMotionPaused ? { opacity: 0 } : { opacity: [0, 0.85, 0.85, 0] }}
+        transition={isMotionPaused ? { duration: 0 } : {
           duration: 1.8,
           repeat: Infinity,
           ease: "linear"
@@ -155,6 +199,9 @@ const EnergyBeam = memo(function EnergyBeam({ startX, startY, endX, endY, width,
 
       {/* Node endpoint - reticle group centered at targetX, targetY */}
       <g transform={`translate(${targetX}, ${targetY})`}>
+        {/* Soft radial glow under endpoint dot */}
+        <circle cx={0} cy={0} r="8" fill={`url(#dotGlow-${uid})`} />
+
         {/* Rotating tech reticle */}
         <motion.circle
           cx={0}
@@ -165,9 +212,9 @@ const EnergyBeam = memo(function EnergyBeam({ startX, startY, endX, endY, width,
           strokeDasharray="4 2"
           strokeOpacity="0.8"
           fill="none"
-          initial={{ scale: 0, opacity: 0 }}
-          animate={{ scale: 1, opacity: 1, rotate: 360 }}
-          transition={{
+          initial={prefersReducedMotion ? false : { scale: 0, opacity: 0 }}
+          animate={isMotionPaused ? { scale: 1, opacity: 1, rotate: 0 } : { scale: 1, opacity: 1, rotate: 360 }}
+          transition={isMotionPaused ? { duration: 0 } : {
             scale: { duration: 0.3 },
             opacity: { duration: 0.3 },
             rotate: { duration: 8, repeat: Infinity, ease: "linear" }
@@ -184,9 +231,9 @@ const EnergyBeam = memo(function EnergyBeam({ startX, startY, endX, endY, width,
           strokeDasharray="3 2"
           strokeOpacity="0.75"
           fill="none"
-          initial={{ scale: 0, opacity: 0 }}
-          animate={{ scale: 1, opacity: [0.4, 0.85, 0.4], rotate: -360 }}
-          transition={{
+          initial={prefersReducedMotion ? false : { scale: 0, opacity: 0 }}
+          animate={isMotionPaused ? { scale: 1, opacity: 0.75, rotate: 0 } : { scale: 1, opacity: [0.4, 0.85, 0.4], rotate: -360 }}
+          transition={isMotionPaused ? { duration: 0 } : {
             scale: { duration: 0.3 },
             opacity: { duration: 2.5, repeat: Infinity, ease: "easeInOut" },
             rotate: { duration: 6, repeat: Infinity, ease: "linear" }
@@ -201,17 +248,19 @@ const EnergyBeam = memo(function EnergyBeam({ startX, startY, endX, endY, width,
           fill="#ffffff"
           stroke="var(--accent)"
           strokeWidth="1.2"
-          initial={{ scale: 0 }}
-          animate={{ scale: [1, 1.25, 1] }}
-          transition={{
+          initial={prefersReducedMotion ? false : { scale: 0 }}
+          animate={isMotionPaused ? { scale: 1 } : { scale: [1, 1.25, 1] }}
+          transition={isMotionPaused ? { duration: 0 } : {
             scale: { duration: 2, repeat: Infinity, ease: "easeInOut" }
           }}
-          filter={`url(#beamGlow-${uid})`}
         />
       </g>
 
       {/* Core emission group centered at centerX, centerY */}
       <g transform={`translate(${centerX}, ${centerY})`}>
+        {/* Soft radial glow under core emission dot */}
+        <circle cx={0} cy={0} r="11" fill={`url(#dotGlow-${uid})`} />
+
         {/* Outer energy ring */}
         <motion.circle
           cx={0}
@@ -221,11 +270,11 @@ const EnergyBeam = memo(function EnergyBeam({ startX, startY, endX, endY, width,
           strokeWidth="1"
           strokeOpacity="0.4"
           fill="none"
-          animate={{
+          animate={isMotionPaused ? { scale: 1, opacity: 0.35 } : {
             scale: [1, 1.35, 1],
             opacity: [0.1, 0.5, 0.1]
           }}
-          transition={{
+          transition={isMotionPaused ? { duration: 0 } : {
             duration: 2.2,
             repeat: Infinity,
             ease: "easeInOut"
@@ -240,15 +289,14 @@ const EnergyBeam = memo(function EnergyBeam({ startX, startY, endX, endY, width,
           fill="#ffffff"
           stroke="var(--accent)"
           strokeWidth="1.8"
-          animate={{
+          animate={isMotionPaused ? { scale: 1 } : {
             scale: [1, 1.2, 1]
           }}
-          transition={{
+          transition={isMotionPaused ? { duration: 0 } : {
             duration: 2,
             repeat: Infinity,
             ease: "easeInOut"
           }}
-          filter={`url(#beamGlow-${uid})`}
         />
       </g>
     </motion.svg>

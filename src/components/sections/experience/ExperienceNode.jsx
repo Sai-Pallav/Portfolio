@@ -1,12 +1,13 @@
-import { motion } from 'framer-motion'
-import { useState, useEffect, memo } from 'react'
+import { motion, useReducedMotion } from 'framer-motion'
+import { memo } from 'react'
+import { ACTIVE_NODE_SCALE } from './experienceConfig'
 
 /**
  * Experience Node - Orbiting capsule representing a career milestone.
  * Features glassmorphic design with magnetic hover effects.
  * 
  * @param {{
- *   exp: Object,
+ *   exp: import('@/data/experience').ExperienceItem,
  *   index: number,
  *   isActive: boolean,
  *   isDimmed: boolean,
@@ -22,29 +23,19 @@ const ExperienceNode = memo(function ExperienceNode({
   onSelect,
   nodeRef 
 }) {
-  // Hover state for conditional scan line and scale interactions
-  const [isHovered, setIsHovered] = useState(false)
-  const isHoverDisabled = isActive || isDimmed
+  const prefersReducedMotion = Boolean(useReducedMotion())
 
-  useEffect(() => {
-    if (isHoverDisabled) {
-      setIsHovered(false)
-    }
-  }, [isHoverDisabled])
-  
   return (
     <motion.button
       ref={nodeRef}
       onClick={() => onSelect(index)}
-      onMouseEnter={() => !isHoverDisabled && setIsHovered(true)}
-      onMouseLeave={() => setIsHovered(false)}
-      className={`w-48 md:w-56 group transition-opacity duration-300 ${isDimmed ? 'opacity-15 pointer-events-none' : ''} ${isActive ? 'cursor-default' : 'cursor-pointer'}`}
-      style={{ willChange: 'transform, opacity' }}
+      className={`w-48 md:w-56 group ${isDimmed ? 'opacity-15 pointer-events-none' : ''} ${isActive ? 'cursor-default' : 'cursor-pointer'}`}
+      style={isActive && !prefersReducedMotion ? { willChange: 'transform, opacity' } : undefined}
       animate={{
-        scale: isDimmed ? 0.85 : (isActive ? 1.15 : 1),
+        scale: isDimmed ? 0.85 : (isActive ? ACTIVE_NODE_SCALE : 1),
         opacity: isDimmed ? 0.15 : (isActive ? 1 : 0.75)
       }}
-      transition={{
+      transition={prefersReducedMotion ? { duration: 0 } : {
         scale: {
           type: 'spring',
           stiffness: 280,
@@ -57,10 +48,10 @@ const ExperienceNode = memo(function ExperienceNode({
         }
       }}
       whileHover={
-        isDimmed
+        isDimmed || prefersReducedMotion
           ? undefined
           : {
-              scale: isActive ? 1.15 : 1.1,
+              scale: isActive ? ACTIVE_NODE_SCALE : 1.1,
               opacity: 1,
               transition: {
                 type: 'spring',
@@ -71,10 +62,10 @@ const ExperienceNode = memo(function ExperienceNode({
             }
       }
       whileTap={
-        isDimmed
+        isDimmed || prefersReducedMotion
           ? undefined
           : {
-              scale: isActive ? 1.15 : 1.05,
+              scale: isActive ? ACTIVE_NODE_SCALE : 1.05,
               transition: {
                 type: 'spring',
                 stiffness: 350,
@@ -88,7 +79,7 @@ const ExperienceNode = memo(function ExperienceNode({
     >
       {/* Node card */}
       <div
-        className={`relative overflow-hidden rounded-2xl bg-gradient-to-br from-white/10 to-white/5 backdrop-blur-xl border shadow-2xl transition-all duration-400 ease-out ${
+        className={`relative overflow-hidden rounded-2xl bg-gradient-to-br from-white/[0.11] to-white/[0.06] backdrop-blur-md border shadow-2xl transition-[border-color,background-color,box-shadow] duration-300 ease-out ${
           isActive
             ? 'border-accent/60 shadow-[0_0_35px_var(--accent-dim)]'
             : `border-white/20 ${isDimmed ? '' : 'group-hover:border-accent/60 group-hover:shadow-accent/30'}`
@@ -98,9 +89,9 @@ const ExperienceNode = memo(function ExperienceNode({
         {/* Glow effect when active */}
         {isActive && (
           <motion.div
-            initial={{ opacity: 0 }}
+            initial={prefersReducedMotion ? false : { opacity: 0 }}
             animate={{ opacity: 1 }}
-            transition={{ duration: 0.4, ease: 'easeOut' }}
+            transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.4, ease: 'easeOut' }}
             className="absolute inset-0 rounded-2xl"
             style={{
               boxShadow: '0 0 40px var(--accent), inset 0 0 20px var(--accent)',
@@ -119,11 +110,11 @@ const ExperienceNode = memo(function ExperienceNode({
             {/* Pulse ring on active */}
             {isActive && (
               <motion.div
-                animate={{
+                animate={prefersReducedMotion ? { scale: 1, opacity: 0.5 } : {
                   scale: [1, 1.3, 1],
                   opacity: [0.6, 0, 0.6]
                 }}
-                transition={{
+                transition={prefersReducedMotion ? { duration: 0 } : {
                   duration: 2,
                   repeat: Infinity
                 }}
@@ -148,22 +139,6 @@ const ExperienceNode = memo(function ExperienceNode({
             </div>
           </div>
         </div>
-        
-        {/* Holographic scan effect — only on active or hovered nodes */}
-        {(isActive || isHovered) && (
-          <motion.div
-            initial={{ y: '-100%' }}
-            animate={{ y: '200%' }}
-            transition={{
-              duration: 1.8,
-              repeat: Infinity,
-              repeatDelay: 2.5,
-              ease: 'linear'
-            }}
-            className="absolute inset-x-0 h-px bg-gradient-to-r from-transparent via-accent to-transparent opacity-40"
-            aria-hidden="true"
-          />
-        )}
         
         {/* Focus indicator */}
         <div className="absolute inset-0 rounded-2xl opacity-0 group-focus-visible:opacity-100 group-focus-visible:ring-2 group-focus-visible:ring-accent group-focus-visible:ring-offset-2 group-focus-visible:ring-offset-bg transition-opacity pointer-events-none" />

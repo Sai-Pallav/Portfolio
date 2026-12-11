@@ -88,6 +88,12 @@
   initial-value: #3B82F6;
 }
 
+@property --accent-secondary {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #6366f1;
+}
+
 @property --accent-contrast {
   syntax: '<color>';
   inherits: true;
@@ -632,6 +638,7 @@ html {
     --accent-glow 0.5s cubic-bezier(0.22, 1, 0.36, 1),
     --accent-glow-strong 0.5s cubic-bezier(0.22, 1, 0.36, 1),
     --accent-hover 0.5s cubic-bezier(0.22, 1, 0.36, 1),
+    --accent-secondary 0.5s cubic-bezier(0.22, 1, 0.36, 1),
     --accent-contrast 0.5s cubic-bezier(0.22, 1, 0.36, 1),
     --nav-bg 0.5s cubic-bezier(0.22, 1, 0.36, 1),
     --shadow-color 0.5s cubic-bezier(0.22, 1, 0.36, 1),

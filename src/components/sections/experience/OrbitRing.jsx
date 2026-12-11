@@ -1,4 +1,4 @@
-import { motion } from 'framer-motion'
+import { motion, useReducedMotion } from 'framer-motion'
 import { memo, useId, useRef, useEffect } from 'react'
 
 /**
@@ -9,35 +9,39 @@ import { memo, useId, useRef, useEffect } from 'react'
  *   radius: number,
  *   duration: number,
  *   isActive: boolean,
- *   hasActiveSelection?: boolean
+ *   hasActiveSelection?: boolean,
+ *   isViewportActive?: boolean
  * }} props
  */
 const OrbitRing = memo(function OrbitRing({ 
   radius, 
   duration, 
   isActive, 
-  hasActiveSelection = false
+  hasActiveSelection = false,
+  isViewportActive = true
 }) {
   // SVG viewBox is 800x800, center at 400,400
   const center = 400
   const idSuffix = useId().replace(/:/g, '')
   const uid = `orbit-${radius}-${idSuffix}`
+  const prefersReducedMotion = Boolean(useReducedMotion())
+  const isMotionPaused = prefersReducedMotion || !isViewportActive
   
   // SVG path for a full circle orbit (used by animateMotion particles)
   const orbitPath = `M ${center - radius} ${center} a ${radius} ${radius} 0 1 0 ${2 * radius} 0 a ${radius} ${radius} 0 1 0 -${2 * radius} 0`
   
   const svgRef = useRef(null)
   
-  // Pause SVG SMIL animations when a node is selected
+  // Pause SVG SMIL animations when a node is selected, off-screen, or reduced motion is requested
   useEffect(() => {
     if (svgRef.current) {
-      if (hasActiveSelection) {
+      if (hasActiveSelection || isMotionPaused) {
         svgRef.current.pauseAnimations()
       } else {
         svgRef.current.unpauseAnimations()
       }
     }
-  }, [hasActiveSelection])
+  }, [hasActiveSelection, isMotionPaused])
   
   return (
     <motion.div
@@ -67,61 +71,62 @@ const OrbitRing = memo(function OrbitRing({
             <stop offset="50%" stopColor="var(--accent)" stopOpacity="0.1" />
             <stop offset="100%" stopColor="var(--accent)" stopOpacity="0.4" />
           </linearGradient>
-          
-          {/* Glow filter */}
-          <filter id={`glow-${uid}`}>
-            <feGaussianBlur stdDeviation="3" result="blur" />
-            <feMerge>
-              <feMergeNode in="blur" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
         </defs>
         
-        {/* Main orbit path — key changes with isActive to re-trigger pathLength draw-in */}
+        {/* Main orbit path (persistent across selection changes to prevent pathLength remounts) */}
         <motion.circle
-          key={`ring-${radius}-${isActive}`}
           cx={center}
           cy={center}
           r={radius}
           stroke={`url(#orbitGradient-${uid})`}
           strokeWidth={isActive ? "2" : "1"}
           fill="none"
-          initial={{ pathLength: 0, opacity: 0 }}
+          initial={prefersReducedMotion ? false : { pathLength: 0, opacity: 0 }}
           animate={{ pathLength: 1, opacity: isActive ? 0.7 : (hasActiveSelection ? 0.05 : 0.3) }}
-          transition={{
-            pathLength: { duration: isActive ? 1.2 : 1.5, ease: [0.16, 1, 0.3, 1] },
+          transition={prefersReducedMotion ? { duration: 0 } : {
+            pathLength: { duration: 1.5, ease: [0.16, 1, 0.3, 1] },
             opacity: { duration: 0.4 }
           }}
         />
         
-        {/* Active highlight ring - rotating anti-clockwise */}
+        {/* Active highlight ring - layered bloom stroke + crisp dashed ring rotating anti-clockwise */}
         {isActive && (
           <g transform={`translate(${center}, ${center})`}>
-            {/* Primary active dashed orbit ring */}
-            <motion.circle
-              cx={0}
-              cy={0}
-              r={radius}
-              stroke="var(--accent)"
-              strokeWidth="2"
-              strokeOpacity="0.7"
-              fill="none"
-              strokeDasharray="20 10"
-              filter={`url(#glow-${uid})`}
+            <motion.g
               style={{ transformOrigin: '0px 0px' }}
-              initial={{ scale: 0.98, opacity: 0 }}
-              animate={{ 
+              initial={prefersReducedMotion ? false : { scale: 0.98, opacity: 0 }}
+              animate={isMotionPaused ? { scale: 1, opacity: 1, rotate: 0 } : { 
                 scale: 1, 
-                opacity: 0.75,
+                opacity: 1,
                 rotate: -360 
               }}
-              transition={{
+              transition={isMotionPaused ? { duration: 0 } : {
                 scale: { duration: 0.5, ease: [0.16, 1, 0.3, 1] },
                 opacity: { duration: 0.4 },
                 rotate: { duration: duration || 35, repeat: Infinity, ease: "linear" }
               }}
-            />
+            >
+              <circle
+                cx={0}
+                cy={0}
+                r={radius}
+                stroke="var(--accent-hover)"
+                strokeWidth="7"
+                strokeOpacity="0.18"
+                fill="none"
+                strokeDasharray="20 10"
+              />
+              <circle
+                cx={0}
+                cy={0}
+                r={radius}
+                stroke="var(--accent)"
+                strokeWidth="2"
+                strokeOpacity="0.75"
+                fill="none"
+                strokeDasharray="20 10"
+              />
+            </motion.g>
           </g>
         )}
         
@@ -133,21 +138,27 @@ const OrbitRing = memo(function OrbitRing({
               key={i}
               fill="var(--accent)"
               r={isActive ? 2.2 : 1.6}
-              animate={isParticleVisible ? {
-                opacity: isActive ? [0.2, 0.6, 0.2] : [0.2, 0.7, 0.2],
-              } : {
-                opacity: 0,
-              }}
-              transition={isParticleVisible ? {
-                opacity: {
-                  duration: 2,
-                  repeat: Infinity,
-                  ease: "easeInOut",
-                  delay: i * 0.5
-                }
-              } : {
-                duration: 0.2
-              }}
+              animate={
+                !isParticleVisible
+                  ? { opacity: 0 }
+                  : isMotionPaused
+                    ? { opacity: isActive ? 0.45 : 0.5 }
+                    : { opacity: isActive ? [0.2, 0.6, 0.2] : [0.2, 0.7, 0.2] }
+              }
+              transition={
+                isMotionPaused
+                  ? { duration: 0 }
+                  : isParticleVisible
+                    ? {
+                        opacity: {
+                          duration: 2,
+                          repeat: Infinity,
+                          ease: "easeInOut",
+                          delay: i * 0.5
+                        }
+                      }
+                    : { duration: 0.2 }
+              }
             >
               <animateMotion
                 dur={`${duration}s`}

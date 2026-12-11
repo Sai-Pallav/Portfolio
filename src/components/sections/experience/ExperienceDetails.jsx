@@ -1,103 +1,89 @@
-import { motion } from 'framer-motion'
-import { forwardRef, memo } from 'react'
+import { forwardRef, memo, useState } from 'react'
+import { useReducedMotion } from 'framer-motion'
 
 /**
- * Experience Details Panel - Expanded view with holographic effects.
- * Reveals when a node becomes active.
- * 
+ * Experience Details Panel - Pre-mounted glassmorphic drawer shell.
+ * Driven purely by GPU-composited CSS keyframes for zero first-click stutter.
+ *
  * @param {{
- *   exp: Object,
- *   position: 'left' | 'right'
+ *   exp: import('@/data/experience').ExperienceItem,
+ *   position: 'left' | 'right',
+ *   isOpen: boolean
  * }} props
  */
-const ExperienceDetails = memo(forwardRef(function ExperienceDetails({ exp, position }, ref) {
-  const slideDirection = position === 'right' ? 30 : -30
-  
-  const containerVariants = {
-    hidden: { opacity: 0 },
-    visible: {
-      opacity: 1,
-      transition: {
-        staggerChildren: 0.04,
-        delayChildren: 0.05
-      }
+const ExperienceDetails = memo(forwardRef(function ExperienceDetails({ exp, position, isOpen }, ref) {
+  const prefersReducedMotion = Boolean(useReducedMotion())
+  const [prevIsOpen, setPrevIsOpen] = useState(isOpen)
+  const [animState, setAnimState] = useState(isOpen ? 'entering' : 'idle')
+
+  if (isOpen !== prevIsOpen) {
+    setPrevIsOpen(isOpen)
+    if (prefersReducedMotion) {
+      setAnimState(isOpen ? 'entering' : 'idle')
+    } else if (isOpen) {
+      setAnimState('entering')
+    } else if (animState !== 'idle') {
+      setAnimState('exiting')
     }
   }
-  
-  const itemVariants = {
-    hidden: { opacity: 0, y: 14 },
-    visible: {
-      opacity: 1,
-      y: 0,
-      transition: {
-        duration: 0.35,
-        ease: [0.16, 1, 0.3, 1]
-      }
+
+  const handleAnimationEnd = (e) => {
+    if (e.target !== e.currentTarget) return
+    if (!isOpen && e.animationName === 'exp-details-exit') {
+      setAnimState('idle')
     }
   }
-  
+
+  const isVisible = animState !== 'idle'
+  const shouldShow = prefersReducedMotion ? isOpen : isVisible
+  const animClass = prefersReducedMotion
+    ? ''
+    : animState === 'entering'
+      ? 'exp-details-enter'
+      : animState === 'exiting'
+        ? 'exp-details-exit'
+        : ''
+  const staggerClass = !prefersReducedMotion && animState === 'entering' ? 'exp-details-stagger' : ''
+
   return (
-    <motion.div
-      initial={{ opacity: 0, x: slideDirection, scale: 0.96 }}
-      animate={{ opacity: 1, x: 0, scale: 1 }}
-      exit={{ opacity: 0, x: slideDirection * 0.5, scale: 0.96, transition: { duration: 0.2, ease: 'easeIn' } }}
-      transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
-      className="absolute top-[0%] md:top-[1%] lg:top-[2%] w-full max-w-[390px] md:max-w-[420px] lg:max-w-[440px]"
+    <div
+      onAnimationEnd={handleAnimationEnd}
+      aria-hidden={!isOpen}
+      inert={!isOpen ? '' : undefined}
+      className={`absolute top-[0%] md:top-[1%] lg:top-[2%] w-full max-w-[390px] md:max-w-[420px] lg:max-w-[440px] ${animClass} ${
+        isOpen ? 'pointer-events-auto' : 'pointer-events-none'
+      }`}
       style={{
         left: position === 'right' ? 'auto' : '0%',
         right: position === 'right' ? '0%' : 'auto',
         zIndex: 60,
-        willChange: 'transform, opacity'
+        contain: 'layout style',
+        visibility: shouldShow ? 'visible' : 'hidden',
+        opacity: prefersReducedMotion ? (isOpen ? 1 : 0) : (animState === 'idle' ? 0 : undefined),
+        willChange: !prefersReducedMotion && animState !== 'idle' ? 'transform, opacity' : 'auto',
+        '--slide-enter-x': position === 'right' ? '30px' : '-30px',
+        '--slide-exit-x': position === 'right' ? '15px' : '-15px',
       }}
     >
       {/* Main panel */}
-      <div 
-        ref={ref} 
-        tabIndex={-1} 
-        className="relative overflow-hidden rounded-3xl bg-[rgba(15,15,19,0.85)] backdrop-blur-2xl border border-white/[0.12] shadow-[0_20px_60px_-15px_rgba(0,0,0,0.8),0_0_40px_var(--accent-dim)] outline-none focus-visible:ring-2 focus-visible:ring-accent/50 transition-all duration-300 max-h-[88vh] overflow-y-auto"
+      <div
+        ref={ref}
+        tabIndex={-1}
+        className="relative overflow-x-hidden overflow-y-auto rounded-3xl exp-details-surface backdrop-blur-md border border-[color-mix(in_srgb,var(--accent)_22%,rgba(255,255,255,0.12))] shadow-[0_20px_60px_-15px_rgba(0,0,0,0.8),0_0_40px_var(--accent-dim)] outline-none focus-visible:ring-2 focus-visible:ring-accent/50 transition-[box-shadow,border-color] duration-200 max-h-[88vh]"
         style={{
           scrollbarWidth: 'thin',
           scrollbarColor: 'rgba(255, 255, 255, 0.15) transparent'
         }}
       >
-        {/* Animated border glow sweep */}
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 0.06, duration: 0.4 }}
-          className="absolute inset-0 rounded-3xl pointer-events-none"
-          style={{
-            background: 'linear-gradient(135deg, transparent 30%, var(--accent) 50%, transparent 70%)',
-            opacity: 0.12,
-            mask: 'linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0)',
-            maskComposite: 'exclude',
-            WebkitMask: 'linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0)',
-            WebkitMaskComposite: 'xor',
-            padding: '1px'
-          }}
+        {/* Top edge highlight */}
+        <div
+          className="absolute top-0 inset-x-0 h-px bg-gradient-to-r from-transparent via-accent to-transparent opacity-35 pointer-events-none"
           aria-hidden="true"
         />
-        
-        {/* Holographic scan line */}
-        <motion.div
-          initial={{ y: -20, opacity: 0 }}
-          animate={{ 
-            y: ['0%', '100%', '0%'],
-            opacity: [0, 0.8, 0]
-          }}
-          transition={{ 
-            duration: 3.5,
-            repeat: Infinity,
-            ease: "linear"
-          }}
-          className="absolute inset-x-0 h-px bg-gradient-to-r from-transparent via-accent to-transparent"
-          style={{ zIndex: 1 }}
-          aria-hidden="true"
-        />
-        
+
         {/* Ambient background lighting */}
-        <div 
-          className="absolute inset-0 pointer-events-none" 
+        <div
+          className="absolute inset-0 pointer-events-none"
           style={{
             background: `
               radial-gradient(ellipse 90% 60% at 0% 0%, color-mix(in srgb, var(--accent) 15%, transparent) 0%, transparent 60%),
@@ -105,26 +91,24 @@ const ExperienceDetails = memo(forwardRef(function ExperienceDetails({ exp, posi
             `
           }}
         />
-        
+
         {/* Content Container */}
-        <motion.div
-          variants={containerVariants}
-          initial="hidden"
-          animate="visible"
-          className="relative p-6 sm:p-7 space-y-5"
-        >
+        <div className="relative p-6 sm:p-7 space-y-5">
           {/* Header Section */}
-          <motion.div variants={itemVariants} className="space-y-2">
+          <div
+            className={`space-y-2 ${staggerClass}`}
+            style={staggerClass ? { animationDelay: '0.05s' } : undefined}
+          >
             <div className="flex items-center gap-2.5">
               <span className="text-2xl flex-shrink-0">
                 {exp.icon || '💼'}
               </span>
             </div>
-            
+
             <h3 className="font-heading text-xl sm:text-2xl font-bold text-[var(--text-heading)] leading-snug tracking-tight">
               {exp.role}
             </h3>
-            
+
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs sm:text-sm">
               <span className="text-[var(--accent)] font-semibold">
                 {exp.company}
@@ -134,41 +118,44 @@ const ExperienceDetails = memo(forwardRef(function ExperienceDetails({ exp, posi
                 {exp.duration}
               </span>
             </div>
-          </motion.div>
-          
+          </div>
+
           {/* Divider */}
-          <div 
+          <div
             className="h-[1px] w-full"
             style={{ background: 'linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.1) 15%, rgba(255, 255, 255, 0.1) 85%, transparent 100%)' }}
             aria-hidden="true"
           />
-          
+
           {/* Key Achievements */}
           {exp.bullets && exp.bullets.length > 0 && (
-            <motion.div variants={itemVariants} className="space-y-2.5">
+            <div
+              className={`space-y-2.5 ${staggerClass}`}
+              style={staggerClass ? { animationDelay: '0.09s' } : undefined}
+            >
               <h4 className="text-[11px] font-mono font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
                 Key Contributions & Impact
               </h4>
               <ul className="space-y-2.5">
                 {exp.bullets.map((bullet, i) => (
-                  <motion.li
+                  <li
                     key={i}
-                    initial={{ opacity: 0, x: -10 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    transition={{ delay: 0.2 + i * 0.08 }}
                     className="flex items-start gap-2.5 text-[13px] sm:text-[13.5px] leading-relaxed text-white/80"
                   >
                     <span className="text-[var(--accent)] font-bold text-sm mt-0.5 flex-shrink-0 leading-none">▸</span>
                     <span>{bullet}</span>
-                  </motion.li>
+                  </li>
                 ))}
               </ul>
-            </motion.div>
+            </div>
           )}
-          
+
           {/* Project Impact Cards Grid */}
           {exp.projects && exp.projects.length > 0 && (
-            <motion.div variants={itemVariants} className="space-y-2">
+            <div
+              className={`space-y-2 ${staggerClass}`}
+              style={staggerClass ? { animationDelay: '0.13s' } : undefined}
+            >
               <h4 className="text-[11px] font-mono font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
                 Key Highlights
               </h4>
@@ -187,12 +174,15 @@ const ExperienceDetails = memo(forwardRef(function ExperienceDetails({ exp, posi
                   </div>
                 ))}
               </div>
-            </motion.div>
+            </div>
           )}
 
           {/* Tech Stack */}
           {exp.tech && exp.tech.length > 0 && (
-            <motion.div variants={itemVariants} className="space-y-2 pt-1">
+            <div
+              className={`space-y-2 pt-1 ${staggerClass}`}
+              style={staggerClass ? { animationDelay: '0.17s' } : undefined}
+            >
               <h4 className="text-[11px] font-mono font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
                 Technologies
               </h4>
@@ -206,17 +196,17 @@ const ExperienceDetails = memo(forwardRef(function ExperienceDetails({ exp, posi
                   </span>
                 ))}
               </div>
-            </motion.div>
+            </div>
           )}
-        </motion.div>
-        
+        </div>
+
         {/* Bottom edge glow */}
-        <div 
+        <div
           className="absolute bottom-0 inset-x-0 h-px bg-gradient-to-r from-transparent via-accent to-transparent opacity-40"
           aria-hidden="true"
         />
       </div>
-    </motion.div>
+    </div>
   )
 }))
 

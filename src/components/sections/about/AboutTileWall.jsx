@@ -17,23 +17,15 @@ const SETTLED_AT = 0.985
 const TEXT_AFTER_TURN = 0.95
 const TEXT_FADE = 0.05
 
-// Staggered diagonal cascade of resting 1:1:1 beveled cubes sweeping top-left -> middle-bottom.
-const RIBBON_TOP_X = 0.08
-const RIBBON_BOTTOM_X = 0.43
-const RIBBON_MAX_X = 0.54
-const RIBBON_HALF_COLUMNS_DESKTOP = 2.6
-const RIBBON_HALF_COLUMNS_MOBILE = 2.1
-const REST_PITCH = 32
-const REST_YAW = -16
-const REST_RECESS = [0.06, 0.18]
+const REST_RECESS = [0.05, 0.16]
 const BEHIND_COPY_RECESS = 0.1
-const BEHIND_COPY_TONE = 0.48
 
 /** @typedef {{ x: number, y: number }} Point */
 /** @typedef {Point & { width: number, height: number }} Plane */
 /** @typedef {Plane} LineBox */
 /** @typedef {ReturnType<typeof measure>} WallLayout */
 /** @typedef {import('./PhotoCard').PortraitAsset} PortraitAsset */
+/** @typedef {ReturnType<typeof import('./aboutConfig').sanitizeAboutConfig>} AboutConfig */
 
 /**
  * Scale copy via CSS `zoom` when a wide, short screen makes natural copy taller than the scene.
@@ -73,7 +65,7 @@ function fitCopy(section, content, intro) {
  * @param {HTMLElement} figure
  * @param {HTMLDivElement} intro
  */
-function measure(section, content, figure, intro, desktop = false, scrubEnabled = true) {
+function measure(section, content, figure, intro, desktop = false, scrubEnabled = true, targetDesktop = 94, targetMobile = 74) {
   const fit = fitCopy(section, content, intro)
   let bounds = section.getBoundingClientRect()
   const { width } = bounds
@@ -83,7 +75,7 @@ function measure(section, content, figure, intro, desktop = false, scrubEnabled 
   const contentBox = content.getBoundingClientRect()
   const naturalHeight = contentBox.height + paddingTop + paddingBottom
 
-  const target = desktop ? 94 : 74
+  const target = desktop ? targetDesktop : targetMobile
   const minCols = 5
   let columns = Math.max(minCols, Math.round((width + GAP) / (target + GAP)))
   let size = (width - (columns - 1) * GAP) / columns
@@ -138,7 +130,7 @@ function measure(section, content, figure, intro, desktop = false, scrubEnabled 
     const r = line.getBoundingClientRect()
     lineBoxes.push({ x: r.left - bounds.left, y: r.top - bounds.top, width: r.width, height: r.height })
   }
-  const key = [Number(desktop), Number(scrubEnabled), fit, width, height, left, top, ...Object.values(portrait), ...Object.values(copy)]
+  const key = [Number(desktop), Number(scrubEnabled), target, fit, width, height, left, top, ...Object.values(portrait), ...Object.values(copy)]
     .map((value) => value.toFixed(2)).join(':')
 
   return {
@@ -163,14 +155,13 @@ function hash(n) {
 }
 
 /**
- * Diagonal wave schedule (top-right -> bottom-left), resting diagonal cascade, and exact
- * portrait handoff boundaries over the rendered portrait rect.
+ * Diagonal wave schedule (top-right -> bottom-left) and exact portrait handoff boundaries.
  *
  * @param {WallLayout} layout
  * @param {Plane} portraitRect
  */
-function makeSchedule(layout, portraitRect) {
-  const { columns, rows, desktop, width, copy, left: gridLeft, top: gridTop, size, pitch } = layout
+function makeWaveSchedule(layout, portraitRect) {
+  const { columns, rows, left: gridLeft, top: gridTop, size, pitch } = layout
   const totalSteps = Math.max(0, rows - 1) + Math.max(0, columns - 1)
   const tileTurn = gsap.utils.clamp(
     MIN_TILE_TURN, MAX_TILE_TURN, LAST_TILE_END / (1 + totalSteps * SEQUENCE_SPACING + START_JITTER),
@@ -186,77 +177,6 @@ function makeSchedule(layout, portraitRect) {
     const seed = hash(index)
     seeds[index] = seed
     starts[index] = startAt(index % columns, Math.floor(index / columns)) + seed * START_JITTER * tileTurn
-  }
-
-  // Balanced staggered diagonal cascade from top-left to near middle-bottom.
-  // Keeps far bottom-left quiet, right portrait zone (x > 54%) clear, and forbids orthogonal contact.
-  const keep = new Uint8Array(count)
-  const tiltY = new Float32Array(count)
-  const tiltX = new Float32Array(count)
-  const recess = new Float32Array(count)
-  const tone = new Float32Array(count).fill(1)
-  let hasLeftovers = false
-  const halfCols = desktop ? RIBBON_HALF_COLUMNS_DESKTOP : RIBBON_HALF_COLUMNS_MOBILE
-  const half = halfCols * pitch / width
-  const reach = size * 0.25
-  const portraitPad = size * 0.1
-  const maxCubes = desktop ? 22 : 10
-  const candidates = /** @type {{ index: number, row: number, column: number, weight: number, x: number, y: number }[]} */ ([])
-
-  for (let row = 0; row < rows; row += 1) {
-    const along = rows > 1 ? row / (rows - 1) : 0
-    const wander = (hash(row * 7 + 3) - 0.5) * 0.7 * pitch / width
-    const centre = RIBBON_TOP_X + ((desktop ? RIBBON_BOTTOM_X : 0.48) - RIBBON_TOP_X) * along + wander
-    for (let column = 0; column < columns; column += 1) {
-      const x = gridLeft + column * pitch
-      const y = gridTop + row * pitch
-      const fx = (x + size / 2) / width
-      if (fx > (desktop ? RIBBON_MAX_X : 0.64)) continue
-      // Keep the far bottom-left corner quiet so the diagonal cascade tapers cleanly.
-      if (along > (desktop ? 0.56 : 0.72) && fx < (desktop ? 0.19 : 0.16)) continue
-      const underPortrait =
-        x < portraitRect.x + portraitRect.width + portraitPad &&
-        x + size > portraitRect.x - portraitPad &&
-        y < portraitRect.y + portraitRect.height + portraitPad &&
-        y + size > portraitRect.y - portraitPad
-      if (underPortrait) continue
-      const closeness = 1 - Math.abs(fx - centre) / half
-      if (closeness <= 0) continue
-      const index = row * columns + column
-      candidates.push({
-        index,
-        row,
-        column,
-        weight: closeness * (0.62 + 0.38 * hash(index * 11 + 6)),
-        x,
-        y,
-      })
-    }
-  }
-
-  candidates.sort((a, b) => b.weight - a.weight)
-  let keptCount = 0
-  for (const { index, row, column, weight, x, y } of candidates) {
-    if (keptCount >= maxCubes || weight < 0.08) break
-    // Forbid orthogonal neighbors (|dr| + |dc| <= 1) while permitting diagonal staggered cadence.
-    let touching = false
-    if (row > 0 && keep[(row - 1) * columns + column]) touching = true
-    if (row + 1 < rows && keep[(row + 1) * columns + column]) touching = true
-    if (column > 0 && keep[row * columns + (column - 1)]) touching = true
-    if (column + 1 < columns && keep[row * columns + (column + 1)]) touching = true
-    if (touching) continue
-
-    const behindCopy = x + size > copy.x - reach && x < copy.x + copy.width + reach &&
-      y + size > copy.y - reach && y < copy.y + copy.height + reach
-    keep[index] = 1
-    tiltX[index] = REST_PITCH + (hash(index * 5 + 2) - 0.5) * 4
-    tiltY[index] = REST_YAW + (hash(index * 3 + 1) - 0.5) * 4
-    const baseRecess = REST_RECESS[0] + (REST_RECESS[1] - REST_RECESS[0]) * hash(index * 7 + 4)
-    const safeTopRecess = row === 0 ? Math.max(baseRecess, 0.12) : baseRecess
-    recess[index] = safeTopRecess + (behindCopy ? BEHIND_COPY_RECESS : 0)
-    tone[index] = behindCopy ? BEHIND_COPY_TONE : 1
-    keptCount += 1
-    hasLeftovers = true
   }
 
   let portraitStart = Infinity
@@ -285,9 +205,160 @@ function makeSchedule(layout, portraitRect) {
   const portraitHandoffStart = Math.max(portraitStart, portraitEnd - Math.min(0.004, tileTurn * 0.03))
 
   return {
-    tileTurn, starts, seeds, keep, tiltY, tiltX, recess, tone, hasLeftovers,
-    portraitHandoffStart, portraitHandoffEnd: portraitEnd,
+    tileTurn, starts, seeds, portraitHandoffStart, portraitHandoffEnd: portraitEnd,
   }
+}
+
+/**
+ * Compute resting cube buffers and resolved cube descriptors from either Auto Cascade or Custom layout.
+ *
+ * @param {WallLayout} layout
+ * @param {Plane} portraitRect
+ * @param {AboutConfig} config
+ */
+function computeRestCubes(layout, portraitRect, config) {
+  const { columns, rows, desktop, width, copy, left: gridLeft, top: gridTop, size, pitch } = layout
+  const count = columns * rows
+  const keep = new Uint8Array(count)
+  const tiltY = new Float32Array(count)
+  const tiltX = new Float32Array(count)
+  const recess = new Float32Array(count)
+  const tone = new Float32Array(count).fill(1)
+  const offsetX = new Float32Array(count)
+  const offsetY = new Float32Array(count)
+  const scaleMul = new Float32Array(count).fill(1)
+  /** @type {AboutConfig['customCubes']} */
+  const resolvedCubes = []
+  let hasLeftovers = false
+
+  const reach = size * 0.25
+  const behindCopyTone = config.style.behindCopyTone
+
+  if (config.cubeMode === 'custom' && desktop) {
+    for (const item of config.customCubes) {
+      const row = Math.max(0, Math.min(rows - 1, Math.round(item.row)))
+      const col = Math.max(0, Math.min(columns - 1, Math.round(item.col)))
+      const index = row * columns + col
+      const x = gridLeft + col * pitch + item.offsetX
+      const y = gridTop + row * pitch + item.offsetY
+      const behindCopy = x + size > copy.x - reach && x < copy.x + copy.width + reach &&
+        y + size > copy.y - reach && y < copy.y + copy.height + reach
+      const resolvedTone = item.toneMode === 'bright'
+        ? 1
+        : item.toneMode === 'dim'
+          ? behindCopyTone
+          : behindCopy
+            ? behindCopyTone
+            : 1
+
+      keep[index] = 1
+      tiltX[index] = item.pitch
+      tiltY[index] = item.yaw
+      recess[index] = item.recess
+      tone[index] = resolvedTone
+      offsetX[index] = item.offsetX
+      offsetY[index] = item.offsetY
+      scaleMul[index] = item.scale
+      hasLeftovers = true
+      resolvedCubes.push({
+        ...item,
+        row,
+        col,
+        tone: resolvedTone,
+      })
+    }
+    return { keep, tiltY, tiltX, recess, tone, offsetX, offsetY, scaleMul, hasLeftovers, resolvedCubes }
+  }
+
+  const halfCols = desktop ? config.auto.halfColsDesktop : config.auto.halfColsMobile
+  const half = halfCols * pitch / width
+  const portraitPad = size * 0.1
+  const maxCubes = desktop ? config.auto.maxCubesDesktop : config.auto.maxCubesMobile
+  const restPitch = config.style.pitch
+  const restYaw = config.style.yaw
+  const ribbonTopX = config.auto.topX
+  const ribbonBottomX = desktop ? config.auto.bottomX : Math.max(config.auto.bottomX, 0.46)
+  const ribbonMaxX = desktop ? config.auto.maxX : Math.max(config.auto.maxX, 0.64)
+
+  /** @type {{ index: number, row: number, column: number, weight: number, x: number, y: number }[][]} */
+  const byRow = Array.from({ length: rows }, () => [])
+
+  for (let row = 0; row < rows; row += 1) {
+    const along = rows > 1 ? row / (rows - 1) : 0
+    const wander = (hash(row * 7 + 3) - 0.5) * 0.5 * pitch / width
+    const centre = ribbonTopX + (ribbonBottomX - ribbonTopX) * along + wander
+    for (let column = 0; column < columns; column += 1) {
+      const x = gridLeft + column * pitch
+      const y = gridTop + row * pitch
+      const fx = (x + size / 2) / width
+      if (fx > ribbonMaxX) continue
+      const underPortrait =
+        x < portraitRect.x + portraitRect.width + portraitPad &&
+        x + size > portraitRect.x - portraitPad &&
+        y < portraitRect.y + portraitRect.height + portraitPad &&
+        y + size > portraitRect.y - portraitPad
+      if (underPortrait) continue
+      const closeness = 1 - Math.abs(fx - centre) / half
+      if (closeness <= 0) continue
+      const index = row * columns + column
+      byRow[row].push({
+        index,
+        row,
+        column,
+        weight: closeness * (0.55 + 0.45 * hash(index * 11 + 6)),
+        x,
+        y,
+      })
+    }
+  }
+
+  let keptCount = 0
+  for (let row = 0; row < rows && keptCount < maxCubes; row += 1) {
+    const rowCandidates = byRow[row]
+    rowCandidates.sort((a, b) => b.weight - a.weight)
+    for (const { index, column, weight, x, y } of rowCandidates) {
+      if (weight < 0.05) break
+      let touching = false
+      if (row > 0 && keep[(row - 1) * columns + column]) touching = true
+      if (row + 1 < rows && keep[(row + 1) * columns + column]) touching = true
+      if (column > 0 && keep[row * columns + (column - 1)]) touching = true
+      if (column + 1 < columns && keep[row * columns + (column + 1)]) touching = true
+      if (touching) continue
+
+      const behindCopy = x + size > copy.x - reach && x < copy.x + copy.width + reach &&
+        y + size > copy.y - reach && y < copy.y + copy.height + reach
+      keep[index] = 1
+      const cPitch = restPitch * (0.93 + 0.14 * hash(index * 5 + 2))
+      const cYaw = restYaw * (0.88 + 0.24 * hash(index * 3 + 1))
+      const baseRecess = REST_RECESS[0] + (REST_RECESS[1] - REST_RECESS[0]) * hash(index * 7 + 4)
+      const safeTopRecess = row === 0 ? Math.max(baseRecess, 0.12) : baseRecess
+      const cRecess = safeTopRecess + (behindCopy ? BEHIND_COPY_RECESS : 0)
+      const cTone = behindCopy ? behindCopyTone : 1
+
+      tiltX[index] = cPitch
+      tiltY[index] = cYaw
+      recess[index] = cRecess
+      tone[index] = cTone
+      keptCount += 1
+      hasLeftovers = true
+      resolvedCubes.push({
+        id: `auto-${row}-${column}`,
+        row,
+        col: column,
+        offsetX: 0,
+        offsetY: 0,
+        pitch: Math.round(cPitch * 10) / 10,
+        yaw: Math.round(cYaw * 10) / 10,
+        recess: Math.round(cRecess * 1000) / 1000,
+        scale: 1,
+        toneMode: 'auto',
+        tone: cTone,
+      })
+      break
+    }
+  }
+
+  return { keep, tiltY, tiltX, recess, tone, offsetX, offsetY, scaleMul, hasLeftovers, resolvedCubes }
 }
 
 /**
@@ -298,25 +369,37 @@ function makeSchedule(layout, portraitRect) {
  *   portraitRef: import('react').RefObject<HTMLElement | null>,
  *   portrait: PortraitAsset | null,
  *   scrubEnabled: boolean,
+ *   config: AboutConfig,
+ *   onWallSnapshot?: (snapshot: { layout: WallLayout, portraitRect: Plane, autoCubes: AboutConfig['customCubes'] }) => void,
  *   onSettled: (settled: boolean) => void,
  *   onUnsupported: () => void
  * }} props
  */
-export default function AboutTileWall({ sectionRef, contentRef, introRef, portraitRef, portrait, scrubEnabled, onSettled, onUnsupported }) {
-  const wallRef = useRef(/** @type {HTMLDivElement | null} */ (null))
-  const glRef = useRef(/** @type {CubeWallGL | null} */ (null))
-  const canvasRef = useRef(/** @type {HTMLCanvasElement | null} */ (null))
-  const geometryKey = useRef(/** @type {string | null} */ (null))
-  const triggerRef = useRef(/** @type {ScrollTrigger | null} */ (null))
-  const resizeProgress = useRef(/** @type {number | null} */ (null))
-  const [layout, setLayout] = useState(/** @type {WallLayout | null} */ (null))
+export default function AboutTileWall({ sectionRef, contentRef, introRef, portraitRef, portrait, scrubEnabled, config, onWallSnapshot, onSettled, onUnsupported }) {
+  const wallRef = useRef(/** @type {HTMLDivElement | null} */(null))
+  const glRef = useRef(/** @type {CubeWallGL | null} */(null))
+  const canvasRef = useRef(/** @type {HTMLCanvasElement | null} */(null))
+  const geometryKey = useRef(/** @type {string | null} */(null))
+  const triggerRef = useRef(/** @type {ScrollTrigger | null} */(null))
+  const resizeProgress = useRef(/** @type {number | null} */(null))
+  const measureNowRef = useRef(/** @type {(() => void) | null} */(null))
+  const [layout, setLayout] = useState(/** @type {WallLayout | null} */(null))
   const image = useMemo(() => (layout ? portraitBounds(layout.portrait, portrait) : null), [layout, portrait])
   const frame = image ?? layout?.portrait ?? null
-  const schedule = useMemo(
-    () => (scrubEnabled && layout && frame ? makeSchedule(layout, frame) : null),
+  const waveSchedule = useMemo(
+    () => (scrubEnabled && layout && frame ? makeWaveSchedule(layout, frame) : null),
     [frame, layout, scrubEnabled],
   )
-  const hasSchedule = Boolean(schedule)
+  const restData = useMemo(
+    () => (scrubEnabled && layout && frame ? computeRestCubes(layout, frame, config) : null),
+    [config, frame, layout, scrubEnabled],
+  )
+  const restDataRef = useRef(restData)
+  const previewSettledRef = useRef(config.previewSettled)
+  const targetDesktopRef = useRef(config.style.targetDesktop)
+  const targetMobileRef = useRef(config.style.targetMobile)
+  const redrawRef = useRef(/** @type {(() => void) | null} */(null))
+  const hasSchedule = Boolean(waveSchedule)
 
   useEffect(() => {
     const section = sectionRef.current
@@ -332,7 +415,7 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
       let lastWidth = 0
       let lastAppliedHeight = 0
       const update = () => {
-        const next = measure(section, content, figure, intro, desktop, scrubEnabled)
+        const next = measure(section, content, figure, intro, desktop, scrubEnabled, targetDesktopRef.current, targetMobileRef.current)
         if (next.size <= 0) return
         lastWidth = next.width
         lastAppliedHeight = next.appliedHeight
@@ -344,6 +427,7 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
         geometryKey.current = next.key
         setLayout(next)
       }
+      measureNowRef.current = update
       /** @param {ResizeObserverEntry[]} [entries] */
       const scheduleMeasure = (entries) => {
         if (entries && entries.length === 1 && entries[0].target === section && lastAppliedHeight > 0) {
@@ -365,6 +449,7 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
       window.addEventListener('resize', onWinResize, { passive: true })
       scheduleMeasure()
       return () => {
+        measureNowRef.current = null
         window.removeEventListener('resize', onWinResize)
         observer.disconnect()
         window.clearTimeout(timer)
@@ -376,6 +461,21 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
       section.style.removeProperty('--about-fit')
     }
   }, [contentRef, introRef, portraitRef, scrubEnabled, sectionRef])
+
+  useLayoutEffect(() => {
+    targetDesktopRef.current = config.style.targetDesktop
+    targetMobileRef.current = config.style.targetMobile
+    measureNowRef.current?.()
+  }, [config.image.scale, config.image.x, config.image.y, config.style.targetDesktop, config.style.targetMobile])
+
+  useEffect(() => {
+    if (!onWallSnapshot || !layout || !frame || !restData) return
+    onWallSnapshot({
+      layout,
+      portraitRect: frame,
+      autoCubes: restData.resolvedCubes,
+    })
+  }, [frame, layout, onWallSnapshot, restData])
 
   // Keep WebGL context and IntersectionObserver warm across resizes and portrait decodes.
   useLayoutEffect(() => {
@@ -458,13 +558,13 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
       if (cancelled || gl.disposed) return
       gl.setPortrait(textureImg, imgRect)
       gl.render()
-    }).catch(() => {})
+    }).catch(() => { })
     return () => { cancelled = true }
   }, [layout, portrait, portraitRef, scrubEnabled])
 
   useLayoutEffect(() => {
     const gl = glRef.current
-    if (!gl || !layout || !schedule || !scrubEnabled) return
+    if (!gl || !layout || !waveSchedule || !scrubEnabled) return
     const section = sectionRef.current
     const intro = introRef.current
     const wall = wallRef.current
@@ -473,10 +573,11 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
 
     const lines = intro.querySelectorAll('[data-about-line]')
     const { desktop, size, pitch, left: gridLeft, top: gridTop, lineBoxes } = layout
-    const { tileTurn, starts, seeds, keep, tiltY, tiltX, recess, tone, hasLeftovers, portraitHandoffStart, portraitHandoffEnd } = schedule
+    const { tileTurn, starts, seeds, portraitHandoffStart, portraitHandoffEnd } = waveSchedule
     const stacked = layout.copy.y >= layout.portrait.y + layout.portrait.height
 
     gl.setLayout({ ...layout, gap: GAP, desktop })
+    gl.setFeather(config.image.feather)
     const imgRect = portraitBounds(layout.portrait, portrait)
     if (imgRect && portrait?.src) {
       const existingImg = portraitNode?.querySelector('img')
@@ -525,11 +626,6 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
           opacity: 1, duration: 0.001, ease: 'none', immediateRender: true,
         }, portraitHandoffStart)
       }
-      if (!hasLeftovers) {
-        timeline.to(wall, {
-          autoAlpha: 0, duration: SETTLED_AT - LAST_TILE_END, ease: 'none',
-        }, LAST_TILE_END)
-      }
 
       let lastSettled = /** @type {boolean | null} */ (null)
       let refreshProgress = /** @type {number | null} */ (null)
@@ -538,7 +634,7 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
 
       /** @param {number} scrollProgress */
       function syncSettled(scrollProgress) {
-        const settled = scrollProgress >= SETTLED_AT && timeline.progress() >= SETTLED_AT
+        const settled = previewSettledRef.current || (scrollProgress >= SETTLED_AT && timeline.progress() >= SETTLED_AT)
         if (settled === lastSettled) return
         onSettled(settled)
         lastSettled = settled
@@ -550,16 +646,28 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
       }
 
       function update() {
-        const progress = timeline.time()
+        const rest = restDataRef.current
+        if (!rest) return
+        const forced = previewSettledRef.current
+        const progress = forced ? 1 : timeline.time()
         if (ready && progress === lastProgress) return
         lastProgress = progress
 
         const trigger = triggerRef.current
         const scroll = trigger?.scroll() ?? window.scrollY
-        syncSettled(trigger ? progressAtScroll(trigger, scroll) : progress)
+        syncSettled(forced ? 1 : (trigger ? progressAtScroll(trigger, scroll) : progress))
+
+        if (!rest.hasLeftovers && progress >= LAST_TILE_END) {
+          const fade = Math.max(0, 1 - (progress - LAST_TILE_END) / Math.max(0.001, SETTLED_AT - LAST_TILE_END))
+          wall.style.opacity = String(fade)
+        } else {
+          wall.style.opacity = '1'
+        }
 
         // Instant zero-flash cutover once the last portrait tile finishes flipping.
         gl.setPortraitFade(progress >= portraitHandoffEnd ? 0 : 1)
+
+        const { keep, tiltY, tiltX, recess, tone, offsetX, offsetY, scaleMul } = rest
 
         for (let index = 0; index < count; index += 1) {
           const t = (progress - starts[index]) * invTurn
@@ -571,7 +679,23 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
             if (writtenPhase[index] === 3) continue
             writtenPhase[index] = 3
             if (keep[index]) {
-              gl.setCube(index, 0, -recess[index] * size, 1, 0, 0, tiltY[index], tiltX[index], tone[index], 1, false)
+              gl.setCube(
+                index,
+                0,
+                -recess[index] * size,
+                1,
+                0,
+                0,
+                tiltY[index],
+                tiltX[index],
+                tone[index],
+                1,
+                false,
+                0,
+                offsetX[index],
+                offsetY[index],
+                scaleMul[index],
+              )
             } else {
               gl.setCube(index, END_YAW, 0, 0, 0, 0, 0, 0, 1, 0, true, 1)
             }
@@ -592,6 +716,10 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
                 1 + (tone[index] - 1) * settle,
                 settle,
                 false,
+                0,
+                offsetX[index] * settle,
+                offsetY[index] * settle,
+                1 + (scaleMul[index] - 1) * settle,
               )
             } else {
               cubeState(t, seeds[index], cube)
@@ -615,12 +743,24 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
         gl.render()
       }
 
+      redrawRef.current = () => {
+        const trigger = triggerRef.current
+        if (previewSettledRef.current) {
+          timeline.totalProgress(1, true)
+        } else if (trigger) {
+          timeline.totalProgress(progressAtScroll(trigger, trigger.scroll()), true)
+        }
+        writtenPhase.fill(0)
+        lastProgress = -1
+        update()
+      }
+
       timeline.eventCallback('onUpdate', update)
       /** @param {ScrollTrigger} trigger @param {number} rendered */
       function resumeScrub(trigger, rendered) {
         const target = progressAtScroll(trigger, trigger.scroll())
-        timeline.totalProgress(rendered, true)
-        if (Math.abs(rendered - target) > 0.000001) {
+        timeline.totalProgress(previewSettledRef.current ? 1 : rendered, true)
+        if (!previewSettledRef.current && Math.abs(rendered - target) > 0.000001) {
           trigger.getTween()?.resetTo('totalProgress', target, rendered)
         }
         lastProgress = -1
@@ -656,6 +796,7 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
     })
 
     return () => {
+      redrawRef.current = null
       if (resizeProgress.current === null) {
         resizeProgress.current = triggerRef.current?.animation?.totalProgress() ?? null
       }
@@ -663,9 +804,17 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
       context.revert()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [introRef, layout, onSettled, portraitRef, schedule, scrubEnabled, sectionRef])
+  }, [introRef, layout, onSettled, portraitRef, scrubEnabled, sectionRef, waveSchedule])
 
-  if (!layout || !schedule) return null
+  useLayoutEffect(() => {
+    restDataRef.current = restData
+    previewSettledRef.current = config.previewSettled
+    const gl = glRef.current
+    if (gl) gl.setFeather(config.image.feather)
+    redrawRef.current?.()
+  }, [restData, config.previewSettled, config.image.feather])
+
+  if (!layout || !waveSchedule) return null
   return (
     <div className="about-wall" aria-hidden="true">
       <div ref={wallRef} className="about-wall__tiles" />

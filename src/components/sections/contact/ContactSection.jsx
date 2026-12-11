@@ -52,7 +52,7 @@ export default memo(function ContactSection() {
   const sectionRef = useRef(null)
 
   // Optimization: Tracks viewport intersection to toggle canvas & SVG animation state
-  const isInViewRepeat = useInView(sectionRef, { margin: '200px 0px' })
+  const isInViewRepeat = useInView(sectionRef, { margin: '0px' })
   const shouldReduceMotion = useSyncExternalStore(
     subscribeReducedMotion,
     getReducedMotion,

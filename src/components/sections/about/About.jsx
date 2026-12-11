@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { personal } from '@/data/personal'
 import { CAMPUS_CONNECT_ANCHOR } from '@/data/projects'
 import AboutTileWall from './AboutTileWall'
+import AboutController from './AboutController'
+import { loadAboutConfig } from './aboutConfig'
 import { supportsWebGL } from './cubeWall/support'
 import PhotoCard from './PhotoCard'
 import './about-scene.css'
@@ -24,6 +26,8 @@ export default function About() {
   const [glFailed, setGlFailed] = useState(() => !supportsWebGL())
   const scrubEnabled = motionAllowed && !glFailed
   const [settled, setSettled] = useState(false)
+  const [config, setConfig] = useState(() => loadAboutConfig())
+  const [wallSnapshot, setWallSnapshot] = useState(/** @type {any} */ (null))
   const markUnsupported = useCallback(() => setGlFailed(true), [])
 
   useEffect(() => {
@@ -81,7 +85,7 @@ export default function About() {
         </div>
 
         <div className="about-scene__portrait">
-          <PhotoCard portraitRef={portraitRef} onReady={setPortrait} />
+          <PhotoCard portraitRef={portraitRef} onReady={setPortrait} imageConfig={config.image} />
         </div>
       </div>
 
@@ -92,8 +96,17 @@ export default function About() {
         portraitRef={portraitRef}
         portrait={portrait}
         scrubEnabled={scrubEnabled}
+        config={config}
+        onWallSnapshot={setWallSnapshot}
         onSettled={setSettled}
         onUnsupported={markUnsupported}
+      />
+
+      <AboutController
+        sectionRef={sectionRef}
+        config={config}
+        setConfig={setConfig}
+        snapshot={wallSnapshot}
       />
     </section>
   )
