@@ -1,0 +1,254 @@
+/* Static background textures, radial masks, and pointer spotlight masks for the Skills section */
+
+.skills-bg-grid {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.015) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.015) 1px, transparent 1px);
+  background-size: 48px 48px;
+  background-position: center top;
+  -webkit-mask-image: radial-gradient(ellipse at center, black 40%, transparent 95%);
+  mask-image: radial-gradient(ellipse at center, black 40%, transparent 95%);
+}
+
+.skills-marquee-mask {
+  contain: layout paint;
+  -webkit-mask-image: radial-gradient(ellipse at center, black 30%, transparent 80%);
+  mask-image: radial-gradient(ellipse at center, black 30%, transparent 80%);
+}
+
+@keyframes skills-panel-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 15px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.skills-panel-enter {
+  animation: skills-panel-enter 0.4s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skills-panel-enter {
+    animation: none !important;
+  }
+}
+
+/* ─── Pure CSS 3D Marquee Track Keyframes (1P = 1320px at 40px/s = 33s) ─── */
+
+@keyframes skills-marquee-up {
+  from {
+    transform: translate3d(0, 660px, 0);
+  }
+  to {
+    transform: translate3d(0, -660px, 0);
+  }
+}
+
+@keyframes skills-marquee-down {
+  from {
+    transform: translate3d(0, -660px, 0);
+  }
+  to {
+    transform: translate3d(0, 660px, 0);
+  }
+}
+
+.skills-marquee-track {
+  animation-duration: 33s;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  animation-delay: -16.5s;
+  animation-play-state: paused;
+  will-change: transform;
+}
+
+.skills-marquee-track--up {
+  animation-name: skills-marquee-up;
+}
+
+.skills-marquee-track--down {
+  animation-name: skills-marquee-down;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skills-marquee-track {
+    animation: none !important;
+    transform: translate3d(0, 0, 0) !important;
+  }
+}
+
+/* ─── GPU-Composited Marquee Tile States ─── */
+
+.skills-marquee-tile::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: 1.5rem;
+  pointer-events: none;
+  box-shadow: 0 24px 48px -12px var(--border-glow);
+  opacity: 0;
+  transform: scale(1) translate3d(0, 0, 0);
+  transition:
+    opacity 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.skills-marquee-surface {
+  z-index: 1;
+  background-color: rgba(15, 15, 18, 0.45);
+  transform: scale(1) translate3d(0, 0, 0);
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.skills-marquee-highlight {
+  background-color: rgba(25, 25, 30, 0.72);
+  opacity: 0;
+  transition: opacity 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.skills-marquee-accent-border {
+  border: 1px solid var(--accent);
+  opacity: 0;
+  transition: opacity 250ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.skills-marquee-icon-wrap::before {
+  content: '';
+  position: absolute;
+  inset: -14px;
+  border-radius: 9999px;
+  pointer-events: none;
+  background: radial-gradient(circle, var(--border-glow) 0%, transparent 70%);
+  opacity: 0;
+  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.skills-marquee-icon-wrap--secondary::before {
+  inset: -6px;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.14) 0%, transparent 70%);
+}
+
+.skills-marquee-icon {
+  opacity: 0.45;
+  transform: scale(1);
+  filter: grayscale(1);
+  transition:
+    opacity 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.skills-marquee-icon--secondary {
+  opacity: 0.35;
+}
+
+.skills-marquee-icon--dark {
+  filter: invert(1) grayscale(1);
+}
+
+/* Hover & keyboard focus lift */
+.skills-marquee-tile:hover::before,
+.skills-marquee-tile:focus-visible::before,
+.skills-marquee-tile--focused::before {
+  opacity: 1;
+  transform: scale(1.08) translate3d(0, 0, 0);
+}
+
+.skills-marquee-tile:hover .skills-marquee-surface,
+.skills-marquee-tile:focus-visible .skills-marquee-surface,
+.skills-marquee-tile--focused .skills-marquee-surface {
+  transform: scale(1.08) translate3d(0, 0, 0);
+}
+
+.skills-marquee-tile:hover .skills-marquee-highlight,
+.skills-marquee-tile:focus-visible .skills-marquee-highlight,
+.skills-marquee-tile--focused .skills-marquee-highlight,
+.skills-marquee-tile:active .skills-marquee-highlight,
+.skills-marquee-tile--pressed .skills-marquee-highlight,
+.skills-marquee-tile:hover .skills-marquee-accent-border,
+.skills-marquee-tile:focus-visible .skills-marquee-accent-border,
+.skills-marquee-tile--focused .skills-marquee-accent-border,
+.skills-marquee-tile:active .skills-marquee-accent-border,
+.skills-marquee-tile--pressed .skills-marquee-accent-border {
+  opacity: 1;
+}
+
+.skills-marquee-tile:hover .skills-marquee-icon-wrap::before,
+.skills-marquee-tile:focus-visible .skills-marquee-icon-wrap::before,
+.skills-marquee-tile--focused .skills-marquee-icon-wrap::before {
+  opacity: 0.9;
+}
+
+.skills-marquee-tile:hover .skills-marquee-icon-wrap--secondary::before,
+.skills-marquee-tile:focus-visible .skills-marquee-icon-wrap--secondary::before,
+.skills-marquee-tile--focused .skills-marquee-icon-wrap--secondary::before {
+  opacity: 0.7;
+}
+
+.skills-marquee-tile:hover .skills-marquee-icon,
+.skills-marquee-tile:focus-visible .skills-marquee-icon,
+.skills-marquee-tile--focused .skills-marquee-icon {
+  opacity: 1;
+  transform: scale(1.15);
+  filter: grayscale(0);
+}
+
+.skills-marquee-tile:hover .skills-marquee-icon--secondary,
+.skills-marquee-tile:focus-visible .skills-marquee-icon--secondary,
+.skills-marquee-tile--focused .skills-marquee-icon--secondary {
+  opacity: 0.75;
+  transform: scale(1.05);
+}
+
+.skills-marquee-tile:hover .skills-marquee-icon--dark,
+.skills-marquee-tile:focus-visible .skills-marquee-icon--dark,
+.skills-marquee-tile--focused .skills-marquee-icon--dark {
+  filter: invert(1) grayscale(0);
+}
+
+/* Tactile key-press push (higher specificity than :hover / :focus-visible lift) */
+.skills-marquee-tile.skills-marquee-tile:active::before,
+.skills-marquee-tile.skills-marquee-tile--pressed::before {
+  opacity: 0.75;
+  transform: scale(1.02) translate3d(0, 0, -20px);
+}
+
+.skills-marquee-tile.skills-marquee-tile:active .skills-marquee-surface,
+.skills-marquee-tile.skills-marquee-tile--pressed .skills-marquee-surface {
+  transform: scale(1.02) translate3d(0, 0, -20px);
+}
+
+.skills-marquee-tile--reduced::before,
+.skills-marquee-tile--reduced .skills-marquee-surface,
+.skills-marquee-tile--reduced .skills-marquee-highlight,
+.skills-marquee-tile--reduced .skills-marquee-accent-border,
+.skills-marquee-tile--reduced .skills-marquee-icon-wrap::before,
+.skills-marquee-tile--reduced .skills-marquee-icon {
+  transition-duration: 0ms !important;
+}
+
+.skill-item-spotlight {
+  background: radial-gradient(
+    130px circle at var(--mouse-x, 0px) var(--mouse-y, 0px),
+    var(--accent-dim),
+    transparent 85%
+  );
+}
+
+.skill-item-border-mask {
+  -webkit-mask-image: radial-gradient(
+    90px circle at var(--mouse-x, 0px) var(--mouse-y, 0px),
+    black,
+    transparent
+  );
+  mask-image: radial-gradient(
+    90px circle at var(--mouse-x, 0px) var(--mouse-y, 0px),
+    black,
+    transparent
+  );
+}

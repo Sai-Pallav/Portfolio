@@ -143,10 +143,6 @@ body {
   color: var(--accent-contrast);
 }
 
-.transform-3d {
-  transform-style: preserve-3d;
-}
-
 /* Responsive Hero Media Anchoring */
 .hero-image,
 .hero-video {

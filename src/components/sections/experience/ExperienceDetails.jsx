@@ -49,7 +49,7 @@ const ExperienceDetails = memo(forwardRef(function ExperienceDetails({ exp, posi
     <div
       onAnimationEnd={handleAnimationEnd}
       aria-hidden={!isOpen}
-      inert={!isOpen ? '' : undefined}
+      inert={!isOpen}
       className={`absolute top-[0%] md:top-[1%] lg:top-[2%] w-full max-w-[390px] md:max-w-[420px] lg:max-w-[440px] ${animClass} ${
         isOpen ? 'pointer-events-auto' : 'pointer-events-none'
       }`}

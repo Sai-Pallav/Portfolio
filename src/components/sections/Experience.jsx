@@ -162,6 +162,7 @@ function Experience() {
               {/* Centered Orbit Wrapper with aspect-square to guarantee perfect circular orbits */}
               <div
                 ref={orbitContainerRef}
+                data-orbit-paused={isOrbitPaused ? 'true' : 'false'}
                 className="relative w-full max-w-[min(75vh,720px)] aspect-square flex items-center justify-center"
                 style={{ '--orbit-duration': `${ORBIT_DURATION_SECONDS}s` }}
               >

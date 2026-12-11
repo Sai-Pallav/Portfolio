@@ -77,7 +77,7 @@ function ProjectBackground({ activeCategory }) {
         });
       }
 
-      const cards = document.querySelectorAll(".group\\/item");
+      const cards = document.querySelectorAll("#projects-timeline .group\\/item");
       cardsRef.current = Array.from(cards);
       const positions = cardsRef.current.map((card) => {
         const rect = card.getBoundingClientRect();

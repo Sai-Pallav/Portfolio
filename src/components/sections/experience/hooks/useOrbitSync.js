@@ -1,17 +1,28 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 
 /**
  * Keeps the orbital parent (`orbit-cw`) and counter-rotating node wrappers (`orbit-ccw`)
  * synchronized via the Web Animations API across selection, off-screen viewport pausing,
  * reduced-motion, and tab visibility changes.
+ * Defers all WAAPI tree queries until the orbit is first activated in the viewport.
  *
  * @param {import('react').RefObject<HTMLDivElement | null>} orbitContainerRef
  * @param {boolean} isPaused
  * @param {boolean} [enabled=true]
  */
 export function useOrbitSync(orbitContainerRef, isPaused, enabled = true) {
+  const hasActivatedRef = useRef(false)
+
   useEffect(() => {
-    if (!enabled) return undefined
+    if (!enabled) {
+      hasActivatedRef.current = false
+      return undefined
+    }
+    if (isPaused && !hasActivatedRef.current) return undefined
+
+    if (!isPaused) {
+      hasActivatedRef.current = true
+    }
 
     const syncAndControlAnimations = () => {
       const container = orbitContainerRef.current
@@ -50,9 +61,8 @@ export function useOrbitSync(orbitContainerRef, isPaused, enabled = true) {
 
     // Synchronize when tab becomes visible (browser may throttle backgrounded animations differently)
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        syncAndControlAnimations()
-      }
+      if (!hasActivatedRef.current || isPaused || document.hidden) return
+      syncAndControlAnimations()
     }
     document.addEventListener('visibilitychange', handleVisibilityChange)
 

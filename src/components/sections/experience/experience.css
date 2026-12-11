@@ -32,6 +32,11 @@
   transform-origin: center;
 }
 
+[data-orbit-paused="true"] .orbit-rotating-parent,
+[data-orbit-paused="true"] .orbit-node-counter {
+  animation-play-state: paused;
+}
+
 @keyframes exp-details-enter {
   from {
     opacity: 0;

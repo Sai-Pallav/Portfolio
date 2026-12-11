@@ -1,3 +1,40 @@
+/**
+ * @typedef {'primary' | 'secondary'} SkillLevel
+ */
+
+/**
+ * @typedef {Object} SkillItem
+ * @property {string} name
+ * @property {string} [label]
+ * @property {string} icon
+ * @property {SkillLevel} level
+ * @property {number} years
+ * @property {string} tag
+ * @property {string} project
+ */
+
+/**
+ * @typedef {'languages' | 'frontend' | 'backend' | 'databases' | 'tools' | 'cs_core'} SkillCategoryKey
+ */
+
+/**
+ * @typedef {Record<SkillCategoryKey, SkillItem[]>} SkillsData
+ */
+
+/**
+ * @typedef {Object} MarqueeSkillEntry
+ * @property {string} url
+ * @property {SkillItem} skill
+ */
+
+/**
+ * @typedef {Object} MarqueeColumnConfig
+ * @property {string} id
+ * @property {string} title
+ * @property {SkillItem[]} items
+ */
+
+/** @type {SkillsData} */
 export const skills = {
   languages: [
     { name: 'C++',        icon: 'cplusplus',   level: 'primary',   years: 3, tag: 'DSA, Systems', project: 'Algorithms & Data Structures' },
@@ -36,3 +73,28 @@ export const skills = {
     { name: 'System Design',                label: 'System Design', icon: 'cplusplus', level: 'secondary', years: 1.5, tag: 'Scale, Architecture', project: 'Distributed Systems Study' }
   ],
 };
+
+/**
+ * Display labels for each skill category in the grid view.
+ * @type {Record<SkillCategoryKey, string>}
+ */
+export const SKILL_CATEGORY_LABELS = {
+  languages: 'Languages',
+  frontend: 'Frontend Dev',
+  backend: 'Backend Dev',
+  databases: 'Databases',
+  tools: 'DevOps & Tools',
+  cs_core: 'CS Concepts',
+};
+
+/**
+ * Fixed 5-column marquee grouping and pill header labels matching 3d-marquee-demo.jsx & 3d-marquee.jsx.
+ * @type {MarqueeColumnConfig[]}
+ */
+export const SKILL_MARQUEE_COLUMNS = [
+  { id: 'languages', title: 'Languages', items: skills.languages },
+  { id: 'cs_core', title: 'CS Concepts', items: skills.cs_core },
+  { id: 'frontend', title: 'Frontend', items: skills.frontend },
+  { id: 'backend', title: 'Backend', items: skills.backend },
+  { id: 'tools_dbs', title: 'Tools & DBs', items: [...skills.databases, ...skills.tools] },
+];
