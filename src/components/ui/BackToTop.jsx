@@ -1,50 +1,44 @@
-import { useState, useEffect } from 'react'
+import { useSyncExternalStore } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
+import { useShellReducedMotion } from '@/hooks/useShellReducedMotion'
+import { getLenisInstance, subscribeLenis } from '@/utils/navigation'
+
+function subscribeScroll(onChange) {
+  let unbind
+  function bind() {
+    unbind?.()
+    const lenis = getLenisInstance()
+    if (lenis) {
+      unbind = lenis.on('scroll', onChange)
+    } else {
+      window.addEventListener('scroll', onChange, { passive: true })
+      unbind = () => window.removeEventListener('scroll', onChange)
+    }
+    onChange()
+  }
+
+  bind()
+  const unsubscribe = subscribeLenis(bind)
+  return () => {
+    unsubscribe()
+    unbind()
+  }
+}
+
+const getVisibility = () => (getLenisInstance()?.scroll ?? window.scrollY) > 400
+const getServerVisibility = () => false
 
 function BackToTop({ isThemePickerOpen }) {
-  const [isVisible, setIsVisible] = useState(false)
-
-  useEffect(() => {
-    const toggleVisibility = () => {
-      const scrollY = window.lenis?.scroll ?? window.scrollY
-      setIsVisible(scrollY > 400)
-    }
-
-    toggleVisibility()
-
-    let lenis = window.lenis
-    let waitId
-
-    const bindLenis = () => {
-      lenis = window.lenis
-      if (!lenis) return false
-      lenis.on('scroll', toggleVisibility)
-      return true
-    }
-
-    // Lenis may not be initialized yet — poll briefly until it is
-    if (!bindLenis()) {
-      waitId = setInterval(() => {
-        if (bindLenis()) clearInterval(waitId)
-      }, 32)
-    }
-
-    // Native scroll listener as fallback
-    window.addEventListener('scroll', toggleVisibility, { passive: true })
-
-    return () => {
-      if (waitId) clearInterval(waitId)
-      if (lenis) lenis.off('scroll', toggleVisibility)
-      window.removeEventListener('scroll', toggleVisibility)
-    }
-  }, [])
+  const prefersReducedMotion = useShellReducedMotion()
+  const isVisible = useSyncExternalStore(subscribeScroll, getVisibility, getServerVisibility)
 
   const scrollToTop = () => {
-    if (window.lenis) {
-      window.lenis.scrollTo(0, { duration: 1.2 })
+    const lenis = getLenisInstance()
+    if (lenis) {
+      lenis.scrollTo(0, prefersReducedMotion ? { immediate: true } : { duration: 1.2 })
       return
     }
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+    window.scrollTo({ top: 0, behavior: prefersReducedMotion ? 'auto' : 'smooth' })
   }
 
   return (
@@ -52,11 +46,12 @@ function BackToTop({ isThemePickerOpen }) {
       {isVisible && !isThemePickerOpen && (
         <motion.button
           onClick={scrollToTop}
-          initial={{ opacity: 0, scale: 0.8, y: 20 }}
+          initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.8, y: 20 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.8, y: 20 }}
-          whileHover={{ scale: 1.1 }}
-          whileTap={{ scale: 0.9 }}
+          exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.8, y: 20 }}
+          transition={prefersReducedMotion ? { duration: 0 } : undefined}
+          whileHover={prefersReducedMotion ? undefined : { scale: 1.1 }}
+          whileTap={prefersReducedMotion ? undefined : { scale: 0.9 }}
           className="fixed bottom-24 right-8 z-[999] w-12 h-12 rounded-full bg-surface border border-border text-accent hover:border-accent backdrop-blur-md grid place-items-center shadow-lg transition-colors duration-300"
           aria-label="Back to top"
           title="Back to top"

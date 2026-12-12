@@ -1,5 +1,41 @@
+/** @typedef {'fullstack' | 'systems'} ProjectCategory */
+
+/** @typedef {'all' | ProjectCategory} ProjectFilterKey */
+
+/**
+ * @typedef {Object} ProjectMetric
+ * @property {string} value
+ * @property {string} label
+ */
+
+/**
+ * @typedef {Object} ProjectItem
+ * @property {number} id
+ * @property {string} title
+ * @property {string} description
+ * @property {string[]} tags
+ * @property {ProjectCategory} category
+ * @property {string} image
+ * @property {string} [github]
+ * @property {string} [live]
+ * @property {boolean} featured
+ * @property {string} date
+ * @property {string[]} highlights
+ * @property {string} [anchor]
+ */
+
+/**
+ * @typedef {Object} ProjectCategoryFilter
+ * @property {ProjectFilterKey} id
+ * @property {string} label
+ */
+
+/** @typedef {'desktop' | 'mobile'} ProjectCardVariant */
+
+/** @type {'project-campus-connect'} */
 export const CAMPUS_CONNECT_ANCHOR = 'project-campus-connect';
 
+/** @type {ProjectItem[]} */
 export const projects = [
   {
     id:          1,

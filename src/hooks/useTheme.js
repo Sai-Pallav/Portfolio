@@ -1,38 +1,52 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { themes, DEFAULT_THEME } from '@/data/themes'
 
-export function useTheme() {
-  const [theme, setTheme] = useState(() => {
-    // Read from localStorage on mount safely
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('portfolio-theme')
-      // Make sure the saved theme is valid in case of changes
-      if (saved && themes.some(t => t.key === saved)) {
-        return saved
-      }
-    }
-    return DEFAULT_THEME
-  })
+const STORAGE_KEY = 'portfolio-theme'
 
-  const isInitialMount = useRef(true)
+function readTheme() {
+  try {
+    const saved = window.localStorage.getItem(STORAGE_KEY)
+    return themes.some(t => t.key === saved) ? saved : DEFAULT_THEME
+  } catch {
+    return DEFAULT_THEME
+  }
+}
+
+function persistTheme(theme) {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, theme)
+  } catch {
+    // Keep the in-memory selection when storage is blocked or full.
+  }
+}
+
+export function useTheme() {
+  const [theme, setTheme] = useState(readTheme)
+  const appliedThemeRef = useRef(null)
 
   useEffect(() => {
-    if (isInitialMount.current) {
-      document.documentElement.setAttribute('data-theme', theme)
-      localStorage.setItem('portfolio-theme', theme)
-      isInitialMount.current = false
-      return
+    const root = document.documentElement
+    const previous = appliedThemeRef.current
+    const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)')
+    const animate = previous !== null && previous !== theme && !motion?.matches
+    let timer
+
+    function finishTransition() {
+      clearTimeout(timer)
+      motion?.removeEventListener?.('change', finishTransition)
+      root.classList.remove('theme-transitioning')
     }
 
-    document.documentElement.classList.add('theme-transitioning')
-    document.documentElement.setAttribute('data-theme', theme)
-    localStorage.setItem('portfolio-theme', theme)
+    if (animate) root.classList.add('theme-transitioning')
+    root.setAttribute('data-theme', theme)
+    appliedThemeRef.current = theme
+    persistTheme(theme)
 
-    const timer = setTimeout(() => {
-      document.documentElement.classList.remove('theme-transitioning')
-    }, 550)
-
-    return () => clearTimeout(timer)
+    if (animate) {
+      timer = setTimeout(finishTransition, 550)
+      motion?.addEventListener?.('change', finishTransition)
+    }
+    return finishTransition
   }, [theme])
 
   const cycleTheme = useCallback(() => {

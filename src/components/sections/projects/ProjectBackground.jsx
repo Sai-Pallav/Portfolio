@@ -1,6 +1,7 @@
-import { useEffect, useState, useRef, memo } from "react";
-import { motion, useTransform, useMotionValue, motionValue, useReducedMotion } from "framer-motion";
-// Removed PcbFragment import to clean up background circuit elements
+import { memo } from "react";
+import { motion, useTransform } from "framer-motion";
+import { PROJECT_BACKGROUND } from "./projectsConfig.js";
+import { useProjectBackground } from "./hooks/useProjectBackground.js";
 
 /* ─────────────────────────────────────────────────────────────
    DOT GRID LAYER
@@ -35,236 +36,18 @@ const DotGridLayer = memo(function DotGridLayer() {
 /* ─────────────────────────────────────────────────────────────
    MAIN COMPONENT
 ───────────────────────────────────────────────────────────── */
-function ProjectBackground({ activeCategory }) {
-  const isReducedMotion = useReducedMotion();
-  const [itemPositions, setItemPositions] = useState([]);
-  const [timelineBounds, setTimelineBounds] = useState(null);
-  const [isMobileView, setIsMobileView] = useState(false);
-  const cardsRef = useRef([]);
-
-  const [focusValues, setFocusValues] = useState([]);
-  // Pixel Y offset (top of the 384px energy glow element) along #projects-timeline
-  const energyGlowY = useMotionValue(72 - 192);
-
-  // Detect card positions in DOM relative to our parent section container
-  useEffect(() => {
-    const updatePositions = () => {
-      const section = document.getElementById("projects");
-      if (!section) return;
-
-      const sectionRect = section.getBoundingClientRect();
-      const mobileStatus = window.innerWidth < 768;
-
-      setIsMobileView(mobileStatus);
-
-      const timelineEl = document.getElementById("projects-timeline");
-      if (timelineEl) {
-        const timelineRect = timelineEl.getBoundingClientRect();
-        const paddingLeft = parseFloat(window.getComputedStyle(timelineEl).paddingLeft) || 0;
-        const nextTop = timelineRect.top - sectionRect.top;
-        const nextHeight = timelineRect.height;
-        const nextMobileSpineX = timelineRect.left - sectionRect.left + paddingLeft + 11;
-        setTimelineBounds((prev) => {
-          if (
-            prev &&
-            Math.abs(prev.top - nextTop) < 0.5 &&
-            Math.abs(prev.height - nextHeight) < 0.5 &&
-            Math.abs(prev.mobileSpineX - nextMobileSpineX) < 0.5
-          ) {
-            return prev;
-          }
-          return { top: nextTop, height: nextHeight, mobileSpineX: nextMobileSpineX };
-        });
-      }
-
-      const cards = document.querySelectorAll("#projects-timeline .group\\/item");
-      cardsRef.current = Array.from(cards);
-      const positions = cardsRef.current.map((card) => {
-        const rect = card.getBoundingClientRect();
-        const cardCenterY = rect.top - sectionRect.top + rect.height / 2;
-        const cardCenterX = rect.left - sectionRect.left + rect.width / 2;
-
-        // Find whether the card is to the left or right of the timeline spine
-        const isLeft = !mobileStatus && (rect.left - sectionRect.left + rect.width < sectionRect.width / 2 + 10);
-
-        return {
-          top: rect.top - sectionRect.top,
-          left: rect.left - sectionRect.left,
-          width: rect.width,
-          height: rect.height,
-          centerY: cardCenterY,
-          centerX: cardCenterX,
-          isLeft,
-        };
-      });
-
-      setItemPositions(positions);
-      setFocusValues((prev) => {
-        const next = [...prev];
-        while (next.length < positions.length) {
-          next.push(motionValue(0));
-        }
-        return next.slice(0, positions.length);
-      });
-    };
-
-    const syncTimelineBounds = () => {
-      const section = document.getElementById("projects");
-      const timelineEl = document.getElementById("projects-timeline");
-      if (!section || !timelineEl) return;
-      const sectionRect = section.getBoundingClientRect();
-      const timelineRect = timelineEl.getBoundingClientRect();
-      const paddingLeft = parseFloat(window.getComputedStyle(timelineEl).paddingLeft) || 0;
-      const nextTop = timelineRect.top - sectionRect.top;
-      const nextHeight = timelineRect.height;
-      const nextMobileSpineX = timelineRect.left - sectionRect.left + paddingLeft + 11;
-      setTimelineBounds((prev) => {
-        if (
-          prev &&
-          Math.abs(prev.top - nextTop) < 0.5 &&
-          Math.abs(prev.height - nextHeight) < 0.5 &&
-          Math.abs(prev.mobileSpineX - nextMobileSpineX) < 0.5
-        ) {
-          return prev;
-        }
-        return { top: nextTop, height: nextHeight, mobileSpineX: nextMobileSpineX };
-      });
-    };
-
-    updatePositions();
-
-    // Periodically re-measure to handle images loading in or layout adjustments
-    const timer = setTimeout(updatePositions, 300);
-    window.addEventListener("resize", updatePositions);
-
-    const timelineEl = document.getElementById("projects-timeline");
-    let resizeObserver;
-    let boundsRaf = 0;
-    if (timelineEl && typeof ResizeObserver !== "undefined") {
-      resizeObserver = new ResizeObserver(() => {
-        if (boundsRaf) return;
-        boundsRaf = window.requestAnimationFrame(() => {
-          boundsRaf = 0;
-          syncTimelineBounds();
-        });
-      });
-      resizeObserver.observe(timelineEl);
-    }
-
-    return () => {
-      clearTimeout(timer);
-      if (boundsRaf) window.cancelAnimationFrame(boundsRaf);
-      window.removeEventListener("resize", updatePositions);
-      if (resizeObserver) resizeObserver.disconnect();
-    };
-  }, [activeCategory, isMobileView]);
-
-  // Compute card proximity focus values on scroll only while #projects is in or near the viewport
-  useEffect(() => {
-    const section = document.getElementById("projects");
-    if (!section) return undefined;
-
-    let ticking = false;
-    let rafId = 0;
-    let isListenersAttached = false;
-    let isIntersecting = false;
-
-    const checkProximity = () => {
-      ticking = false;
-      rafId = 0;
-      if (!isIntersecting) return;
-
-      const currentSection = document.getElementById("projects");
-      if (!currentSection) return;
-
-      const centerY = window.innerHeight / 2;
-
-      // Use pre-measured itemPositions to calculate vertical centers
-      if (itemPositions && itemPositions.length > 0) {
-        const currentSectionRelativeTop = currentSection.getBoundingClientRect().top;
-
-        itemPositions.forEach((pos, index) => {
-          const focusVal = focusValues[index];
-          if (!focusVal) return;
-
-          const cardCenter = currentSectionRelativeTop + pos.centerY;
-          const falloffRange = window.innerHeight * 0.55;
-          const distance = Math.abs(cardCenter - centerY);
-          const focusFactor = Math.max(0, 1 - distance / falloffRange);
-          const easedFocus = Math.pow(focusFactor, 2.5);
-          focusVal.set(easedFocus);
-        });
-      }
-
-      // Track viewport center 1:1 along #projects-timeline from the start of the vertical line to its end
-      const timelineEl = document.getElementById("projects-timeline");
-      if (timelineEl) {
-        const rect = timelineEl.getBoundingClientRect();
-        const startY = 72;
-        const endY = Math.max(startY, rect.height - 120);
-        const viewportCenterInTimeline = centerY - rect.top;
-        const clampedCenterY = Math.min(endY, Math.max(startY, viewportCenterInTimeline));
-        energyGlowY.set(clampedCenterY - 192);
-      }
-    };
-
-    const onScroll = () => {
-      if (!isIntersecting || ticking) return;
-      ticking = true;
-      rafId = window.requestAnimationFrame(checkProximity);
-    };
-
-    const attachListeners = () => {
-      if (isListenersAttached) return;
-      window.addEventListener("scroll", onScroll, { passive: true });
-      window.addEventListener("resize", onScroll, { passive: true });
-      isListenersAttached = true;
-    };
-
-    const detachListeners = () => {
-      if (!isListenersAttached) return;
-      window.removeEventListener("scroll", onScroll);
-      window.removeEventListener("resize", onScroll);
-      isListenersAttached = false;
-      if (rafId) {
-        window.cancelAnimationFrame(rafId);
-        rafId = 0;
-      }
-      ticking = false;
-    };
-
-    if (typeof IntersectionObserver === "undefined") {
-      isIntersecting = true;
-      attachListeners();
-      checkProximity();
-      return () => detachListeners();
-    }
-
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        const nextIntersecting = Boolean(entry?.isIntersecting);
-        if (nextIntersecting === isIntersecting) return;
-        isIntersecting = nextIntersecting;
-        if (isIntersecting) {
-          attachListeners();
-          checkProximity();
-        } else {
-          detachListeners();
-        }
-      },
-      { rootMargin: "100px 0px" }
-    );
-
-    observer.observe(section);
-
-    return () => {
-      observer.disconnect();
-      detachListeners();
-    };
-  }, [itemPositions, focusValues, timelineBounds, energyGlowY]);
+function ProjectBackground({ activeCategory, isMobile, sectionRef, timelineRef, layoutObserver, prefersReducedMotion }) {
+  const { itemPositions, focusValues, timelineBounds, hasMeasured, energyGlowY } = useProjectBackground({
+    activeCategory,
+    isMobile,
+    sectionRef,
+    timelineRef,
+    layoutObserver,
+    prefersReducedMotion,
+  });
 
   return (
-    <>
+    <div className="projects-background" aria-hidden="true">
       {/* ─── Deep Dark Base Backdrop ─── */}
       <div
         className="absolute inset-0 -z-50 pointer-events-none select-none"
@@ -318,15 +101,15 @@ function ProjectBackground({ activeCategory }) {
       <DotGridLayer />
 
       {/* ─── Layer 2: Timeline Spine Corridor ─── */}
-      {timelineBounds && timelineBounds.height > 0 && (
+      {hasMeasured && itemPositions.length > 0 && timelineBounds.height > 0 && (
         <div
           className="absolute -z-20 pointer-events-none overflow-hidden select-none bg-transparent"
           style={{
             top: `${timelineBounds.top}px`,
             height: `${timelineBounds.height}px`,
-            left: isMobileView ? `${timelineBounds.mobileSpineX}px` : "50%",
+            left: isMobile ? `${timelineBounds.mobileSpineX}px` : "50%",
             transform: "translateX(-50%)",
-            width: isMobileView ? "96px" : "180px",
+            width: `${PROJECT_BACKGROUND.corridorWidth[isMobile ? "mobile" : "desktop"]}px`,
             maskImage:
               "linear-gradient(to bottom, transparent 0px, black 48px, black calc(100% - 64px), transparent 100%)",
             WebkitMaskImage:
@@ -346,9 +129,9 @@ function ProjectBackground({ activeCategory }) {
           />
 
           {/* Traveling energy node following viewport center */}
-          {!isReducedMotion && (
+          {!prefersReducedMotion && (
             <motion.div
-              className="absolute top-0 left-1/2 w-48 h-96 pointer-events-none blur-[45px]"
+              className="projects-energy-glow absolute top-0 left-1/2 w-48 h-96 pointer-events-none blur-[45px]"
               style={{
                 x: "-100%",
                 y: energyGlowY,
@@ -361,7 +144,7 @@ function ProjectBackground({ activeCategory }) {
 
       {/* ─── Layer 4: Static Focus Zone Lights ─── */}
       <div className="absolute inset-0 -z-25 pointer-events-none overflow-hidden select-none">
-        {itemPositions.map((pos, index) => {
+        {hasMeasured && itemPositions.map((pos, index) => {
           const focusVal = focusValues[index];
           if (!focusVal) return null;
           return (
@@ -369,36 +152,36 @@ function ProjectBackground({ activeCategory }) {
               key={`light-volume-${index}`}
               focusVal={focusVal}
               pos={pos}
-              isMobileView={isMobileView}
+              isMobile={isMobile}
+              prefersReducedMotion={prefersReducedMotion}
             />
           );
         })}
       </div>
-    </>
+    </div>
   );
 }
 
-// Static connection lines removed to clear background circuit elements
+const ProjectLightVolume = memo(function ProjectLightVolume({ focusVal, pos, isMobile, prefersReducedMotion }) {
+  const { lightOpacityBase, lightOpacityMultiplier, lightScaleBase, lightScaleMultiplier, lightSize } = PROJECT_BACKGROUND;
+  const opacity_volume = useTransform(focusVal, (f) => lightOpacityBase + f * lightOpacityMultiplier);
+  const scale_volume = useTransform(focusVal, (f) => lightScaleBase + f * lightScaleMultiplier);
 
-const ProjectLightVolume = memo(function ProjectLightVolume({ focusVal, pos, isMobileView }) {
-  const opacity_volume = useTransform(focusVal, (f) => 0.005 + f * 0.015);
-  const scale_volume = useTransform(focusVal, (f) => 0.9 + f * 0.15);
-
-  const size = isMobileView ? 280 : 520;
+  const size = lightSize[isMobile ? "mobile" : "desktop"];
   const left = pos.centerX - size / 2;
   const top = pos.centerY - size / 2;
 
   return (
     <motion.div
-      className="absolute rounded-full pointer-events-none blur-[120px] will-change-transform"
+      className="projects-light-volume absolute rounded-full pointer-events-none blur-[120px]"
       style={{
         left,
         top,
         width: `${size}px`,
         height: `${size}px`,
         background: `radial-gradient(circle, color-mix(in srgb, var(--accent) 14%, transparent) 0%, transparent 70%)`,
-        opacity: opacity_volume,
-        scale: scale_volume,
+        opacity: prefersReducedMotion ? lightOpacityBase : opacity_volume,
+        scale: prefersReducedMotion ? lightScaleBase : scale_volume,
       }}
     />
   );

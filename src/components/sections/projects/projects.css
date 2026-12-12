@@ -1,0 +1,134 @@
+#projects {
+  contain: layout style;
+}
+
+#projects .projects-background {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  contain: layout style paint;
+  /* Give the contained grain the same page color it blended with before containment. */
+  background-color: var(--bg);
+}
+
+/* ProjectMedia supplies an inline hint. Its hover transition can promote itself as needed. */
+#projects #projects-timeline img {
+  will-change: auto !important;
+}
+
+/* Match desktop screenshot sampling while an awakened card can be displayed. */
+#projects.projects-motion-active [data-project-awake] [class~="group/card"] img {
+  transform: translateZ(0);
+}
+
+#projects [role="tablist"] > [aria-hidden="true"] {
+  will-change: auto;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #projects.projects-lights-moving :is(.projects-light-volume, .projects-energy-glow) {
+    will-change: transform;
+  }
+}
+
+/* The final desktop branch previously supplied the shared -16 endpoint. */
+@keyframes projects-branch-flow {
+  to {
+    stroke-dashoffset: -16;
+  }
+}
+
+#projects .projects-branch-guide {
+  opacity: 0.2;
+}
+
+#projects .projects-branch-signal {
+  stroke-dasharray: 6 10;
+  animation: projects-branch-flow 1.5s linear infinite;
+  stroke-width: 2.2px;
+  filter: drop-shadow(0 0 2px var(--accent));
+}
+
+#projects .projects-branch-endpoint {
+  r: 1.5px;
+  opacity: 0.9;
+  filter: drop-shadow(0 0 3px var(--accent));
+}
+
+@keyframes projects-node-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes projects-node-breathe-core {
+  0%, 100% {
+    opacity: 0.25;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.7;
+    transform: scale(1.3);
+  }
+}
+
+@keyframes projects-node-breathe-pin {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.03);
+  }
+}
+
+#projects .projects-node-ring-spin {
+  animation: projects-node-spin 22s linear infinite;
+}
+
+#projects .projects-node-core-breathe {
+  animation: projects-node-breathe-core 3.5s ease-in-out infinite;
+}
+
+#projects .projects-node-pin-breathe {
+  animation: projects-node-breathe-pin 3.5s ease-in-out infinite;
+}
+
+#projects .projects-branch-signal,
+#projects .projects-featured-ping,
+#projects:not(.projects-motion-active) .projects-node-ring-spin,
+#projects:not(.projects-motion-active) .projects-node-core-breathe,
+#projects:not(.projects-motion-active) .projects-node-pin-breathe,
+#projects .projects-node-paused .projects-node-ring-spin,
+#projects .projects-node-paused .projects-node-core-breathe,
+#projects .projects-node-paused .projects-node-pin-breathe {
+  animation-play-state: paused;
+}
+
+#projects.projects-motion-active [data-project-awake] :is(.projects-branch-signal, .projects-featured-ping) {
+  animation-play-state: running;
+}
+
+#projects .projects-card-reveal[data-focus-awakened] {
+  opacity: 1 !important;
+  transform: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #projects .projects-branch-signal,
+  #projects .projects-node-ring-spin,
+  #projects .projects-node-core-breathe,
+  #projects .projects-node-pin-breathe {
+    animation: none !important;
+  }
+
+  #projects .projects-branch-signal {
+    stroke-dasharray: none;
+  }
+
+  #projects .projects-card-reveal,
+  #projects .projects-branch-reveal {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}

@@ -1,6 +1,7 @@
-import { useEffect, useState, useRef } from 'react'
+import { useEffect, useState } from 'react'
 import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
+import { resolveElementById } from '@/utils/navigation'
 
 gsap.registerPlugin(ScrollTrigger)
 
@@ -18,44 +19,39 @@ gsap.registerPlugin(ScrollTrigger)
  */
 export function useScrollTrigger(sectionIds) {
   const [activeSection, setActiveSection] = useState(sectionIds[0])
-  const triggersRef = useRef([])
 
   useEffect(() => {
-    // Tear down any existing triggers before creating new ones
-    triggersRef.current.forEach((trigger) => trigger.kill())
-    triggersRef.current = []
+    const triggers = []
+    const mountedEntries = sectionIds
+      .map(id => ({ id, el: resolveElementById(id) }))
+      .filter(entry => Boolean(entry.el))
 
-    sectionIds.forEach((id, index) => {
-      const section = document.getElementById(id)
-      if (!section) return
-
+    mountedEntries.forEach(({ id, el }, index) => {
+      const next = mountedEntries[index + 1]
+      const previous = mountedEntries[index - 1]
       const trigger = ScrollTrigger.create({
-        trigger: section,
+        trigger: el,
         start: 'top center',
         end: 'bottom center',
         onEnter: () => setActiveSection(id),
         onEnterBack: () => setActiveSection(id),
         onLeave: () => {
-          if (index < sectionIds.length - 1) {
-            setActiveSection(sectionIds[index + 1])
-          }
+          if (next) setActiveSection(next.id)
         },
         onLeaveBack: () => {
-          if (index > 0) {
-            setActiveSection(sectionIds[index - 1])
-          }
+          if (previous) setActiveSection(previous.id)
         },
       })
 
-      triggersRef.current.push(trigger)
+      triggers.push(trigger)
     })
 
     ScrollTrigger.refresh()
 
     return () => {
-      triggersRef.current.forEach((trigger) => trigger.kill())
+      triggers.forEach(trigger => trigger.kill())
     }
   }, [sectionIds])
 
-  return activeSection
+  return sectionIds.includes(activeSection) ? activeSection : sectionIds[0]
 }
