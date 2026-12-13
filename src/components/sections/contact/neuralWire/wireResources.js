@@ -198,12 +198,11 @@ function useAsyncGeometry(key, cache, build, reconstruct) {
   return entry?.data
 }
 
-/** Only baked palette values affect the draw buffers. Opacity and glow stay uniforms. */
-export function useSideWireData(side, config, theme) {
-  const { primaryWire, secondaryWire, connectionNode, highlightNode, ribbonAuraScale } = theme
+/** Palette values update via shader uniforms; only geometry params trigger a worker build. */
+export function useSideWireData(side, config) {
   const key = JSON.stringify({
     ...JSON.parse(getGeometryCacheKey(side, config)),
-    theme: { primaryWire, secondaryWire, connectionNode, highlightNode, ribbonAuraScale },
+    mergedOnly: true,
   })
   return useAsyncGeometry(key, wireCache, buildSideWireAsync, reconstructSideWireData)
 }

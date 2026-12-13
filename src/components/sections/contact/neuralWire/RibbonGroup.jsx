@@ -6,21 +6,19 @@ import { BeadedStreams } from './BeadedStreams'
 import { NeuralNetworkField } from './NeuralNetworkField'
 import { NetworkParticles } from './NetworkParticles'
 
-const SHOW_NEURAL_NETWORK = true
-
 /**
  * A single ribbon group with responsive layout, transform & positioning.
  */
 export const RibbonGroup = memo(function RibbonGroup({ ribbon, viewportWidth, canvasWidth, baseThemeConfig }) {
-  const wireData = useSideWireData(ribbon.side, ribbon, baseThemeConfig)
+  const wireData = useSideWireData(ribbon.side, ribbon)
   const layout = useMemo(
     () => calculateRibbonLayout(viewportWidth, canvasWidth, ribbon),
     [viewportWidth, canvasWidth, ribbon]
   )
   const themeConfig = useMemo(() => ({
     ...baseThemeConfig,
-    glowIntensity: (baseThemeConfig.glowIntensity ?? 1.0) * (ribbon.glowIntensity ?? 1.0),
-    wireOpacity: (baseThemeConfig.wireOpacity ?? 0.94) * (ribbon.wireOpacity ?? 1.0),
+    glowIntensity: (baseThemeConfig.glowIntensity ?? 0.72) * (ribbon.glowIntensity ?? 1.0),
+    wireOpacity: (baseThemeConfig.wireOpacity ?? 0.78) * (ribbon.wireOpacity ?? 1.0),
   }), [baseThemeConfig, ribbon])
   const isLeft = ribbon.side === 'left'
 
@@ -59,18 +57,15 @@ export const RibbonGroup = memo(function RibbonGroup({ ribbon, viewportWidth, ca
         themeConfig={themeConfig}
         nodeScale={layout.nodeScale}
       />
-      {SHOW_NEURAL_NETWORK && (
-        <NeuralNetworkField
-          themeConfig={themeConfig}
-          baseGlowIntensity={baseThemeConfig.glowIntensity ?? 1.0}
-          nodeScale={layout.nodeScale}
-          innerFade={ribbon.innerFade ?? 0.04}
-          side={ribbon.side}
-        />
-      )}
+      <NeuralNetworkField
+        themeConfig={themeConfig}
+        baseGlowIntensity={baseThemeConfig.glowIntensity ?? 0.72}
+        nodeScale={layout.nodeScale}
+        innerFade={ribbon.innerFade ?? 0.04}
+        side={ribbon.side}
+      />
       <NetworkParticles
         stardustGeo={wireData?.stardustGeo}
-        bokehGeo={wireData?.bokehGeo}
         themeConfig={themeConfig}
       />
     </group>

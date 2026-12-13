@@ -11,7 +11,7 @@
   user-select: none;
 }
 
-#contact :is(.contact-foundation, .contact-wash, .contact-vignette, .contact-globe-shadow, .contact-globe-dust) {
+#contact :is(.contact-foundation, .contact-wash, .contact-vignette, .contact-globe-shadow) {
   position: absolute;
   inset: 0;
 }
@@ -77,74 +77,6 @@
   z-index: -1;
   background: radial-gradient(circle, var(--accent) 0%, transparent 70%);
   opacity: 0.08;
-}
-
-/* Fixed dust clusters, in the same order as the original radial gradients. */
-#contact .contact-globe-dust {
-  background-image:
-    radial-gradient(circle at 16.55% 53.00%, rgb(224 230 255 / 10%), transparent 0.85px),
-    radial-gradient(circle at 13.02% 55.66%, rgb(224 230 255 / 24%), transparent 1.48px),
-    radial-gradient(circle at 15.30% 47.94%, rgb(224 230 255 / 16%), transparent 1.12px),
-    radial-gradient(circle at 17.50% 57.77%, rgb(224 230 255 / 30%), transparent 1.75px),
-    radial-gradient(circle at 10.42% 51.81%, rgb(224 230 255 / 22%), transparent 1.39px),
-    radial-gradient(circle at 19.34% 48.96%, rgb(224 230 255 / 14%), transparent 1.03px),
-    radial-gradient(circle at 13.55% 60.91%, rgb(224 230 255 / 28%), transparent 1.66px),
-    radial-gradient(circle at 19.00% 62.24%, rgb(224 230 255 / 16%), transparent 1.12px),
-    radial-gradient(circle at 15.71% 61.10%, rgb(224 230 255 / 30%), transparent 1.75px),
-    radial-gradient(circle at 20.11% 58.02%, rgb(224 230 255 / 22%), transparent 1.39px),
-    radial-gradient(circle at 17.80% 66.04%, rgb(224 230 255 / 14%), transparent 1.03px),
-    radial-gradient(circle at 15.49% 56.57%, rgb(224 230 255 / 28%), transparent 1.66px),
-    radial-gradient(circle at 22.33% 61.91%, rgb(224 230 255 / 20%), transparent 1.30px),
-    radial-gradient(circle at 14.07% 64.88%, rgb(224 230 255 / 12%), transparent 0.94px),
-    radial-gradient(circle at 19.17% 53.80%, rgb(224 230 255 / 26%), transparent 1.57px),
-    radial-gradient(circle at 20.66% 67.87%, rgb(224 230 255 / 18%), transparent 1.21px),
-    radial-gradient(circle at 22.21% 71.20%, rgb(224 230 255 / 22%), transparent 1.39px),
-    radial-gradient(circle at 20.12% 68.68%, rgb(224 230 255 / 14%), transparent 1.03px),
-    radial-gradient(circle at 25.11% 69.83%, rgb(224 230 255 / 28%), transparent 1.66px),
-    radial-gradient(circle at 19.45% 72.32%, rgb(224 230 255 / 20%), transparent 1.30px),
-    radial-gradient(circle at 22.10% 66.35%, rgb(224 230 255 / 12%), transparent 0.94px),
-    radial-gradient(circle at 25.04% 73.04%, rgb(224 230 255 / 26%), transparent 1.57px),
-    radial-gradient(circle at 17.01% 69.51%, rgb(224 230 255 / 18%), transparent 1.21px),
-    radial-gradient(circle at 26.36% 67.23%, rgb(224 230 255 / 10%), transparent 0.85px),
-    radial-gradient(circle at 20.86% 74.91%, rgb(224 230 255 / 24%), transparent 1.48px),
-    radial-gradient(circle at 18.87% 65.46%, rgb(224 230 255 / 16%), transparent 1.12px),
-    radial-gradient(circle at 28.12% 71.58%, rgb(224 230 255 / 30%), transparent 1.75px),
-    radial-gradient(circle at 16.00% 72.56%, rgb(224 230 255 / 22%), transparent 1.39px),
-    radial-gradient(circle at 24.55% 64.34%, rgb(224 230 255 / 14%), transparent 1.03px),
-    radial-gradient(circle at 32.16% 78.70%, rgb(224 230 255 / 28%), transparent 1.66px),
-    radial-gradient(circle at 32.50% 76.60%, rgb(224 230 255 / 20%), transparent 1.30px),
-    radial-gradient(circle at 35.83% 79.11%, rgb(224 230 255 / 12%), transparent 0.94px),
-    radial-gradient(circle at 28.82% 78.21%, rgb(224 230 255 / 26%), transparent 1.57px),
-    radial-gradient(circle at 36.19% 76.17%, rgb(224 230 255 / 18%), transparent 1.21px),
-    radial-gradient(circle at 33.04% 80.72%, rgb(224 230 255 / 10%), transparent 0.85px),
-    radial-gradient(circle at 29.10% 75.83%, rgb(224 230 255 / 24%), transparent 1.48px),
-    radial-gradient(circle at 39.13% 78.25%, rgb(224 230 255 / 16%), transparent 1.12px),
-    radial-gradient(circle at 27.83% 80.08%, rgb(224 230 255 / 30%), transparent 1.75px),
-    radial-gradient(circle at 34.16% 74.47%, rgb(224 230 255 / 22%), transparent 1.39px),
-    radial-gradient(circle at 36.95% 81.16%, rgb(224 230 255 / 14%), transparent 1.03px),
-    radial-gradient(circle at 25.63% 77.01%, rgb(224 230 255 / 28%), transparent 1.66px),
-    radial-gradient(circle at 40.02% 76.08%, rgb(224 230 255 / 20%), transparent 1.30px),
-    radial-gradient(circle at 30.23% 82.02%, rgb(224 230 255 / 12%), transparent 0.94px),
-    radial-gradient(circle at 29.68% 73.92%, rgb(224 230 255 / 26%), transparent 1.57px),
-    radial-gradient(circle at 43.10% 81.36%, rgb(224 230 255 / 12%), transparent 0.94px),
-    radial-gradient(circle at 46.74% 79.19%, rgb(224 230 255 / 26%), transparent 1.57px),
-    radial-gradient(circle at 45.95% 83.65%, rgb(224 230 255 / 18%), transparent 1.21px),
-    radial-gradient(circle at 40.70% 79.15%, rgb(224 230 255 / 10%), transparent 0.85px),
-    radial-gradient(circle at 50.93% 80.54%, rgb(224 230 255 / 24%), transparent 1.48px),
-    radial-gradient(circle at 40.73% 84.07%, rgb(224 230 255 / 16%), transparent 1.12px),
-    radial-gradient(circle at 62.26% 21.51%, rgb(224 230 255 / 18%), transparent 1.21px),
-    radial-gradient(circle at 67.11% 21.30%, rgb(224 230 255 / 10%), transparent 0.85px),
-    radial-gradient(circle at 61.98% 24.43%, rgb(224 230 255 / 24%), transparent 1.48px),
-    radial-gradient(circle at 62.78% 18.84%, rgb(224 230 255 / 16%), transparent 1.12px),
-    radial-gradient(circle at 68.75% 24.04%, rgb(224 230 255 / 30%), transparent 1.75px),
-    radial-gradient(circle at 71.43% 24.81%, rgb(224 230 255 / 24%), transparent 1.48px),
-    radial-gradient(circle at 74.09% 26.84%, rgb(224 230 255 / 16%), transparent 1.12px),
-    radial-gradient(circle at 69.28% 27.06%, rgb(224 230 255 / 30%), transparent 1.75px),
-    radial-gradient(circle at 73.54% 22.87%, rgb(224 230 255 / 22%), transparent 1.39px),
-    radial-gradient(circle at 73.07% 29.82%, rgb(224 230 255 / 14%), transparent 1.03px),
-    radial-gradient(circle at 68.33% 23.70%, rgb(224 230 255 / 28%), transparent 1.66px),
-    radial-gradient(circle at 76.60% 25.10%, rgb(224 230 255 / 20%), transparent 1.30px),
-    radial-gradient(circle at 69.00% 30.12%, rgb(224 230 255 / 12%), transparent 0.94px);
 }
 
 /* The loading strip occupies the empty square without reserving a second row. */

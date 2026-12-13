@@ -1,9 +1,13 @@
 import * as THREE from 'three'
-import { SCENE_CONFIG, createPRNG } from './globeConfig'
+import { SCENE_CONFIG } from './globeConfig'
 import { FresnelGlowMaterial, RingGlowMaterial } from './globeShaders'
 import { applyRingThemeUniforms, computeRingThemeUniforms } from './globeTheme'
 
 const GLASS_CORE_TINT = 0.16
+const _primaryCol = new THREE.Color()
+const _secondaryCol = new THREE.Color()
+const _liftCol = new THREE.Color()
+const _obsidianBase = new THREE.Color('#090a13')
 
 // Extract unique undirected triangle edges into a position-only LineSegments geometry
 function createUniqueWireframeGeometry(sourceGeom, expectedSegments) {
@@ -114,24 +118,6 @@ function createRingMaterial(passMode) {
   return mat
 }
 
-function createParticleGeometry() {
-  const random = createPRNG(SCENE_CONFIG.particles.seed)
-  const { count, minRadius, spread } = SCENE_CONFIG.particles
-  const pos = new Float32Array(count * 3)
-  for (let i = 0; i < count; i++) {
-    const u = random(), v = random()
-    const theta = u * 2.0 * Math.PI
-    const phi = Math.acos(2.0 * v - 1.0)
-    const r = minRadius + random() * spread
-    pos[i * 3] = r * Math.sin(phi) * Math.cos(theta)
-    pos[i * 3 + 1] = r * Math.sin(phi) * Math.sin(theta)
-    pos[i * 3 + 2] = r * Math.cos(phi)
-  }
-  const geom = new THREE.BufferGeometry()
-  geom.setAttribute('position', new THREE.BufferAttribute(pos, 3))
-  return geom
-}
-
 /**
  * Allocate one scene's resources. The three rings borrow the same torus and passes.
  * @param {object} initialTheme Resolved globe palette, including luminance compensation.
@@ -151,7 +137,7 @@ export function createGlobeResources(initialTheme) {
     geometries.halo = new THREE.SphereGeometry(globe.haloRadius, 32, 32)
     geometries.halo.deleteAttribute('uv')
     geometries.sharedRing = new THREE.TorusGeometry(orbit.radius, 0.0346, 32, 256)
-    geometries.microParticles = createParticleGeometry()
+    geometries.sharedRing.deleteAttribute('uv')
 
     materials.glass = new THREE.MeshStandardMaterial({
       roughness: 0.40,
@@ -176,14 +162,6 @@ export function createGlobeResources(initialTheme) {
     materials.halo.blending = THREE.AdditiveBlending
     materials.ringBack = createRingMaterial(0.0)
     materials.ringFront = createRingMaterial(1.0)
-    materials.microParticles = new THREE.PointsMaterial({
-      size: 0.022,
-      transparent: true,
-      opacity: 0.24,
-      sizeAttenuation: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    })
 
     syncGlobeResourceTheme(resources, initialTheme)
     return resources
@@ -197,61 +175,51 @@ export function createGlobeResources(initialTheme) {
 export function syncGlobeResourceTheme(resources, themePalette) {
   if (resources.disposed) return
   const { materials } = resources
-  const primaryCol = new THREE.Color(themePalette.primary)
-  const secondaryCol = new THREE.Color(themePalette.secondary)
-  const isViolet = themePalette.key === 'midnight-violet'
+  _primaryCol.set(themePalette.primary)
+  _secondaryCol.set(themePalette.secondary)
 
   // 1. Cosmic Obsidian Glass Core - theme undertone on dark obsidian with luminance compensation
   materials.glass.color
-    .copy(primaryCol)
+    .copy(_primaryCol)
     .multiplyScalar(GLASS_CORE_TINT * themePalette.lumComp)
-    .add(new THREE.Color('#090a13'))
+    .add(_obsidianBase)
   materials.glass.emissive.setHex(0x000000)
 
   // 2. Secondary Depth Network
   materials.innerWire.color
-    .copy(secondaryCol)
+    .copy(_secondaryCol)
     .multiplyScalar(0.70)
-    .lerp(primaryCol, 0.30)
-  if (isViolet) {
-    materials.innerWire.color.lerp(new THREE.Color('#a5b4fc'), 0.18)
+    .lerp(_primaryCol, 0.30)
+  if (themePalette.innerWireLiftColor && themePalette.innerWireLiftWeight > 0) {
+    materials.innerWire.color.lerp(_liftCol.set(themePalette.innerWireLiftColor), themePalette.innerWireLiftWeight)
   }
 
-  // 3. Primary Outer Geodesic Network (crisp cool-lavender lift on violet only)
-  materials.outerWire.color.copy(primaryCol)
-  if (isViolet) {
-    materials.outerWire.color.lerp(new THREE.Color('#ddd6fe'), 0.28)
+  // 3. Primary Outer Geodesic Network
+  materials.outerWire.color.copy(_primaryCol)
+  if (themePalette.outerWireLiftColor && themePalette.outerWireLiftWeight > 0) {
+    materials.outerWire.color.lerp(_liftCol.set(themePalette.outerWireLiftColor), themePalette.outerWireLiftWeight)
   }
-  const outerWireAlpha = isViolet
-    ? SCENE_CONFIG.globe.wireframeOpacity * 1.15
-    : SCENE_CONFIG.globe.wireframeOpacity * Math.min(1.2, Math.max(0.85, themePalette.lumComp))
-  materials.outerWire.opacity = toSinglePassLineOpacity(outerWireAlpha)
+  const outerWireScale = themePalette.outerWireAlphaScale ?? Math.min(1.2, Math.max(0.85, themePalette.lumComp))
+  materials.outerWire.opacity = toSinglePassLineOpacity(SCENE_CONFIG.globe.wireframeOpacity * outerWireScale)
 
   // 4. Constellation Stars (delicate nodes with restrained luminous theme tint)
   materials.points.color
-    .copy(primaryCol)
-    .lerp(new THREE.Color(isViolet ? '#eef2ff' : '#ffffff'), isViolet ? 0.38 : 0.22)
+    .copy(_primaryCol)
+    .lerp(_liftCol.set(themePalette.pointsTintColor ?? '#ffffff'), themePalette.pointsTintWeight ?? 0.22)
   materials.points.opacity = SCENE_CONFIG.globe.pointsOpacity
 
-  // 5. Atmospheric Rim Halo (prevent muddy suppression on violet only)
-  const haloCol = isViolet ? primaryCol.clone().lerp(new THREE.Color('#c7d2fe'), 0.22) : primaryCol
-  materials.halo.uniforms.color.value.copy(haloCol)
-  if (materials.halo.color) {
-    materials.halo.color.copy(haloCol)
+  // 5. Atmospheric Rim Halo
+  const haloCol = materials.halo.uniforms.color.value.copy(_primaryCol)
+  if (themePalette.haloLiftColor && themePalette.haloLiftWeight > 0) {
+    haloCol.lerp(_liftCol.set(themePalette.haloLiftColor), themePalette.haloLiftWeight)
   }
-  materials.halo.uniforms.glowIntensity.value = isViolet
-    ? SCENE_CONFIG.globe.glowIntensity * 1.04
-    : SCENE_CONFIG.globe.glowIntensity * themePalette.lumComp
+  const haloScale = themePalette.haloIntensityScale ?? themePalette.lumComp
+  materials.halo.uniforms.glowIntensity.value = SCENE_CONFIG.globe.glowIntensity * haloScale
 
   // 6. Orbital Rings (100% consistent theme accent across all 3 rings in both depth passes)
-  const ringUniforms = computeRingThemeUniforms(primaryCol)
+  const ringUniforms = computeRingThemeUniforms(_primaryCol)
   applyRingThemeUniforms(materials.ringBack, ringUniforms)
   applyRingThemeUniforms(materials.ringFront, ringUniforms)
-
-  // 7. Floating MicroParticles
-  materials.microParticles.color
-    .copy(secondaryCol)
-    .lerp(new THREE.Color('#ffffff'), 0.15)
 }
 
 /**

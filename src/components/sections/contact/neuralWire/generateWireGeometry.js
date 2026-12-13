@@ -1684,7 +1684,7 @@ function buildWireLayers(math, side, config = {}) {
 
 /**
  * Merges multiple line buffer geometries into a single indexed LineSegments BufferGeometry
- * with baked per-vertex color and alpha multiplier attributes.
+ * with static color-slot and pre-aura alpha attributes for uniform-driven theme updates.
  * Under AdditiveBlending and depthWrite: false, rendering in a single draw call
  * is mathematically identical to rendering separate LineSegments draw calls.
  */
@@ -1705,20 +1705,19 @@ function mergeWirePathLayers(math, layers) {
   const uArr = new Float32Array(totalVerts)
   const alphaArr = new Float32Array(totalVerts)
   const useGlowArr = new Float32Array(totalVerts)
-  const colArr = new Float32Array(totalVerts * 3)
+  const slotArr = new Float32Array(totalVerts)
   const flowCosArr = new Float32Array(totalVerts * 3)
   const flowSinArr = new Float32Array(totalVerts * 3)
   const flowInvRzArr = new Float32Array(totalVerts)
   const IndexArray = totalVerts > 65535 ? Uint32Array : Uint16Array
   const indexArr = new IndexArray(totalIndices)
 
-  let tipEnergyBase = 0
-  let tipEnergyGlow = 0
+  const tipAlphaBySlot = new Array(7).fill(0)
   let offset = 0
   let indexOffset = 0
 
   for (let l = 0; l < layers.length; l++) {
-    const { geo, defaultColor, alphaMultiplier, silkPalette, scaleByGlow = false } = layers[l]
+    const { geo, defaultSlot = 2, alphaMultiplier, silkPaletteSlots = false, scaleByGlow = false } = layers[l]
     if (!geo || !geo.attributes.position) continue
 
     const count = geo.attributes.position.count
@@ -1746,44 +1745,24 @@ function mergeWirePathLayers(math, layers) {
       }
     }
 
-    const cr = defaultColor.r, cg = defaultColor.g, cb = defaultColor.b
-
     for (let i = 0; i < count; i++) {
       const idx = offset + i
       const i3 = i * 3
-      const idx3 = idx * 3
 
       const aVal = (alpha ? alpha[i] : 1) * alphaMultiplier
       alphaArr[idx] = aVal
       useGlowArr[idx] = scaleByGlow ? 1.0 : 0.0
 
-      let outR = cr
-      let outG = cg
-      let outB = cb
-      if (col) {
-        if (silkPalette) {
-          const r = col[i3]
-          const g = col[i3 + 1]
-          const mapped = (r > 0.25 && g < 0.35)
-            ? silkPalette.secondary
-            : (g > 0.6 ? silkPalette.bright : silkPalette.primary)
-          outR = mapped.r
-          outG = mapped.g
-          outB = mapped.b
-        } else {
-          outR = col[i3]
-          outG = col[i3 + 1]
-          outB = col[i3 + 2]
-        }
+      let slot = defaultSlot
+      if (col && silkPaletteSlots) {
+        const r = col[i3]
+        const g = col[i3 + 1]
+        slot = (r > 0.25 && g < 0.35) ? 0 : (g > 0.6 ? 1 : 2)
       }
-      colArr[idx3] = outR
-      colArr[idx3 + 1] = outG
-      colArr[idx3 + 2] = outB
+      slotArr[idx] = slot
 
       if (u && u[i] === 0 && (isIndexed || i % 2 === 0)) {
-        const energy = aVal * Math.max(outR, outG, outB)
-        if (scaleByGlow) tipEnergyGlow += energy
-        else tipEnergyBase += energy
+        tipAlphaBySlot[slot] += aVal
       }
     }
 
@@ -1804,13 +1783,12 @@ function mergeWirePathLayers(math, layers) {
   }
 
   const merged = new GeometryBuffers(math)
-  merged.userData.tipEnergyBase = tipEnergyBase
-  merged.userData.tipEnergyGlow = tipEnergyGlow
+  merged.userData.tipAlphaBySlot = tipAlphaBySlot
   merged.setAttribute('position', new math.BufferAttribute(posArr, 3))
   merged.setAttribute('aU', new math.BufferAttribute(uArr, 1))
   merged.setAttribute('aAlpha', new math.BufferAttribute(alphaArr, 1))
   merged.setAttribute('aUseGlow', new math.BufferAttribute(useGlowArr, 1))
-  merged.setAttribute('color', new math.BufferAttribute(colArr, 3))
+  merged.setAttribute('aColorSlot', new math.BufferAttribute(slotArr, 1))
   merged.setAttribute('aFlowCos', new math.BufferAttribute(flowCosArr, 3))
   merged.setAttribute('aFlowSin', new math.BufferAttribute(flowSinArr, 3))
   merged.setAttribute('aFlowInvRadiusZ', new math.BufferAttribute(flowInvRzArr, 1))
@@ -1819,41 +1797,33 @@ function mergeWirePathLayers(math, layers) {
   return merged
 }
 
-function mergeColoredLayers(math, data, theme) {
+function mergeColoredLayers(math, data) {
   const { subFilamentsGeo, primaryHaloGeo, depthGeo, secondaryGeo, primaryCoreGeo } = data
-  const primaryColor = new math.Color(theme.primaryWire || '#0048ff')
-  const secondaryColor = new math.Color(theme.secondaryWire || theme.primaryWire || '#6366f1')
-  const connectionColor = new math.Color(theme.connectionNode || theme.primaryWire || '#30d5ff')
-  const highlightColor = new math.Color(theme.highlightNode || '#e0ffff')
-  const auraScale = theme.ribbonAuraScale ?? 0.68
-  const sfColor = primaryColor.clone().multiplyScalar(0.82)
-  const haloColor = primaryColor.clone().multiplyScalar(0.55)
-  const coreColor = highlightColor.clone().lerp(primaryColor, 0.35)
-  const secondaryAuraColor = secondaryColor.clone().lerp(primaryColor, 0.25).multiplyScalar(0.55)
-  const secondaryCoreColor = highlightColor.clone().lerp(secondaryColor.clone().lerp(primaryColor, 0.25), 0.35)
-  const silkPalette = {
-    primary: sfColor,
-    bright: connectionColor.clone().multiplyScalar(0.88),
-    secondary: secondaryColor.clone().multiplyScalar(0.84),
-  }
   return mergeWirePathLayers(math, [
     // 1. Companion silk strands, kept below the primary cores
-    { geo: subFilamentsGeo, defaultColor: sfColor, alphaMultiplier: 0.78, silkPalette, scaleByGlow: true },
+    { geo: subFilamentsGeo, alphaMultiplier: 0.78, silkPaletteSlots: true, scaleByGlow: true },
     // 2. Hero 0, 1, 3: 6-Pass Primary Aura (alpha mult: 0.32 * auraScale * glow via uGlowIntensity)
-    { geo: primaryHaloGeo, defaultColor: haloColor, alphaMultiplier: 0.32 * auraScale, scaleByGlow: true },
+    { geo: primaryHaloGeo, defaultSlot: 3, alphaMultiplier: 0.32, scaleByGlow: true },
     // 3. Hero 2: 6-Pass Secondary Accent Aura (alpha mult: 0.42 * auraScale * glow via uGlowIntensity)
-    { geo: depthGeo, defaultColor: secondaryAuraColor, alphaMultiplier: 0.42 * auraScale, scaleByGlow: true },
+    { geo: depthGeo, defaultSlot: 4, alphaMultiplier: 0.42, scaleByGlow: true },
     // 4. Hero 2: Secondary Accent Energy Core (alpha mult: 0.95)
-    { geo: secondaryGeo, defaultColor: secondaryCoreColor, alphaMultiplier: 0.95, scaleByGlow: false },
+    { geo: secondaryGeo, defaultSlot: 5, alphaMultiplier: 0.95, scaleByGlow: false },
     // 5. Hero 0, 1, 3: Crisp Energy Core (alpha mult: 0.95)
-    { geo: primaryCoreGeo, defaultColor: coreColor, alphaMultiplier: 0.95, scaleByGlow: false },
+    { geo: primaryCoreGeo, defaultSlot: 6, alphaMultiplier: 0.95, scaleByGlow: false },
   ])
 }
 
-/** Build each unique layer once. The scene also requests a palette-baked draw layer. */
-export function generateSideWireBuffers({ side, config, theme }, math) {
+/** Build each unique layer once. Runtime worker builds omit unrendered pre-merge line buffers. */
+export function generateSideWireBuffers({ side, config, mergedOnly = false }, math) {
   const layers = buildWireLayers(math, side, config)
-  if (theme) layers.mergedLineGeo = mergeColoredLayers(math, layers, theme)
+  if (mergedOnly) {
+    return describeSideWireData({
+      mergedLineGeo: mergeColoredLayers(math, layers),
+      beadedStreamsGeo: layers.beadedStreamsGeo,
+      stardustGeo: layers.stardustGeo,
+      graph: layers.graph,
+    })
+  }
   return describeSideWireData(layers)
 }
 

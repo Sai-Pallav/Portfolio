@@ -130,11 +130,9 @@ export function seekNeuralAnimationTime(time) {
 // Motion vectors encode the parent's harmonic, never the companion offset.
 // Transform these vectors without translation when baking a world-space mesh.
 export const TRAVEL_DEFORMATION_GLSL = `
-  attribute vec4 aRelativeCoord;
   attribute vec3 aFlowCos;
   attribute vec3 aFlowSin;
   attribute float aFlowInvRadiusZ;
-  uniform float uTime;
   uniform vec2 uFlowTrig;
 
   const float FLOW_OMEGA = ${FLOW_OMEGA};

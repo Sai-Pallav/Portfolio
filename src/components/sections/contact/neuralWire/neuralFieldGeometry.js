@@ -79,7 +79,7 @@ function getRibbonMatrix(math, ribbon, layout) {
 }
 
 function buildWing(math, side, geometryInput, transformInput, projection, ribbonLayout) {
-  const { viewport, canvasWidth, canvasHeight, camera, isViolet } = projection
+  const { viewport, canvasWidth, canvasHeight, camera } = projection
   const transform = JSON.parse(transformInput)
   const config = { ...JSON.parse(geometryInput), ...transform }
   const started = performance.now()
@@ -99,7 +99,7 @@ function buildWing(math, side, geometryInput, transformInput, projection, ribbon
     .multiply(camera.matrixWorldInverse)
     .multiply(model)
   const signalViewport = { projection: clipProjection, width: canvasWidth, height: canvasHeight, wanderPx }
-  const field = generateRefinedNeuralBuffers(math, side, H_VAL, config, aspect, xScale, isViolet, wanderProjection, signalViewport)
+  const field = generateRefinedNeuralBuffers(math, side, H_VAL, config, aspect, xScale, wanderProjection, signalViewport)
   return { field, transform, wanderPx, dt: performance.now() - started }
 }
 
@@ -238,7 +238,7 @@ function mergeFields(math, leftFieldData, rightFieldData, projection, linkSides,
 
 /** Snapshot both camera matrices at full precision. No camera, renderer or store crosses threads. */
 export function getNeuralGeometryKey(leftConfig, rightConfig, linkSides, projection) {
-  const { camera, viewport, canvasWidth, canvasHeight, isViolet } = projection
+  const { camera, viewport, canvasWidth, canvasHeight } = projection
   const left = [buildNeuralGeometryInput(leftConfig), buildNeuralTransformInput(leftConfig)]
   const right = [buildNeuralGeometryInput(rightConfig), buildNeuralTransformInput(rightConfig)]
   const layout = ([, transform]) => calculateRibbonLayout(viewport.width, canvasWidth, JSON.parse(transform))
@@ -250,7 +250,7 @@ export function getNeuralGeometryKey(leftConfig, rightConfig, linkSides, project
     layoutRight: layout(right),
     projection: {
       viewport: { width: viewport.width, height: viewport.height },
-      canvasWidth, canvasHeight, isViolet,
+      canvasWidth, canvasHeight,
       camera: {
         projectionMatrix: { elements: camera.projectionMatrix.elements },
         matrixWorldInverse: { elements: camera.matrixWorldInverse.elements },

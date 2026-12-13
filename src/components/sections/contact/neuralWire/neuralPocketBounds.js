@@ -1175,7 +1175,7 @@ class EdgeGrid2D {
  * Validates that a 3D cylindrical chord (A -> B) stays strictly inside the circular
  * tapered funnel volume sqrt(y0^2 + z0^2) <= R(u) at midpoints 0.25, 0.50, 0.75.
  */
-function segmentInsideFunnel(a, b, lut, marginFraction = 0.004, violetPolish = false) {
+function segmentInsideFunnel(a, b, lut, marginFraction = 0.004) {
   const du = b.u - a.u
   const dy0 = b.y0 - a.y0
   const dz0 = b.z0 - a.z0
@@ -1183,7 +1183,7 @@ function segmentInsideFunnel(a, b, lut, marginFraction = 0.004, violetPolish = f
     const frac = s * 0.25
     const bLoc = lut.getFunnelBounds(a.u + frac * du)
     const rad = 0.5 * bLoc.funnelHeight
-    const baseMargin = violetPolish ? Math.min(0.0008, 0.15 * rad) : 0.0008
+    const baseMargin = Math.min(0.0008, 0.15 * rad)
     const margin = Math.max(baseMargin, marginFraction * bLoc.funnelHeight)
     const maxR = Math.max(0.0, rad - margin)
     const yt = a.y0 + frac * dy0
@@ -1199,7 +1199,7 @@ function computeVMax(envHeight, isoYScale, maxFrac, minIsoMargin) {
   return Math.max(0.0, Math.min(maxFrac, 1.0 - Math.max(1.0 - maxFrac, minIsoMargin / halfIso)))
 }
 
-function sampleStratifiedNodes(sign, isoXScale, isoYScale, lut, samplePrng, envScale, violetPolish = false) {
+function sampleStratifiedNodes(sign, isoXScale, isoYScale, lut, samplePrng, envScale) {
   const rawNodes = []
   const gridCell = Math.max(0.22, 0.36 * envScale)
   const grid = new SpatialGrid3D(gridCell, true)
@@ -1460,12 +1460,13 @@ function sampleStratifiedNodes(sign, isoXScale, isoYScale, lut, samplePrng, envS
     },
   })
 
-  // Targeted outer-crest fill (violetPolish only) for sparse |v| in [0.76, 0.92] pockets
-  // using an isolated PRNG so non-violet and haze streams never shift.
+  // Targeted outer-crest fill for sparse |v| in [0.76, 0.92] pockets
+  // using an isolated PRNG so the base and haze streams never shift.
   // The mid-pocket pass runs second with its own stream so the outer-arch fill stays identical.
-  const crestPasses = violetPolish
-    ? [[0.55, 0.94, 7, sign < 0 ? 199933 : 224737], [0.22, 0.55, 6, sign < 0 ? 186113 : 211859]]
-    : []
+  const crestPasses = [
+    [0.55, 0.94, 7, sign < 0 ? 199933 : 224737],
+    [0.22, 0.55, 6, sign < 0 ? 186113 : 211859],
+  ]
   for (const [crestUStart, crestUEnd, crestBands, crestSeed] of crestPasses) {
     const crestPrng = createPrng(crestSeed)
     const bandDu = (crestUEnd - crestUStart) / crestBands
@@ -1560,11 +1561,9 @@ function sampleStratifiedNodes(sign, isoXScale, isoYScale, lut, samplePrng, envS
     }
   }
 
-  // Violet gap fill: extra web connectors land only in hollows the spacing checks leave open,
+  // Gap fill: extra web connectors land only in hollows the spacing checks leave open,
   // so the wide crossing pockets densify without moving any existing node.
-  if (violetPolish) {
-    runTierPass({ ...connectorPass, uStart: 0.20, uEnd: 0.92, cellIso: 0.30 * cellScale, maxAttempts: 10 }, createPrng(sign < 0 ? 152843 : 167149))
-  }
+  runTierPass({ ...connectorPass, uStart: 0.20, uEnd: 0.92, cellIso: 0.30 * cellScale, maxAttempts: 10 }, createPrng(sign < 0 ? 152843 : 167149))
 
   // Reshape accepted samples before edge queries to preserve the node count and haze PRNG stream.
   const webGridCell = Math.max(0.28, 0.42 * envScale)
@@ -1633,11 +1632,11 @@ function sampleStratifiedNodes(sign, isoXScale, isoYScale, lut, samplePrng, envS
 
   // Seed fine anchors after shell shaping, starting farther out in tighter funnels.
   const tipStart = lut.getFunnelBounds(0.04).funnelHeight >= 0.002 ? 0.038 : 0.047
-  // Violet uses fewer anchors over a shorter span, spread toward the walls instead of the centerline.
-  const tipCount = violetPolish ? 8 : 12
-  const tipEnd = violetPolish ? 0.128 : 0.158
-  const tipRBase = violetPolish ? 0.30 : 0.22
-  const tipRSpan = violetPolish ? 0.48 : 0.28
+  // Fewer anchors over a shorter span, spread toward the walls instead of the centerline.
+  const tipCount = 8
+  const tipEnd = 0.128
+  const tipRBase = 0.30
+  const tipRSpan = 0.48
   for (let i = 0; i < tipCount; i++) {
     const u = tipStart + (tipEnd - tipStart) * i / (tipCount - 1) + 0.0018 * Math.sin(1.7 * i + sign)
     const bounds = lut.getFunnelBounds(u)
@@ -1664,94 +1663,90 @@ function sampleStratifiedNodes(sign, isoXScale, isoYScale, lut, samplePrng, envS
   }
 
   // Relax the web across the cross-section while keeping the tip, hubs, and all u positions fixed.
-  if (violetPolish) {
-    const movable = rawNodes.filter(n => n.isWeb && n.tier !== 2 && n.rMaxLoc && n.u >= 0.16)
-    const offsets = new Float64Array(rawNodes.length * 2)
-    const spacingScale = 0.30 * isoYScale
-    for (let pass = 0; pass < 2; pass++) {
-      for (const n of movable) {
-        const radius = spacingScale * n.R_u
-        const count = webGrid.queryRadius(n.isoX, n.isoY, n.isoZ, radius, rawNodes)
-        let dy = 0, dz = 0
-        for (let q = 0; q < count; q++) {
-          const other = rawNodes[webGrid.queryIds[q]]
-          if (other === n) continue
-          const d = webGrid.queryDistances[q]
-          const spacing = Math.min(radius, spacingScale * other.R_u)
-          const push = 0.29 * Math.max(0, spacing - d) / Math.max(d, 1e-5)
-          dy += (n.isoY - other.isoY) * push / isoYScale
-          dz += (n.isoZ - other.isoZ) * push / isoYScale
-        }
-        offsets[2 * n.idx] = dy
-        offsets[2 * n.idx + 1] = dz
+  const movable = rawNodes.filter(n => n.isWeb && n.tier !== 2 && n.rMaxLoc && n.u >= 0.16)
+  const offsets = new Float64Array(rawNodes.length * 2)
+  const spacingScale = 0.30 * isoYScale
+  for (let pass = 0; pass < 2; pass++) {
+    for (const n of movable) {
+      const radius = spacingScale * n.R_u
+      const count = webGrid.queryRadius(n.isoX, n.isoY, n.isoZ, radius, rawNodes)
+      let dy = 0, dz = 0
+      for (let q = 0; q < count; q++) {
+        const other = rawNodes[webGrid.queryIds[q]]
+        if (other === n) continue
+        const d = webGrid.queryDistances[q]
+        const spacing = Math.min(radius, spacingScale * other.R_u)
+        const push = 0.29 * Math.max(0, spacing - d) / Math.max(d, 1e-5)
+        dy += (n.isoY - other.isoY) * push / isoYScale
+        dz += (n.isoZ - other.isoZ) * push / isoYScale
       }
-      for (const n of movable) {
-        const y0 = n.y0 + offsets[2 * n.idx]
-        const z0 = n.z0 + offsets[2 * n.idx + 1]
-        const r = Math.hypot(y0, z0)
-        if (r <= 1e-8) continue
-        const radiusRatio = r / n.R_u
-        const rho = Math.min(n.rMaxLoc, radiusRatio + 0.27 * Math.max(0, 0.35 - radiusRatio))
-        const scale = rho * n.R_u / r
-        moveCylNode(n, y0 * scale - n.y0, z0 * scale - n.z0, rho)
-      }
-      webGrid.clear()
-      for (const n of rawNodes) {
-        if (n.isWeb) webGrid.insert(n.isoX, n.isoY, n.isoZ, n.idx)
-      }
+      offsets[2 * n.idx] = dy
+      offsets[2 * n.idx + 1] = dz
+    }
+    for (const n of movable) {
+      const y0 = n.y0 + offsets[2 * n.idx]
+      const z0 = n.z0 + offsets[2 * n.idx + 1]
+      const r = Math.hypot(y0, z0)
+      if (r <= 1e-8) continue
+      const radiusRatio = r / n.R_u
+      const rho = Math.min(n.rMaxLoc, radiusRatio + 0.27 * Math.max(0, 0.35 - radiusRatio))
+      const scale = rho * n.R_u / r
+      moveCylNode(n, y0 * scale - n.y0, z0 * scale - n.z0, rho)
+    }
+    webGrid.clear()
+    for (const n of rawNodes) {
+      if (n.isWeb) webGrid.insert(n.isoX, n.isoY, n.isoZ, n.idx)
     }
   }
 
-  // Violet void fill: what reads as the web is the front-facing Tier-2/Tier-1 star layer; Tier-3
+  // Front void fill: what reads as the web is the front-facing Tier-2/Tier-1 star layer; Tier-3
   // junctions and the back hemisphere render too dim to fill space. Find hollows in that visible layer
   // and add standard Tier-2 stars in the arc that stays front-facing through the +/-0.38 rad roll.
   // Existing nodes never move.
-  if (violetPolish) {
-    const voidPrng = createPrng(sign < 0 ? 238591 : 251443)
-    const voidR = 0.18 * cellScale
-    const frontArc = 0.90
-    const voidGrid = new IsotropicGrid2D(voidR)
-    for (const n of rawNodes) {
-      if (n.isWeb && n.tier >= 1 && n.w_depth > 0.2) voidGrid.insert(n.isoX, n.isoY, n.idx)
-    }
-    for (let dart = 0; dart < 3000; dart++) {
-      const u = 0.10 + 0.80 * voidPrng()
-      const theta = (2.0 * voidPrng() - 1.0) * frontArc
-      const rhoDraw = voidPrng()
-      const bLoc = lut.getFunnelBounds(u)
-      const rMaxLoc = computeVMax(bLoc.funnelHeight, isoYScale, 0.94, 0.006 * envScale)
-      if (rMaxLoc <= 0.2) continue
-      const R_u = Math.max(1e-5, 0.5 * bLoc.funnelHeight)
-      const rho = rMaxLoc * (0.30 + 0.70 * Math.sqrt(rhoDraw))
-      const y0 = rho * R_u * Math.sin(theta)
-      const z0 = rho * R_u * Math.cos(theta)
-      const x = sign * 10.0 * u
-      const y = bLoc.funnelCenterY + y0
-      const z = bLoc.funnelCenterZ + z0
-      const isoX = x * isoXScale
-      const isoY = y * isoYScale
-      const isoZ = z0 * isoYScale
-      if (voidGrid.hasNeighborWithin(isoX, isoY, voidR, rawNodes)) continue
-      const v_funnel = y0 / R_u
-      const w_depth = z0 / R_u
-      const layer = w_depth > 0.25 ? 1.0 : (w_depth < -0.25 ? -1.0 : 0.0)
-      const idx = rawNodes.length
-      rawNodes.push({
-        idx, pos: { x, y, z }, y0, z0, R_u, isoX, isoY, isoZ, isoPos: { x: isoX, y: isoY },
-        u, hu: Math.max(0.020, bLoc.funnelHeight), v_funnel, w_depth, r_norm: rho, rMaxLoc, layer,
-        depthTier: layer > 0 ? 'fg' : (layer < 0 ? 'bg' : 'mid'),
-        isWeb: true, connectedCount: 0, tier: 1, maxDeg: 4,
-        alpha: 0.64 + 0.24 * voidPrng(),
-        lineAlpha: 0.20 + 0.07 * voidPrng(),
-        hubAccent: 0.24,
-        size: 4.5 + 2.4 * voidPrng(),
-        twinklePhase: voidPrng() * Math.PI * 2.0,
-        relativeCoord: [u, v_funnel, w_depth, rho],
-        driftParams: [voidPrng() * 2 * Math.PI, voidPrng() * 2 * Math.PI, 0.80 + 0.40 * voidPrng(), 0.75 + 0.50 * voidPrng()],
-      })
-      voidGrid.insert(isoX, isoY, idx)
-      webGrid.insert(isoX, isoY, isoZ, idx)
-    }
+  const voidPrng = createPrng(sign < 0 ? 238591 : 251443)
+  const voidR = 0.18 * cellScale
+  const frontArc = 0.90
+  const voidGrid = new IsotropicGrid2D(voidR)
+  for (const n of rawNodes) {
+    if (n.isWeb && n.tier >= 1 && n.w_depth > 0.2) voidGrid.insert(n.isoX, n.isoY, n.idx)
+  }
+  for (let dart = 0; dart < 3000; dart++) {
+    const u = 0.10 + 0.80 * voidPrng()
+    const theta = (2.0 * voidPrng() - 1.0) * frontArc
+    const rhoDraw = voidPrng()
+    const bLoc = lut.getFunnelBounds(u)
+    const rMaxLoc = computeVMax(bLoc.funnelHeight, isoYScale, 0.94, 0.006 * envScale)
+    if (rMaxLoc <= 0.2) continue
+    const R_u = Math.max(1e-5, 0.5 * bLoc.funnelHeight)
+    const rho = rMaxLoc * (0.30 + 0.70 * Math.sqrt(rhoDraw))
+    const y0 = rho * R_u * Math.sin(theta)
+    const z0 = rho * R_u * Math.cos(theta)
+    const x = sign * 10.0 * u
+    const y = bLoc.funnelCenterY + y0
+    const z = bLoc.funnelCenterZ + z0
+    const isoX = x * isoXScale
+    const isoY = y * isoYScale
+    const isoZ = z0 * isoYScale
+    if (voidGrid.hasNeighborWithin(isoX, isoY, voidR, rawNodes)) continue
+    const v_funnel = y0 / R_u
+    const w_depth = z0 / R_u
+    const layer = w_depth > 0.25 ? 1.0 : (w_depth < -0.25 ? -1.0 : 0.0)
+    const idx = rawNodes.length
+    rawNodes.push({
+      idx, pos: { x, y, z }, y0, z0, R_u, isoX, isoY, isoZ, isoPos: { x: isoX, y: isoY },
+      u, hu: Math.max(0.020, bLoc.funnelHeight), v_funnel, w_depth, r_norm: rho, rMaxLoc, layer,
+      depthTier: layer > 0 ? 'fg' : (layer < 0 ? 'bg' : 'mid'),
+      isWeb: true, connectedCount: 0, tier: 1, maxDeg: 4,
+      alpha: 0.64 + 0.24 * voidPrng(),
+      lineAlpha: 0.20 + 0.07 * voidPrng(),
+      hubAccent: 0.24,
+      size: 4.5 + 2.4 * voidPrng(),
+      twinklePhase: voidPrng() * Math.PI * 2.0,
+      relativeCoord: [u, v_funnel, w_depth, rho],
+      driftParams: [voidPrng() * 2 * Math.PI, voidPrng() * 2 * Math.PI, 0.80 + 0.40 * voidPrng(), 0.75 + 0.50 * voidPrng()],
+    })
+    voidGrid.insert(isoX, isoY, idx)
+    webGrid.insert(isoX, isoY, isoZ, idx)
   }
 
   return { rawNodes, webGrid }
@@ -1782,7 +1777,7 @@ function segmentsCross2D(a, b, c, d) {
  * Joins each hub to up to BRIDGES_PER_HUB nearby hubs it is not already linked to. Bridges stay on the same
  * depth layer, inside the funnel, and may cross at most a couple of local edges. Marks them in `edges.bridge`.
  */
-function addHubBridges(rawNodes, edges, lut, violetPolish, envScale) {
+function addHubBridges(rawNodes, edges, lut, envScale) {
   const bridged = []
   const hubs = rawNodes.filter(n => n.isWeb && n.tier === 2 && n.connectedCount > 0)
   if (CLUSTER_TOPOLOGY && hubs.length > 2) {
@@ -1816,7 +1811,7 @@ function addHubBridges(rawNodes, edges, lut, violetPolish, envScale) {
         if ((used.get(a.idx) || 0) >= BRIDGES_PER_HUB) break
         if ((used.get(b.idx) || 0) >= BRIDGES_PER_HUB || d > maxLen) continue
         if (Math.abs(a.w_depth - b.w_depth) > 0.6) continue
-        if (!segmentInsideFunnel(a, b, lut, 0.004, violetPolish)) continue
+        if (!segmentInsideFunnel(a, b, lut, 0.004)) continue
         if (crossings(a, b) > BRIDGE_MAX_CROSSINGS) continue
         bridged.push([a.idx, b.idx])
         linked.add(key(a.idx, b.idx))
@@ -1867,7 +1862,7 @@ function assignClusters(rawNodes) {
   return cluster
 }
 
-function connectNeuralNodes(rawNodes, webGrid, lut, isoXScale, isoYScale, envScale, sign, violetPolish = false) {
+function connectNeuralNodes(rawNodes, webGrid, lut, isoXScale, isoYScale, envScale, sign) {
   const nCount = rawNodes.length
   const edgeCapacity = Math.max(64, Math.ceil(nCount * MAX_FACET_DEGREE / 2))
   let edges = {
@@ -1878,7 +1873,7 @@ function connectNeuralNodes(rawNodes, webGrid, lut, isoXScale, isoYScale, envSca
   }
   let adjacency = new Int32Array(nCount * MAX_FACET_DEGREE)
   const edgeGrid = new EdgeGrid2D(Math.max(0.08, 0.24 * envScale), edgeCapacity)
-  const sameSurfaceZBand = (violetPolish ? 0.68 : 0.44) * envScale
+  const sameSurfaceZBand = 0.68 * envScale
   const hairpinCos = 0.94
 
   function hasEdge(i, j) {
@@ -1911,7 +1906,7 @@ function connectNeuralNodes(rawNodes, webGrid, lut, isoXScale, isoYScale, envSca
   }
 
   // Prevent awkward straight chords slicing directly across the cylinder diameter
-  const diameterMinR = violetPolish ? 0.42 : 0.54
+  const diameterMinR = 0.42
   function isDiameterChord(a, b) {
     const avgEndR = 0.5 * (a.r_norm + b.r_norm)
     if (avgEndR <= diameterMinR) return false
@@ -1941,12 +1936,12 @@ function connectNeuralNodes(rawNodes, webGrid, lut, isoXScale, isoYScale, envSca
       if (envMemo) envMemo[memoIdx] = 1
       return false
     }
-    const crossingZBand = isFacet ? (violetPolish ? 0.36 : 0.18) * envScale : sameSurfaceZBand
+    const crossingZBand = isFacet ? 0.36 * envScale : sameSurfaceZBand
     if (!allowCrossing && edgeGrid.hasCrossing(a.isoPos, b.isoPos, i, j, edges, rawNodes, false, null, crossingZBand)) {
       if (envMemo) envMemo[memoIdx] = 1
       return false
     }
-    if (!segmentInsideFunnel(a, b, lut, 0.004, violetPolish)) {
+    if (!segmentInsideFunnel(a, b, lut, 0.004)) {
       if (envMemo) envMemo[memoIdx] = 1
       return false
     }
@@ -1969,8 +1964,8 @@ function connectNeuralNodes(rawNodes, webGrid, lut, isoXScale, isoYScale, envSca
   let pairScore = new Float32Array(pairCapacity)
   let pairCount = 0
   const maxDu = 0.105 / Math.max(0.75, isoXScale)
-  const maxEdgeCap = violetPolish ? 0.65 : 0.68
-  const maxEdgeSlope = violetPolish ? 0.50 : 0.52
+  const maxEdgeCap = 0.65
+  const maxEdgeSlope = 0.50
   const maxEdgeDistance = (a, b) => {
     const avgHIso = 0.5 * (a.hu + b.hu) * isoYScale
     return Math.min(maxEdgeCap * envScale, Math.max(0.20 * envScale, maxEdgeSlope * avgHIso))
@@ -2076,9 +2071,9 @@ function connectNeuralNodes(rawNodes, webGrid, lut, isoXScale, isoYScale, envSca
         const nA = rawNodes[i]
         if (!nA.isWeb || nA.connectedCount >= 2) continue
         const hIso = nA.hu * isoYScale
-        const searchR = violetPolish
-          ? (allowCross ? (nA.connectedCount < 1 ? 0.95 : 0.77) * envScale : Math.min(0.75 * envScale, Math.max(0.32 * envScale, 0.82 * hIso)))
-          : (allowCross ? 2.0 * envScale : Math.min(1.05 * envScale, Math.max(0.32 * envScale, 0.82 * hIso)))
+        const searchR = allowCross
+          ? (nA.connectedCount < 1 ? 0.95 : 0.77) * envScale
+          : Math.min(0.75 * envScale, Math.max(0.32 * envScale, 0.82 * hIso))
         const qCount = webGrid.queryRadius(nA.isoX, nA.isoY, nA.isoZ, searchR, rawNodes)
 
         let candCount = 0
@@ -2088,7 +2083,7 @@ function connectNeuralNodes(rawNodes, webGrid, lut, isoXScale, isoYScale, envSca
           const nB = rawNodes[j]
           if (!nB.isWeb || nB.connectedCount >= Math.min(nB.maxDeg, MAX_WEB_DEGREE) || Math.abs(nA.u - nB.u) > repairDu) continue
           const d = webGrid.queryDistances[q]
-          if (violetPolish && d > (allowCross ? (nA.connectedCount < 1 ? 1.45 : 1.18) : 1.15) * maxEdgeDistance(nA, nB)) continue
+          if (d > (allowCross ? (nA.connectedCount < 1 ? 1.45 : 1.18) : 1.15) * maxEdgeDistance(nA, nB)) continue
           if (candCount === candIds.length) {
             const nextIds = new Int32Array(candIds.length * 2)
             const nextDists = new Float64Array(candDists.length * 2)
@@ -2135,7 +2130,7 @@ function connectNeuralNodes(rawNodes, webGrid, lut, isoXScale, isoYScale, envSca
 
   // Include feeder links in the adjacency and crossing checks before adding facets.
   const baseLength = edges.length
-  edges = addInnerTipFeederTrunk(rawNodes, edges, sign, isoXScale, isoYScale, lut, violetPolish)
+  edges = addInnerTipFeederTrunk(rawNodes, edges, sign, isoXScale, isoYScale, lut)
   const finalAdjacency = new Int32Array(rawNodes.length * MAX_FACET_DEGREE)
   finalAdjacency.set(adjacency)
   adjacency = finalAdjacency
@@ -2150,7 +2145,7 @@ function connectNeuralNodes(rawNodes, webGrid, lut, isoXScale, isoYScale, envSca
   const edgeLimit = edges.length + Math.floor(FACET_EDGE_BUDGET * edges.length)
   const distance = (a, b) => Math.hypot(a.isoX - b.isoX, a.isoY - b.isoY, a.isoZ - b.isoZ)
   const candidates = new Map()
-  const facetRatio = violetPolish ? 1.20 : 1.25
+  const facetRatio = 1.20
   for (const center of rawNodes) {
     const offset = center.idx * MAX_FACET_DEGREE
     for (let p = 0; p < center.connectedCount; p++) {
@@ -2174,7 +2169,7 @@ function connectNeuralNodes(rawNodes, webGrid, lut, isoXScale, isoYScale, envSca
     tryAddEdge(a, b, false, false, MAX_FACET_DEGREE)
   }
 
-  return addHubBridges(rawNodes, edges, lut, violetPolish, envScale)
+  return addHubBridges(rawNodes, edges, lut, envScale)
 }
 
 const lutCache = new Map()
@@ -2225,7 +2220,7 @@ function getCachedRibbonBoundsLUT(H, config) {
  * strictly inside the swept funnel so every synaptic route originates uniformly from the inner tip
  * without altering the resting interior web (masked below u ≈ 0.07 by flowPocketVisibility).
  */
-function addInnerTipFeederTrunk(rawNodes, edges, sign, isoXScale, isoYScale, lut, violetPolish = false) {
+function addInnerTipFeederTrunk(rawNodes, edges, sign, isoXScale, isoYScale, lut) {
   const tipSpecs = [
     // 6 Converged inner-tip root origins (strictly u <= 0.06, 6 * 4 = 24 route capacity)
     { u: 0.038, v: 0.40 },
@@ -2308,7 +2303,7 @@ function addInnerTipFeederTrunk(rawNodes, edges, sign, isoXScale, isoYScale, lut
     const a = rawNodes[i]
     const b = rawNodes[j]
     if (a.connectedCount >= MAX_WEB_DEGREE || b.connectedCount >= MAX_WEB_DEGREE) return false
-    if (!segmentInsideFunnel(a, b, lut, 0.001, violetPolish)) return false
+    if (!segmentInsideFunnel(a, b, lut, 0.001)) return false
     edgeKeys.add(key)
     extraEdges.push({ i, j })
     a.connectedCount++
@@ -2381,7 +2376,7 @@ function addInnerTipFeederTrunk(rawNodes, edges, sign, isoXScale, isoYScale, lut
     }
   }
   neckNodes.sort((a, b) => a.u - b.u)
-  const neckEdgeLimit = violetPolish ? 0.66 : 0.78
+  const neckEdgeLimit = 0.66
   for (let i = 0; i < neckNodes.length; i++) {
     const src = neckNodes[i]
     if (neckOutDeg[src.idx] >= 2) continue
@@ -2404,8 +2399,8 @@ function addInnerTipFeederTrunk(rawNodes, edges, sign, isoXScale, isoYScale, lut
     }
   }
 
-  // Stage 4: Distribute u ~ 0.075 relay knots across distinct early constellation web nodes (u in [0.082, 0.28])
-  const earlyMaxU = violetPolish ? 0.22 : 0.28
+  // Stage 4: Distribute u ~ 0.075 relay knots across distinct early constellation web nodes (u in [0.082, 0.22])
+  const earlyMaxU = 0.22
   const earlyTargets = []
   for (let i = 0; i < baseNodeCount; i++) {
     const n = rawNodes[i]
@@ -2414,7 +2409,7 @@ function addInnerTipFeederTrunk(rawNodes, edges, sign, isoXScale, isoYScale, lut
     }
   }
   const targetFanIn = new Int32Array(baseNodeCount)
-  const relayEdgeLimit = violetPolish ? Math.min(0.88 * isoXScale, 0.98) : Infinity
+  const relayEdgeLimit = Math.min(0.88 * isoXScale, 0.98)
 
   for (let f = 6; f < feederIndices.length; f++) {
     const src = rawNodes[feederIndices[f]]
@@ -3041,7 +3036,8 @@ function buildSignalRoutes(rawNodes, edges, validEdgeIndices, validEdgeCount, si
  * @param {object} [config={}]
  * @returns {{ linesGeo: GeometryBuffers, pointsGeo: GeometryBuffers, hazeGeo: GeometryBuffers }}
  */
-export function generateRefinedNeuralBuffers(math, side, H = H_VAL, config = {}, projectionAspect = 1.8 * (config.breadthMultiplier ?? 1), xScale = 1.0, violetPolish = false, wanderProjection, signalViewport) {
+export function generateRefinedNeuralBuffers(math, side, H = H_VAL, config = {}, projectionAspect = 1.8 * (config.breadthMultiplier ?? 1), xScale = 1.0, ...rest) {
+  const [wanderProjection, signalViewport] = typeof rest[0] === 'boolean' ? rest.slice(1) : rest
   const isLeft = side === 'left'
   const sign = isLeft ? -1 : 1
   const seed = isLeft ? 314159 : 271828
@@ -3057,8 +3053,8 @@ export function generateRefinedNeuralBuffers(math, side, H = H_VAL, config = {},
   const envScale = MathUtils.clamp(maxEnvIsoH / baselineMaxIsoH, 0.38, 1.30)
 
   // 1. Stratified organic constellation sampling + non-indexed synaptic spiderweb
-  const { rawNodes, webGrid } = sampleStratifiedNodes(sign, safeXScale, isoYScale, lut, prng, envScale, violetPolish)
-  const edges = connectNeuralNodes(rawNodes, webGrid, lut, safeXScale, isoYScale, envScale, sign, violetPolish)
+  const { rawNodes, webGrid } = sampleStratifiedNodes(sign, safeXScale, isoYScale, lut, prng, envScale)
+  const edges = connectNeuralNodes(rawNodes, webGrid, lut, safeXScale, isoYScale, envScale, sign)
 
   // Keep connected web nodes + background micro-dust sparkles
   const visibleNodes = rawNodes.filter(n => !n.isWeb || n.connectedCount > 0)
@@ -3232,7 +3228,7 @@ export function generateRefinedNeuralBuffers(math, side, H = H_VAL, config = {},
     pointStyles[nIdx * 4] = n.size
     pointStyles[nIdx * 4 + 1] = n.alpha
     // Distinguish unconnected mist points from the fine web junctions in the point shader.
-    pointStyles[nIdx * 4 + 2] = violetPolish && !n.isWeb ? -1 : n.tier
+    pointStyles[nIdx * 4 + 2] = !n.isWeb ? -1 : n.tier
     pointStyles[nIdx * 4 + 3] = wanderScale[n.idx]
     pointRelativeCoords[nIdx * 4] = n.relativeCoord[0]
     pointRelativeCoords[nIdx * 4 + 1] = n.relativeCoord[1]

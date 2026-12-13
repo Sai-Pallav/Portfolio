@@ -2,7 +2,6 @@ import { memo, useCallback, useMemo, useLayoutEffect, useContext } from 'react'
 import * as THREE from 'three'
 import { useCommittedResource, useGlowTexture } from './wireResources'
 import {
-  FlowTimeContext,
   FlowTrigContext,
   TRAVEL_DEFORMATION_GLSL,
   DEPTH_DIM_MIN,
@@ -59,9 +58,8 @@ export const BeadedStreams = memo(function BeadedStreams({
   themeConfig = {},
   nodeScale = 1.0,
 }) {
-  const timeUniform = useContext(FlowTimeContext)
   const flowTrigUniform = useContext(FlowTrigContext)
-  const glow = themeConfig.glowIntensity ?? 1.0
+  const glow = themeConfig.glowIntensity ?? 0.72
   const glowTexture = useGlowTexture(64)
 
   const beadColor = useMemo(() => {
@@ -78,7 +76,6 @@ export const BeadedStreams = memo(function BeadedStreams({
         uTexture: { value: glowTexture },
         uGlowIntensity: { value: 1.0 },
         uPointSizeScale: { value: 28.0 },
-        uTime: timeUniform,
         uFlowTrig: flowTrigUniform,
         uDepthDimMin: { value: DEPTH_DIM_MIN },
         uDepthDimMax: { value: DEPTH_DIM_MAX },
@@ -90,7 +87,7 @@ export const BeadedStreams = memo(function BeadedStreams({
       depthWrite: false,
       depthTest: false,
     })
-  }, [glowTexture, timeUniform, flowTrigUniform]))
+  }, [glowTexture, flowTrigUniform]))
 
   useLayoutEffect(() => {
     if (!beadedMat) return

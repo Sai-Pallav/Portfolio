@@ -26,7 +26,6 @@ export const SCENE_CONFIG = {
     radius: 2.45,
   },
   proximity: { maxDistance: 220, minDistance: 40, minFactor: 0.05 },
-  particles: { seed: 42, count: 30, minRadius: 2.4, spread: 2.0 },
 }
 
 // Named constants for framerate-independent easing rates
@@ -36,15 +35,6 @@ export const LERP = {
   proximitySpeed: 3.5,
   hoverGlowIn: 8.0,
   hoverGlowOut: 4.8,
-}
-
-// Simple pure seed-based LCG PRNG helper to keep render-phase calculations pure
-export const createPRNG = (seed) => {
-  let value = seed
-  return () => {
-    value = (value * 1664525 + 1013904223) % 4294967296
-    return value / 4294967296
-  }
 }
 
 // Issue #5: Mathematically correct framerate-independent exponential decay
@@ -92,8 +82,6 @@ export const MOTION = {
   pointsY: 0.083,
   pointsX: 0.0188,
   pulse: { base: 0.025, speed: 0.76, amplitude: 0.005, min: 0.3, range: 0.7 },
-  particlesY: 0.0128,
-  particlesX: 0.0077,
   hoverSpeed: 0.08,
 }
 

@@ -78,27 +78,3 @@ export function Lights({ theme }) {
     </>
   )
 }
-
-export function MicroParticles({ resources, distanceFactor, reducedMotion }) {
-  const pointsRef = useRef()
-  const easedFactor = useRef(1.0)
-
-  useLayoutEffect(() => {
-    if (!reducedMotion) return
-    pointsRef.current.rotation.set(0, 0, 0)
-    easedFactor.current = 1
-  }, [reducedMotion])
-
-  useFrame((state, delta) => {
-    if (reducedMotion) return
-    const safeDelta = Math.min(delta, MOTION.maxDelta)
-    easedFactor.current = lerpFI(easedFactor.current, distanceFactor.current, LERP.proximitySpeed, safeDelta)
-    const f = easedFactor.current
-    pointsRef.current.rotation.y += safeDelta * (MOTION.particlesY * f)
-    pointsRef.current.rotation.x += safeDelta * (MOTION.particlesX * f)
-  })
-
-  return (
-    <points ref={pointsRef} dispose={null} geometry={resources.geometries.microParticles} material={resources.materials.microParticles} />
-  )
-}

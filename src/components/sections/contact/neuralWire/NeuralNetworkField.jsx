@@ -12,8 +12,6 @@ import {
   disposeNeuralMaterials,
 } from './neuralFieldGeometry'
 
-const VIOLET_WIRE_CONFIG = getWireThemeConfig('midnight-violet')
-
 /**
  * NeuralNetworkField:
  * Merges both left/right wings and all depth tiers into at most 3 total draw calls
@@ -50,7 +48,7 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
   const { viewport, scene, gl, camera, size: canvasSize } = useThree()
   const flowTrigUniform = useContext(FlowTrigContext)
   const { signal: timeUniform, wander: wanderTimeUniform, ambient: ambientTimeUniform, reducedMotion } = useContext(NeuralTimeContext)
-  const glow = themeConfig.glowIntensity ?? 1.0
+  const glow = themeConfig.glowIntensity ?? 0.72
   const primaryWire = themeConfig.primaryWire || '#2563eb'
   const secondaryWire = themeConfig.secondaryWire || primaryWire
   const connectionNode = themeConfig.connectionNode || primaryWire
@@ -60,13 +58,13 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
   const neuralBaseColor = themeConfig.neuralBaseColor || ''
   const neuralMidColor = themeConfig.neuralMidColor || ''
   const neuralHotColor = themeConfig.neuralHotColor || ''
-  const isViolet = neuralBaseColor === VIOLET_WIRE_CONFIG.neuralBaseColor
-    && neuralMidColor === VIOLET_WIRE_CONFIG.neuralMidColor
-    && neuralHotColor === VIOLET_WIRE_CONFIG.neuralHotColor
-  const neuralHazeScale = themeConfig.neuralHazeScale ?? 0.25
-  const neuralHazeAlphaCap = themeConfig.neuralHazeAlphaCap ?? 0.012
-  const neuralLineScale = themeConfig.neuralLineScale ?? 0.66
-  const neuralPointScale = themeConfig.neuralPointScale ?? 0.68
+  const neuralNodeFrontTint = themeConfig.neuralNodeFrontTint
+  const neuralHubWhite = themeConfig.neuralHubWhite
+  const neuralNearStarTint = themeConfig.neuralNearStarTint
+  const neuralHazeScale = themeConfig.neuralHazeScale ?? 0.34
+  const neuralHazeAlphaCap = themeConfig.neuralHazeAlphaCap ?? 0.014
+  const neuralLineScale = themeConfig.neuralLineScale ?? 0.92
+  const neuralPointScale = themeConfig.neuralPointScale ?? 0.96
 
   useEffect(() => {
     if (typeof window === 'undefined') return
@@ -80,7 +78,7 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
   const vpWidth = viewport.width
   const { width: canvasWidth, height: canvasHeight } = canvasSize
   const key = getNeuralGeometryKey(leftConfig, rightConfig, linkSides, {
-    viewport, canvasWidth, canvasHeight, camera, isViolet,
+    viewport, canvasWidth, canvasHeight, camera,
   })
   const mergedGeometries = useMergedNeuralField(key)
 
@@ -124,12 +122,6 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
 
   useLayoutEffect(() => {
     if (!mergedGeometries || !lineMat) return
-    for (const material of [lineMat, pointMat, hazeMat]) {
-      if (Boolean(material.defines.NEURAL_VIOLET_POLISH) === isViolet) continue
-      if (isViolet) material.defines.NEURAL_VIOLET_POLISH = 1
-      else delete material.defines.NEURAL_VIOLET_POLISH
-      material.needsUpdate = true
-    }
     const rampBase = lineMat.uniforms.uBaseColor.value
     const rampMid = lineMat.uniforms.uMidColor.value
     const rampHot = lineMat.uniforms.uHotColor.value
@@ -156,19 +148,22 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
       baseGlow = glow / leftGlowMult
     } else if (baseGlowIntensity === undefined && typeof document !== 'undefined') {
       const docTheme = document.documentElement.getAttribute('data-theme')
-      baseGlow = getWireThemeConfig(docTheme)?.glowIntensity || 1.0
+      baseGlow = getWireThemeConfig(docTheme)?.glowIntensity || 0.72
     }
     const leftGlow = glow
     const rightGlow = baseGlow * rightGlowMult
 
-    for (const material of [lineMat, pointMat, hazeMat]) {
+    for (const material of [lineMat, pointMat]) {
       material.uniforms.uBaseColor.value.copy(rampBase)
       material.uniforms.uMidColor.value.copy(rampMid)
       material.uniforms.uHotColor.value.copy(rampHot)
+    }
+
+    for (const material of [lineMat, pointMat, hazeMat]) {
       material.uniforms.uPixelRatio.value = viewport.dpr
       material.uniforms.uViewportHeight.value = Math.max(1, canvasSize.height)
-      // Bring the violet web in a little sooner under the restored ribbon taper.
-      const innerFadeScale = isViolet && material !== hazeMat ? 0.50 : 1.0
+      // Bring all webs in closer under the ribbon taper, matching midnight-violet.
+      const innerFadeScale = material !== hazeMat ? 0.50 : 1.0
       material.uniforms.uInnerFadePair.value.set(leftFade * innerFadeScale, rightFade * innerFadeScale)
       material.uniforms.uFlowAxisLeft.value.copy(mergedGeometries.leftFlowAxis)
       material.uniforms.uFlowAxisRight.value.copy(mergedGeometries.rightFlowAxis)
@@ -190,6 +185,29 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
     )
     pointMat.uniforms.uNodeScalePair.value.set(leftNS, rightNS)
     pointMat.uniforms.uDriftScale.value = driftActive
+    if (neuralNodeFrontTint) {
+      pointMat.uniforms.uNodeFrontTint.value.set(...neuralNodeFrontTint)
+    } else {
+      pointMat.uniforms.uNodeFrontTint.value.set(
+        rampHot.r * 0.94 + rampMid.r * 0.06,
+        rampHot.g * 0.94 + rampMid.g * 0.06,
+        rampHot.b * 0.94 + rampMid.b * 0.06
+      )
+    }
+    if (neuralHubWhite) {
+      pointMat.uniforms.uHubWhite.value.set(...neuralHubWhite)
+    } else {
+      pointMat.uniforms.uHubWhite.value.set(0.99, 0.99, 1.0)
+    }
+    if (neuralNearStarTint) {
+      pointMat.uniforms.uNearStarTint.value.set(...neuralNearStarTint)
+    } else {
+      pointMat.uniforms.uNearStarTint.value.set(
+        0.97 + 0.03 * rampHot.r,
+        0.97 + 0.03 * rampHot.g,
+        0.97 + 0.03 * rampHot.b
+      )
+    }
     hazeMat.uniforms.uDriftScale.value = driftActive
     const hazeStrength = 0.64 * neuralHazeScale
     hazeMat.uniforms.uHazeGlowPair.value.set(
@@ -225,7 +243,9 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
     neuralBaseColor,
     neuralMidColor,
     neuralHotColor,
-    isViolet,
+    neuralNodeFrontTint,
+    neuralHubWhite,
+    neuralNearStarTint,
     neuralHazeScale,
     neuralHazeAlphaCap,
     neuralLineScale,

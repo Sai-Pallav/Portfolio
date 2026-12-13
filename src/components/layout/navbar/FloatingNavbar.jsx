@@ -27,11 +27,11 @@ const FloatingNavbar = memo(function FloatingNavbar({
             id="primary-navigation-panel"
             aria-label="Primary navigation"
             {...animation.panel}
-            className="fixed top-5 left-1/2 -translate-x-1/2 z-[95] max-w-[calc(100vw-24px)] overflow-hidden"
+            className="fixed top-5 left-1/2 -translate-x-1/2 z-[95] max-w-[calc(100vw-24px)] rounded-[32px] md:rounded-full overflow-hidden"
             style={{
               background: 'var(--bg-surface)',
-              border: '1.5px solid var(--border-glow)',
-              boxShadow: '0 8px 40px rgba(0,0,0,0.4)',
+              border: '1px solid var(--border-glow)',
+              boxShadow: '0 10px 36px rgba(0,0,0,0.45), 0 0 24px -4px var(--accent-glow), inset 0 1px 0 var(--border)',
             }}
           >
             <NavbarLinks activeSection={activeSection} onNavClick={onNavClick} animation={animation} />

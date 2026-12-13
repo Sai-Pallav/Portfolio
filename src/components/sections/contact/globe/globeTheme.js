@@ -1,6 +1,19 @@
 import { useLayoutEffect, useMemo, useState } from 'react'
 import * as THREE from 'three'
 
+const DEFAULT_GLOBE_CALIBRATION = {
+  innerWireLiftColor: null,
+  innerWireLiftWeight: 0,
+  outerWireLiftColor: null,
+  outerWireLiftWeight: 0,
+  outerWireAlphaScale: null,
+  pointsTintColor: '#ffffff',
+  pointsTintWeight: 0.22,
+  haloLiftColor: null,
+  haloLiftWeight: 0,
+  haloIntensityScale: null,
+}
+
 // --- Theme Palettes for all portfolio themes ---
 const THEME_PALETTES = {
   'obsidian': {
@@ -12,6 +25,16 @@ const THEME_PALETTES = {
     primary: '#a78bfa',
     secondary: '#9f7aea',
     hover: '#c4b5fd',
+    innerWireLiftColor: '#a5b4fc',
+    innerWireLiftWeight: 0.18,
+    outerWireLiftColor: '#ddd6fe',
+    outerWireLiftWeight: 0.28,
+    outerWireAlphaScale: 1.15,
+    pointsTintColor: '#eef2ff',
+    pointsTintWeight: 0.38,
+    haloLiftColor: '#c7d2fe',
+    haloLiftWeight: 0.22,
+    haloIntensityScale: 1.04,
   },
   'emerald-noir': {
     primary: '#10b981',
@@ -120,10 +143,9 @@ export function applyRingThemeUniforms(mat, ringThemeUniforms) {
 // Each DOM wrapper owns its palette. The R3F scene can be replaced independently.
 function createGlobeTheme(initialThemeKey, initialPalette) {
   const paletteState = {
+    ...DEFAULT_GLOBE_CALIBRATION,
+    ...initialPalette,
     key: initialThemeKey,
-    primary: initialPalette.primary,
-    secondary: initialPalette.secondary,
-    hover: initialPalette.hover,
     lumComp: computeThemeLuminanceComp(initialPalette.primary),
     version: 0,
   }
@@ -144,10 +166,11 @@ function createGlobeTheme(initialThemeKey, initialPalette) {
       paletteState.key === key &&
       paletteState.primary === palette.primary &&
       paletteState.secondary === palette.secondary &&
-      paletteState.hover === palette.hover
+      paletteState.hover === palette.hover &&
+      Object.keys(DEFAULT_GLOBE_CALIBRATION).every(k => paletteState[k] === palette[k])
     ) return
 
-    Object.assign(paletteState, palette, {
+    Object.assign(paletteState, DEFAULT_GLOBE_CALIBRATION, palette, {
       key,
       lumComp: computeThemeLuminanceComp(palette.primary),
       version: paletteState.version + 1,
@@ -161,10 +184,12 @@ function createGlobeTheme(initialThemeKey, initialPalette) {
 export function useGlobeTheme(themeKey, wireTheme) {
   // Named palettes retain their own globe calibration. Only custom themes
   // use the same computed CSS sample as the wire scene.
-  const palette = useMemo(() => Object.hasOwn(THEME_PALETTES, themeKey)
-    ? THEME_PALETTES[themeKey]
-    : { primary: wireTheme.primaryWire, secondary: wireTheme.secondaryWire, hover: wireTheme.connectionNode },
-  [themeKey, wireTheme])
+  const palette = useMemo(() => ({
+    ...DEFAULT_GLOBE_CALIBRATION,
+    ...(Object.hasOwn(THEME_PALETTES, themeKey)
+      ? THEME_PALETTES[themeKey]
+      : { primary: wireTheme.primaryWire, secondary: wireTheme.secondaryWire, hover: wireTheme.connectionNode }),
+  }), [themeKey, wireTheme])
   const [theme] = useState(() => createGlobeTheme(themeKey, palette))
 
   useLayoutEffect(() => {

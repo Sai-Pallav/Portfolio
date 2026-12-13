@@ -3,7 +3,7 @@ import { useStore, useThree } from '@react-three/fiber'
 import { CONTACT_RINGS } from '../contactActions.js'
 import { getGlobeScale, ORBIT_RING_ANGLES, ORBIT_RING_QUATERNIONS, RINGS } from './globeConfig'
 import { createGlobeResources, disposeGlobeResources, syncGlobeResourceTheme } from './globeResources'
-import { CameraRig, Lights, MicroParticles } from './GlobeEnvironment'
+import { CameraRig, Lights } from './GlobeEnvironment'
 import GlobeBody from './GlobeBody'
 import OrbitalRing from './OrbitalRing'
 import SocialIconsCoordinator from './SocialIconsCoordinator'
@@ -55,7 +55,6 @@ export default function GlobeScene({ theme, distanceFactor, iconRegistry, reduce
       <Lights theme={theme} />
       <CameraRig distanceFactor={distanceFactor} reducedMotion={reducedMotion} />
       <GlobeBody resources={resources} distanceFactor={distanceFactor} reducedMotion={reducedMotion} />
-      <MicroParticles resources={resources} distanceFactor={distanceFactor} reducedMotion={reducedMotion} />
       {RINGS.map((ring, index) => (
         <OrbitalRing
           key={ORBIT_RING_ANGLES[index]}

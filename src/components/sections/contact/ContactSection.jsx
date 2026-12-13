@@ -22,7 +22,6 @@ function SceneFrame({ wire, children, globeRef }) {
         <div id="contact-globe-inner" ref={globeRef}>
           <div aria-hidden="true" data-globe-backdrop className="pointer-events-none absolute inset-0 -z-10 select-none">
             <div className="contact-globe-shadow" />
-            <div className="contact-globe-dust opacity-80 md:opacity-100" />
           </div>
           {children}
         </div>

@@ -22,8 +22,8 @@ export const navbarMotion = {
   },
   backdrop: { initial: fadeOut, animate: visible, exit: fadeOut, transition: { duration: 0.25 } },
   panel: {
-    initial: { width: 130, height: 52, opacity: 0.4, borderRadius: 16 },
-    animate: { width: 'auto', height: 'auto', opacity: 1, borderRadius: 16 },
+    initial: { width: 130, height: 52, opacity: 0.4 },
+    animate: { width: 'auto', height: 'auto', opacity: 1 },
     exit: { width: 130, height: 52, opacity: 0 },
     transition: { duration: 0.45, ease },
   },
