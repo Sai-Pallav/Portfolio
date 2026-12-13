@@ -16,6 +16,7 @@
 
 import * as THREE from 'three'
 import { createContext } from 'react'
+import { SIGNAL_CYCLE_SECONDS } from './animationConstants.js'
 
 // Wave motion, signal travel, node wander and the ambient effects have separate clocks.
 export const FlowTimeContext = createContext({ value: 0 })
@@ -31,47 +32,80 @@ export const FLOW_PERIOD = 2 * Math.PI / FLOW_SPEED
 export const NEURAL_TIME_SCALE = 0.97 // neural animation seconds per real second at 1× playback
 export const NEURAL_PHASE_WINDOW_SECONDS = 240
 // The signal cycle divides the shader precision window so both wrap together.
-export const SIGNAL_CYCLE_SECONDS = 24
-export const SIGNAL_FLASH_ATTACK_SECONDS = 0.12
-export const SIGNAL_RIPPLE_OFFSET = 32
-export const SIGNAL_FEATURE_FLASH_OFFSET = 64
+export {
+  SIGNAL_CYCLE_SECONDS, SIGNAL_FLASH_ATTACK_SECONDS, SIGNAL_RIPPLE_OFFSET, SIGNAL_FEATURE_FLASH_OFFSET,
+  DEPTH_NORM_EPS, ANIMATION_CONTRACT_VERSION, SIDE_ANIMATION_CONFIG, computeNeuralDeformationJS,
+} from './animationConstants.js'
 export const DEPTH_DIM_MIN = 0.60
 export const DEPTH_DIM_MAX = 1.04
-export const DEPTH_NORM_EPS = 0.015
 
+export const WIRE_CLOCK_EVENTS = {
+  wavePause: 'wave-animation-pause-change',
+  waveSeek: 'wave-animation-seek',
+  neuralPause: 'neural-animation-pause-change',
+  neuralSeek: 'neural-animation-seek',
+}
+
+// Live bindings are part of the script API. While mounted they mirror the
+// provider's clock, and no provider ever initializes its state from them.
 export let isWaveAnimationPaused = false
 export let currentWaveAnimationTime = 0
 export let isNeuralAnimationPaused = false
 export let currentNeuralAnimationTime = 0
+let activeClock = null
+
+function mirrorClock(snapshot) {
+  isWaveAnimationPaused = snapshot?.wavesPaused ?? false
+  currentWaveAnimationTime = snapshot?.waveTime ?? 0
+  isNeuralAnimationPaused = snapshot?.neuralPaused ?? false
+  currentNeuralAnimationTime = snapshot?.neuralTime ?? 0
+}
+
+/** Attach the legacy API only for the committed provider's lifetime. */
+export function bindAnimationClock(clock) {
+  activeClock = clock
+  const sync = () => {
+    if (activeClock === clock) mirrorClock(clock.getSnapshot())
+  }
+  sync()
+  const unsubscribe = clock.subscribe(sync)
+  return () => {
+    unsubscribe()
+    if (activeClock === clock) {
+      activeClock = null
+      mirrorClock(null)
+    }
+  }
+}
+
+function dispatchClockEvent(name, detail) {
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(name, { detail }))
+}
 
 export function setCurrentWaveAnimationTime(time) {
-  if (typeof time === 'number' && Number.isFinite(time)) {
-    currentWaveAnimationTime = time
-  }
+  if (!Number.isFinite(time)) return
+  if (activeClock) activeClock.seekWaveTime(time)
+  else currentWaveAnimationTime = time
 }
 
 export function setWaveAnimationPaused(paused) {
-  isWaveAnimationPaused = Boolean(paused)
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(
-      new CustomEvent('wave-animation-pause-change', {
-        detail: { paused: isWaveAnimationPaused, time: currentWaveAnimationTime },
-      })
-    )
-  }
+  if (activeClock) activeClock.setWavesPaused(paused)
+  else isWaveAnimationPaused = Boolean(paused)
+  dispatchClockEvent(WIRE_CLOCK_EVENTS.wavePause, {
+    paused: isWaveAnimationPaused, time: currentWaveAnimationTime,
+  })
 }
 
 export function seekWaveAnimationTime(time) {
+  if (!Number.isFinite(time)) return
   setCurrentWaveAnimationTime(time)
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('wave-animation-seek', { detail: { time } }))
-  }
+  dispatchClockEvent(WIRE_CLOCK_EVENTS.waveSeek, { time })
 }
 
 export function setCurrentNeuralAnimationTime(time) {
-  if (typeof time === 'number' && Number.isFinite(time)) {
-    currentNeuralAnimationTime = time
-  }
+  if (!Number.isFinite(time)) return
+  if (activeClock) activeClock.seekNeuralTime(time)
+  else currentNeuralAnimationTime = time
 }
 
 export function getNeuralScrubberPhase(time) {
@@ -80,22 +114,17 @@ export function getNeuralScrubberPhase(time) {
 }
 
 export function setNeuralAnimationPaused(paused) {
-  isNeuralAnimationPaused = Boolean(paused)
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(
-      new CustomEvent('neural-animation-pause-change', {
-        detail: { paused: isNeuralAnimationPaused, time: currentNeuralAnimationTime },
-      })
-    )
-  }
+  if (activeClock) activeClock.setNeuralPaused(paused)
+  else isNeuralAnimationPaused = Boolean(paused)
+  dispatchClockEvent(WIRE_CLOCK_EVENTS.neuralPause, {
+    paused: isNeuralAnimationPaused, time: currentNeuralAnimationTime,
+  })
 }
 
 export function seekNeuralAnimationTime(time) {
   if (!Number.isFinite(time)) return
   setCurrentNeuralAnimationTime(time)
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('neural-animation-seek', { detail: { time } }))
-  }
+  dispatchClockEvent(WIRE_CLOCK_EVENTS.neuralSeek, { time })
 }
 
 // Motion vectors encode the parent's harmonic, never the companion offset.
@@ -151,25 +180,6 @@ export const TRAVEL_DEFORMATION_GLSL = `
   }
 `
 
-export const ANIMATION_CONTRACT_VERSION = '5.0.0'
-
-export const SIDE_ANIMATION_CONFIG = {
-  left: {
-    waveSpeed: 0.55,       // rad/s (approx 11.4s period)
-    waveFreq: 11.62,       // k (approx 1.85 cycles along formation)
-    rotIntensity: 1.0,     // amplitude multiplier
-    sidePhase: 0.0,        // starting phase
-    seed: 104729,          // deterministic PRNG seed for topology
-  },
-  right: {
-    waveSpeed: 0.48,       // slightly slower, organic difference
-    waveFreq: 12.25,       // slightly higher cycle density
-    rotIntensity: 1.0,
-    sidePhase: 0.65,       // phase offset for organic asymmetry
-    seed: 1299709,         // distinct PRNG seed
-  },
-}
-
 /**
  * GLSL Vertex Shader Deformation Function.
  * Evaluates the exact outward propagation corkscrew roll.
@@ -218,52 +228,3 @@ vec3 computeNeuralDeformation(vec3 basePos, float u, float weight, float layer) 
   );
 }
 `
-
-/**
- * Pure JavaScript equivalent of computeNeuralDeformation for testing and verification.
- */
-export function computeNeuralDeformationJS(
-  basePos,
-  u,
-  weight,
-  layer = 0.0,
-  time = 0.0,
-  waveSpeed = 0.55,
-  waveFreq = 11.62,
-  rotIntensity = 1.0,
-  sidePhase = 0.0
-) {
-  if (weight <= 0.0001) {
-    return { pos: basePos.clone(), depthCue: 1.0 }
-  }
-
-  // Outward traveling wave phase: angle = k * u - omega * time + sidePhase
-  const angle = waveFreq * u - waveSpeed * time + sidePhase
-
-  // Progressive envelope: strictly 0 near globe
-  const innerEnv = THREE.MathUtils.smoothstep(u, 0.06, 0.32)
-  const outerRamp = THREE.MathUtils.lerp(0.40, 1.0, THREE.MathUtils.smoothstep(u, 0.32, 0.95))
-  const amp = innerEnv * outerRamp * weight * rotIntensity
-
-  const yCenter = 0.3164 * u * u
-  const deltaY = basePos.y - yCenter
-  const deltaZ = basePos.z
-
-  // 3D Corkscrew deformation
-  const sinA = Math.sin(angle)
-  const cosA = Math.cos(angle)
-  const waveY = sinA * (0.020 * 1.13) * amp
-  const waveZ = cosA * (0.120 * 1.13) * amp
-
-  const rollY = (-deltaZ * sinA * 0.075 + deltaY * (cosA - 1.0) * 0.030) * amp
-  const rollZ = (deltaZ * (cosA - 1.0) + deltaY * sinA * 0.120) * amp
-
-  const deformedPos = new THREE.Vector3(
-    basePos.x,
-    basePos.y + waveY + rollY,
-    basePos.z + waveZ + rollZ
-  )
-
-  const depthCue = Math.min(1.40, Math.max(0.65, 1.0 + (deformedPos.z + layer * 0.02) * 0.50))
-  return { pos: deformedPos, depthCue }
-}

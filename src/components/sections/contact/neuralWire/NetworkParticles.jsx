@@ -1,6 +1,6 @@
-import { memo, useMemo, useEffect, useLayoutEffect, useRef, useContext } from 'react'
+import { memo, useCallback, useMemo, useLayoutEffect, useContext } from 'react'
 import * as THREE from 'three'
-import { getGlowTexture } from './generateWireGeometry'
+import { useCommittedResource, useGlowTexture } from './wireResources'
 import { FlowTimeContext, FlowTrigContext, TRAVEL_DEFORMATION_GLSL } from './animationContract'
 
 const StardustShader = {
@@ -52,12 +52,11 @@ const StardustShader = {
  */
 export const NetworkParticles = memo(function NetworkParticles({
   stardustGeo,
-  particlesGeo,
   themeConfig = {},
 }) {
   const timeUniform = useContext(FlowTimeContext)
   const flowTrigUniform = useContext(FlowTrigContext)
-  const glowTexture = useMemo(() => getGlowTexture(32), [])
+  const glowTexture = useGlowTexture(32)
   const glow = themeConfig.glowIntensity ?? 1.0
 
   const primaryColor = useMemo(
@@ -74,10 +73,9 @@ export const NetworkParticles = memo(function NetworkParticles({
     [themeConfig.highlightNode]
   )
 
-  const sGeo = stardustGeo || particlesGeo
-
   // 900 Tiny Pinpoint Stardust Specks (1.0px - 2.2px) (uniforms updated in-place)
-  const stardustMat = useMemo(() => {
+  const stardustMat = useCommittedResource(useCallback(() => {
+    if (!glowTexture) return null
     return new THREE.ShaderMaterial({
       uniforms: {
         uTexture: { value: glowTexture },
@@ -97,9 +95,10 @@ export const NetworkParticles = memo(function NetworkParticles({
       depthWrite: false,
       depthTest: false,
     })
-  }, [glowTexture, timeUniform, flowTrigUniform])
+  }, [glowTexture, timeUniform, flowTrigUniform]))
 
   useLayoutEffect(() => {
+    if (!stardustMat) return
     stardustMat.uniforms.uTexture.value = glowTexture
     stardustMat.uniforms.uGlowIntensity.value = glow
     stardustMat.uniforms.uPointSizeScale.value = 20.0 * Math.min(1.25, glow)
@@ -109,29 +108,14 @@ export const NetworkParticles = memo(function NetworkParticles({
     stardustMat.uniforms.uHighlightColor.value.copy(highlightColor)
   }, [stardustMat, glow, glowTexture, primaryColor, secondaryColor, particleColor, highlightColor])
 
-  useEffect(() => {
-    return () => {
-      stardustMat.dispose()
-    }
-  }, [stardustMat])
-
-  const stardustMeshRef = useRef(null)
-
-  useEffect(() => {
-    if (stardustMeshRef.current) {
-      stardustMeshRef.current.matrixAutoUpdate = false
-      stardustMeshRef.current.updateMatrix()
-    }
-  }, [])
-
-  if (!sGeo) return null
+  if (!stardustGeo || !stardustMat) return null
 
   return (
-    <group matrixAutoUpdate={false}>
+    <group matrixAutoUpdate={false} dispose={null}>
       {/* 900 Tiny Pinpoint Stardust Specks */}
       <points
-        ref={stardustMeshRef}
-        geometry={sGeo}
+        dispose={null}
+        geometry={stardustGeo}
         material={stardustMat}
         matrixAutoUpdate={false}
         frustumCulled={false}

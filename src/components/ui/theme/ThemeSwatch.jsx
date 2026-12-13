@@ -51,7 +51,7 @@ export default function ThemeSwatch({
         zIndex,
         pointerEvents: canHover ? 'auto' : 'none',
       }}
-      className="absolute rounded-full flex items-center justify-center backdrop-blur-md border cursor-pointer group transition-colors duration-300 focus-visible:ring-2 focus-visible:ring-accent"
+      className="absolute rounded-full bg-surface/85 flex items-center justify-center backdrop-blur-md border cursor-pointer group transition-colors duration-300 focus-visible:outline-hidden focus-visible:ring-2! focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
     >
       <motion.span
         {...animation.dot(active)}

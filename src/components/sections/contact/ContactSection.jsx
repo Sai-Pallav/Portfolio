@@ -1,260 +1,129 @@
-/* eslint-disable no-unused-vars */
-import { useEffect, useRef, useState, memo, useCallback, useSyncExternalStore } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useInView } from 'framer-motion'
+import { useShellReducedMotion } from '@/hooks/useShellReducedMotion'
+import { useContactApproach } from './hooks/useContactApproach'
+import { useContactClipboard } from './hooks/useContactClipboard'
+import { useContactTheme } from './hooks/useContactTheme'
+import { useContactVisibility } from './hooks/useContactVisibility'
+import { getCachedContactSceneLayer, loadContactSceneLayer } from './contactSceneLoader'
+import ContactActions from './ContactActions.jsx'
 import ContactHero from './ContactHero'
-// import ContactForm from './ContactForm'
-// import ContactCards from './ContactCards'
-import Contact3DObject from './Contact3DObject'
-// import LeftPCB from './LeftPCB'
-// import RightPCB from './RightPCB'
-import SideWireNetwork from './neuralWire/SideWireNetwork'
-import { WireframeConfigProvider } from './neuralWire/WireframeConfigContext'
-import WireframeController from './neuralWire/WireframeController'
+import './contact.css'
 
-// Cluster centers, horizontal and vertical spread in percent, and particle count.
-const GLOBE_DUST = [
-  [15, 53, 5.8, 8.5, 7], [18, 61, 5.6, 8.1, 9], [22, 70, 7.1, 6.2, 13],
-  [33, 78, 8.7, 4.5, 15], [45, 81, 6.9, 4.2, 6],
-  [64, 22, 6.0, 3.9, 5], [72, 26, 5.2, 5.3, 8],
-].flatMap(([x, y, spreadX, spreadY, count], cluster) => Array.from({ length: count }, (_, index) => {
-  const angle = index * Math.PI * (3 - Math.sqrt(5)) + cluster * 0.71
-  const distance = Math.sqrt((index + 0.5) / count)
-  const left = x + Math.cos(angle) * distance * spreadX
-  const top = y + Math.sin(angle) * distance * spreadY
-  const variation = (index * 7 + cluster * 3) % 11
-  const radius = 0.85 + variation * 0.09
-  const opacity = 10 + variation * 2
-  return `radial-gradient(circle at ${left.toFixed(2)}% ${top.toFixed(2)}%, rgb(224 230 255 / ${opacity}%), transparent ${radius.toFixed(2)}px)`
-})).join(', ')
+// Keep the wire and globe slots identical on either side of the import boundary.
+function SceneFrame({ wire, children, globeRef }) {
+  return (
+    <div className="contact-scene relative w-full mt-8 lg:mt-10">
+      <div className="absolute -inset-y-24 md:-inset-y-32 lg:-inset-y-44 left-1/2 -translate-x-1/2 w-screen pointer-events-none z-10 overflow-hidden flex items-center justify-center">
+        {wire}
+      </div>
 
-const GLOBE_BACKGROUND_SHADOW = 'radial-gradient(ellipse 28% 27% at 50% 50%, rgb(6 7 12 / 78%) 28%, rgb(6 7 12 / 34%) 72%, transparent)'
-
-function subscribeReducedMotion(callback) {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => { }
-  const media = window.matchMedia('(prefers-reduced-motion: reduce)')
-  media.addEventListener('change', callback)
-  return () => media.removeEventListener('change', callback)
-}
-
-function getReducedMotion() {
-  return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-    ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    : false
-}
-
-function getServerSnapshotFalse() {
-  return false
+      <div className="w-full px-6 md:px-12 lg:px-0 relative z-10 flex items-center justify-center">
+        <div id="contact-globe-inner" ref={globeRef}>
+          <div aria-hidden="true" data-globe-backdrop className="pointer-events-none absolute inset-0 -z-10 select-none">
+            <div className="contact-globe-shadow" />
+            <div className="contact-globe-dust opacity-80 md:opacity-100" />
+          </div>
+          {children}
+        </div>
+      </div>
+    </div>
+  )
 }
 
 export default memo(function ContactSection() {
-  const [contactSystemState, setContactSystemState] = useState('dormant')
-  const [transmissionFailed, setTransmissionFailed] = useState(false)
   const sectionRef = useRef(null)
-
-  // Optimization: Tracks viewport intersection to toggle canvas & SVG animation state
-  const isInViewRepeat = useInView(sectionRef, { margin: '0px' })
-  const shouldReduceMotion = useSyncExternalStore(
-    subscribeReducedMotion,
-    getReducedMotion,
-    getServerSnapshotFalse
-  )
-  // Master Orchestration Timeline
-  // Sequence: idle (0-2s) -> Left PCB pulse (2.0s-4.4s) -> Form lights up 1st (4.4s) -> Middle PCB lights up 2nd (4.8s) -> Right End PCB lights up 3rd (5.2s)
-  const [orchestrationStage, setOrchestrationStage] = useState('idle')
+  const pendingFocus = useRef(null)
+  const isInView = useInView(sectionRef, { margin: '0px' })
+  const isDocumentVisible = useContactVisibility()
+  const { key: themeKey, wireTheme } = useContactTheme()
+  const reducedMotion = useShellReducedMotion()
+  const clipboard = useContactClipboard()
+  const [SceneLayer, setSceneLayer] = useState(getCachedContactSceneLayer)
+  const [failed, setFailed] = useState(false)
+  const retry = useCallback(() => setFailed(false), [])
+  const { shouldLoad, triggerLoad } = useContactApproach(sectionRef, { isDocumentVisible, onRetry: retry })
+  const status = SceneLayer ? 'ready' : failed ? 'error' : shouldLoad ? 'loading' : 'idle'
 
   useEffect(() => {
-    if (!isInViewRepeat) {
-      setOrchestrationStage('idle')
-      return
-    }
+    if (status !== 'loading') return
+    let current = true
+    loadContactSceneLayer().then(
+      Layer => { if (current) setSceneLayer(() => Layer) },
+      () => { if (current) setFailed(true) },
+    )
+    return () => { current = false }
+  }, [status])
 
-    if (shouldReduceMotion) {
-      setOrchestrationStage('complete')
-      return
-    }
+  // Only a new entry can reset a failure while the user stays on this page.
+  const [wasInView, setWasInView] = useState(isInView)
+  if (wasInView !== isInView) {
+    setWasInView(isInView)
+    if (isInView && failed) retry()
+  }
 
-    const t1 = setTimeout(() => setOrchestrationStage('beam'), 2000)
-    const t2 = setTimeout(() => setOrchestrationStage('form-active'), 4100)
-    const t3 = setTimeout(() => setOrchestrationStage('middle-active'), 6500)
-    const t4 = setTimeout(() => setOrchestrationStage('right-active'), 6500)
+  useEffect(() => {
+    if (!failed) return
+    window.addEventListener('online', retry)
+    return () => window.removeEventListener('online', retry)
+  }, [failed, retry])
 
+  // React detaches this ref before removing the pending controls. Sample focus
+  // here so tabbing away while a request is in flight cannot steal focus back.
+  const pendingRef = useCallback(node => {
     return () => {
-      clearTimeout(t1)
-      clearTimeout(t2)
-      clearTimeout(t3)
-      clearTimeout(t4)
-    }
-  }, [isInViewRepeat, shouldReduceMotion])
-
-  const isBeamActive = orchestrationStage !== 'idle'
-  const isFormActive = orchestrationStage === 'form-active' || orchestrationStage === 'middle-active' || orchestrationStage === 'right-active' || orchestrationStage === 'complete'
-  const isMiddleActive = orchestrationStage === 'middle-active' || orchestrationStage === 'right-active' || orchestrationStage === 'complete'
-  const isRightActive = orchestrationStage === 'right-active' || orchestrationStage === 'complete'
-
-  const formContainerRef = useRef(null)
-  const globeContainerRef = useRef(null)
-
-  useEffect(() => {
-    if (contactSystemState === 'transmit') {
-      const timerDormant = setTimeout(() => {
-        setContactSystemState('dormant')
-      }, 1900) // 1100ms + 800ms settle = 1900ms
-
-      return () => clearTimeout(timerDormant)
-    }
-  }, [contactSystemState])
-
-  // Imperative event dispatch without triggering React re-renders on the master ContactSection
-  const handleTypingChange = useCallback((typing) => {
-    if (sectionRef.current) {
-      sectionRef.current.setAttribute('data-typing', typing ? 'true' : 'false')
-      sectionRef.current.dispatchEvent(new CustomEvent('contact-typing', { detail: { isTyping: typing } }))
+      const active = document.activeElement
+      pendingFocus.current = node.contains(active) ? active.dataset.contactAction : null
     }
   }, [])
 
-  const handleTransmit = useCallback(() => {
-    setContactSystemState('transmit')
-  }, [])
+  useLayoutEffect(() => {
+    if (!SceneLayer || !pendingFocus.current) return
+    const key = pendingFocus.current
+    pendingFocus.current = null
+    sectionRef.current.querySelector(`[data-contact-action="${key}"]`)?.focus({ preventScroll: true })
+  }, [SceneLayer])
 
   return (
-    <WireframeConfigProvider>
-      <section
-        id="contact"
-        ref={sectionRef}
-        data-inview={isInViewRepeat ? 'true' : 'false'}
-        className="relative isolate min-h-screen overflow-hidden px-6 lg:px-0 pt-16 pb-12 md:pt-24 md:pb-16 group/section"
-      >
-        {/* ═══════════════════════════════════════════════════════════
-           ULTRA-REFINED BACKGROUND ATMOSPHERE SYSTEM
-           Quiet luxury aesthetic: 90% dark obsidian foundation,
-           soft atmospheric room fill, and restrained ambient accent light.
-           ═══════════════════════════════════════════════════════════ */}
-        <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none select-none">
-
-          {/* ── LAYER 1: DEEP OBSIDIAN FOUNDATION & GLOBAL FIELD ───────── */}
-          <div
-            className="absolute inset-0"
-            style={{
-              background: [
-                // Deep obsidian base — subtle radial pooling toward middle-bottom
-                'radial-gradient(ellipse 160% 120% at 50% 55%, #08080c 0%, #050508 50%, #030304 100%)',
-                // Wide global ambient fill — ultra-subtle room illumination matching active theme accent
-                'radial-gradient(ellipse 200% 160% at 50% 40%, color-mix(in srgb, var(--accent) 3.5%, transparent) 0%, color-mix(in srgb, var(--accent) 1.2%, transparent) 40%, transparent 85%)'
-              ].join(', ')
-            }}
-          />
-
-          {/* ── LAYER 2: REGIONAL & ENVIRONMENT LIGHT WASH ──────────────── */}
-          <div
-            className="absolute inset-0"
-            style={{
-              background: 'radial-gradient(ellipse 140% 50% at 50% 0%, color-mix(in srgb, var(--accent) 4.5%, transparent) 0%, color-mix(in srgb, var(--accent) 1.6%, transparent) 35%, transparent 70%)'
-            }}
-          />
-
-          {/* ── LAYER 3: TOP SPECULAR CHAMFER & SPATIAL VIGNETTE ───────── */}
-          <div
-            className="absolute inset-0 pointer-events-none"
-            style={{
-              background: [
-                // Top-zenith glass sheen bloom
-                'radial-gradient(ellipse 120% 50% at 50% -2%, rgba(255,255,255,0.025) 0%, rgba(255,255,255,0.008) 35%, transparent 70%)',
-                // Perimeter vignette — frames the section smoothly
-                'radial-gradient(ellipse 110% 85% at 50% 46%, transparent 35%, rgba(0,0,0,0.22) 60%, rgba(0,0,0,0.60) 85%, rgba(0,0,0,0.85) 100%)'
-              ].join(', ')
-            }}
-          />
-
-          {/* ── LAYER 4: SECTION BOUNDARY ACCENT LINES ─────────────────── */}
-          <div
-            className="absolute inset-x-0 top-0 h-px pointer-events-none"
-            style={{
-              background: 'linear-gradient(to right, transparent 8%, color-mix(in srgb, var(--accent) 14%, transparent) 30%, color-mix(in srgb, var(--accent) 26%, transparent) 50%, color-mix(in srgb, var(--accent) 14%, transparent) 70%, transparent 92%)'
-            }}
-          />
-          <div className="absolute inset-x-0 bottom-0 h-px pointer-events-none bg-gradient-to-r from-transparent via-[var(--border)] to-transparent" />
-
-        </div>
-
-        {/* Zone 1: Hero */}
-        <div className="mx-auto max-w-7xl px-6 md:px-12 relative z-10">
-          <ContactHero />
-        </div>
-
-        {/* Zone 2: Interaction Area */}
-        <div
-          className="relative w-full mt-8 lg:mt-10"
-          style={{
-            background: 'radial-gradient(ellipse 58% 43% at 50% 50%, color-mix(in srgb, var(--accent) 7%, transparent) 0%, color-mix(in srgb, var(--accent) 3%, transparent) 34%, color-mix(in srgb, var(--accent-secondary) 1.2%, transparent) 63%, transparent 88%)'
-          }}
-        >
-          {/* Full-width 3D Neural Wire Structures extending horizontally on both sides of the globe */}
-          <div className="absolute -inset-y-24 md:-inset-y-32 lg:-inset-y-44 left-1/2 -translate-x-1/2 w-screen pointer-events-none z-10 overflow-hidden flex items-center justify-center">
-            <SideWireNetwork isInView={isInViewRepeat} />
-          </div>
-
-          {/* Full-width backdrop wrapper for Left and Right PCB (Disabled) */}
-          {/*
-        <div className="absolute inset-y-0 left-1/2 -translate-x-1/2 w-screen pointer-events-none z-0 hidden lg:block">
-          <LeftPCB isInView={isInViewRepeat} formRef={formContainerRef} globeRef={globeContainerRef} contactSystemState={contactSystemState} transmissionFailed={transmissionFailed} beamActive={isBeamActive} />
-          <RightPCB isInView={isInViewRepeat} formRef={formContainerRef} globeRef={globeContainerRef} contactSystemState={contactSystemState} transmissionFailed={transmissionFailed} isMiddleActive={isMiddleActive} isRightActive={isRightActive} />
-        </div>
-        */}
-
-          {/* Full-width flex container keeps the globe centered */}
-          <div className="w-full px-6 md:px-12 lg:px-0 relative z-10 flex items-center justify-center">
-            <div className="relative flex items-center justify-center w-full">
-              {/* Form Container (Disabled) */}
-              {/*
-            <div
-              id="contact-form-container"
-              ref={formContainerRef}
-              className="w-full max-w-[474px] relative z-20 flex flex-col items-start lg:items-center"
-              style={{
-                opacity: isFormActive ? 1 : 0.50,
-                transform: 'translateY(0)',
-                pointerEvents: 'auto',
-                transition: 'opacity 500ms cubic-bezier(0.25, 1, 0.5, 1), transform 500ms cubic-bezier(0.25, 1, 0.5, 1)'
-              }}
-            >
-              <div className="w-full max-w-[474px]">
-                <ContactForm
-                  contactSystemState={contactSystemState}
-                  onTransmit={handleTransmit}
-                  setContactSystemState={setContactSystemState}
-                  setTransmissionFailed={setTransmissionFailed}
-                  onTypingChange={handleTypingChange}
-                  isFormActive={isFormActive}
-                />
-              </div>
-            </div>
-            */}
-
-              {/* Globe Container */}
-              <div className="flex items-center justify-center relative z-20">
-                <div id="contact-globe-inner" ref={globeContainerRef} className="relative w-[300px] h-[300px] md:w-[380px] md:h-[380px] lg:w-[460px] lg:h-[460px] overflow-visible flex items-center justify-center pointer-events-none z-10">
-                  <div aria-hidden="true" data-globe-backdrop className="pointer-events-none absolute inset-0 -z-10 select-none">
-                    <div className="absolute inset-0" style={{ background: GLOBE_BACKGROUND_SHADOW }} />
-                    <div className="absolute inset-0 opacity-80 md:opacity-100" style={{ backgroundImage: GLOBE_DUST }} />
-                  </div>
-                  <Contact3DObject isInView={isInViewRepeat} contactSystemState={contactSystemState} />
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Zone 3: Cards (Disabled) */}
-        {/*
-      <div className="mx-auto max-w-7xl px-6 md:px-12 relative z-10 mt-8 lg:mt-10">
-        <ContactCards />
+    <section
+      id="contact"
+      aria-labelledby="contact-heading"
+      ref={sectionRef}
+      data-inview={isInView}
+      data-scene={status}
+      onFocusCapture={SceneLayer ? undefined : triggerLoad}
+      onClickCapture={failed ? retry : undefined}
+      className="relative isolate min-h-screen overflow-hidden px-6 lg:px-0 pt-16 pb-12 md:pt-24 md:pb-16"
+    >
+      <div aria-hidden="true" className="contact-atmosphere">
+        <div className="contact-foundation" />
+        <div className="contact-wash" />
+        <div className="contact-vignette" />
+        <div className="contact-edge" />
+        <div className="absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-transparent via-[var(--border)] to-transparent" />
       </div>
-      */}
 
-        {/* Interactive Floating Wireframe Controller Panel */}
-        <WireframeController isInView={isInViewRepeat} />
-      </section>
-    </WireframeConfigProvider>
+      <div className="mx-auto max-w-7xl px-6 md:px-12 relative z-10">
+        <ContactHero />
+      </div>
+
+      {SceneLayer ? (
+        <SceneLayer
+          SceneFrame={SceneFrame}
+          isInView={isInView}
+          isDocumentVisible={isDocumentVisible}
+          reducedMotion={reducedMotion}
+          themeKey={themeKey}
+          wireTheme={wireTheme}
+          clipboard={clipboard}
+        />
+      ) : (
+        <SceneFrame globeRef={pendingRef}>
+          <ContactActions mode="pending" {...clipboard} />
+        </SceneFrame>
+      )}
+      <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">{clipboard.announcement}</span>
+    </section>
   )
 })
 

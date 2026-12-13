@@ -52,7 +52,7 @@ function BackToTop({ isThemePickerOpen }) {
           transition={prefersReducedMotion ? { duration: 0 } : undefined}
           whileHover={prefersReducedMotion ? undefined : { scale: 1.1 }}
           whileTap={prefersReducedMotion ? undefined : { scale: 0.9 }}
-          className="fixed bottom-24 right-8 z-[999] w-12 h-12 rounded-full bg-surface border border-border text-accent hover:border-accent backdrop-blur-md grid place-items-center shadow-lg transition-colors duration-300"
+          className="fixed bottom-24 right-8 z-[999] w-12 h-12 rounded-full bg-surface border border-border text-accent hover:border-accent backdrop-blur-md grid place-items-center shadow-lg transition-colors duration-300 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
           aria-label="Back to top"
           title="Back to top"
         >

@@ -529,6 +529,22 @@
   --ambient-intensity: 1.0;
 }
 
+:root,
+[data-theme="professional"],
+[data-theme="obsidian"] {
+  --nav-active-text: #60A5FA;
+  --focus-ring: #60A5FA;
+}
+
+[data-theme="midnight-violet"],
+[data-theme="emerald-noir"],
+[data-theme="graphite"],
+[data-theme="nordic-frost"],
+[data-theme="electric-blue"] {
+  --nav-active-text: var(--accent);
+  --focus-ring: var(--accent);
+}
+
 /* ========================================================
    GLOBAL THEME TRANSITIONS
    Applies smooth color swapping via Houdini custom variables.

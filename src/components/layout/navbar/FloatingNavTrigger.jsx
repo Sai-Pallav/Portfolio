@@ -22,7 +22,7 @@ const FloatingNavTrigger = memo(function FloatingNavTrigger({ ref, isOpen, onCli
       onMouseLeave={() => setIsHovered(false)}
       whileTap={animation.tap}
       transition={animation.trigger.transition}
-      className="fixed top-5 left-1/2 -translate-x-1/2 z-[100] cursor-pointer aria-expanded:pointer-events-none focus-visible:rounded-full focus-visible:ring-2 focus-visible:ring-accent"
+      className="fixed top-5 left-1/2 -translate-x-1/2 z-[100] cursor-pointer aria-expanded:pointer-events-none focus-visible:rounded-full focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
     >
       <AnimatePresence>
         {!isOpen && (

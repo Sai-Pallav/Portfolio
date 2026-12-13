@@ -6,7 +6,7 @@ import './navbar.css'
 
 const NavbarLinks = memo(function NavbarLinks({ activeSection, onNavClick, animation }) {
   return (
-    <div className="px-5 py-3 flex items-center gap-1 whitespace-nowrap relative">
+    <div className="relative grid w-[min(338px,calc(100vw-26px))] grid-cols-2 gap-1.5 px-5 py-3 whitespace-nowrap md:flex md:w-auto md:items-center md:gap-1">
       {NAV_ITEMS.map((item, index) => {
         const isActive = activeSection === item.id
         return (
@@ -16,8 +16,8 @@ const NavbarLinks = memo(function NavbarLinks({ activeSection, onNavClick, anima
             aria-current={isActive ? 'location' : undefined}
             onClick={event => onNavClick(event, item)}
             {...animation.link(index)}
-            className="relative px-4 py-2.5 rounded-xl text-sm font-medium transition-colors duration-200 z-10 focus-visible:ring-2 focus-visible:ring-accent"
-            style={{ color: isActive ? 'var(--accent)' : 'var(--text-secondary)' }}
+            className="relative px-4 py-2.5 rounded-xl text-center text-sm font-medium transition-colors duration-200 z-10 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+            style={{ color: isActive ? 'var(--nav-active-text)' : 'var(--text-secondary)' }}
           >
             {isActive && (
               <motion.div
@@ -33,7 +33,7 @@ const NavbarLinks = memo(function NavbarLinks({ activeSection, onNavClick, anima
 
       <motion.div
         {...animation.divider}
-        className="mx-2 w-px h-7 self-center"
+        className="col-span-2 my-2 h-px w-full self-center md:mx-2 md:my-0 md:h-7 md:w-px"
         style={{ background: 'var(--border-glow)' }}
       />
 
@@ -42,17 +42,11 @@ const NavbarLinks = memo(function NavbarLinks({ activeSection, onNavClick, anima
         target="_blank"
         rel="noopener noreferrer"
         {...animation.resume}
-        className="relative ml-1 px-5 py-2.5 rounded-xl text-sm font-semibold overflow-hidden focus-visible:ring-2 focus-visible:ring-accent"
+        className="group relative col-span-2 w-full md:ml-1 md:w-auto px-5 py-2.5 rounded-xl text-sm font-semibold overflow-hidden focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
         style={{ background: 'var(--accent)', color: 'var(--accent-contrast)' }}
       >
-        <motion.div
-          {...animation.resumeSweep}
-          className="absolute inset-0 pointer-events-none"
-          style={{
-            background: 'linear-gradient(105deg, transparent 40%, rgba(255,255,255,0.22) 50%, transparent 60%)',
-          }}
-        />
-        <span className="relative z-10 flex items-center gap-1.5">
+        <span aria-hidden="true" className="nav-resume-sheen absolute inset-0 pointer-events-none" />
+        <span className="relative z-10 flex items-center justify-center gap-1.5">
           Resume
           {/* Retain the original DM Sans glyph advance and baseline. */}
           <span aria-hidden="true" className={animation.reduced ? undefined : 'nav-resume-arrow'}>

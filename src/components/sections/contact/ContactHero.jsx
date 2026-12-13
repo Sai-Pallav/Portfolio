@@ -1,37 +1,48 @@
-import React, { useMemo } from 'react'
-import { motion, useReducedMotion } from 'framer-motion'
+import { memo, useLayoutEffect, useRef } from 'react'
+import { motion, useAnimationControls, useInView } from 'framer-motion'
+import { useShellReducedMotion } from '@/hooks/useShellReducedMotion'
 
 const DECORATIVE_TEXT = "I specialize in backend engineering—API development, database design, and system architecture. Right now I'm looking for summer 2026 internship opportunities where I can work on real-world problems at scale. Whether you have a technical question, a project idea, or an open role, reach out. I'll get back to you within a day."
 
-export default React.memo(function ContactHero() {
-  const shouldReduceMotion = useReducedMotion()
+const resting = { opacity: 1, y: 0 }
 
-  const entryVar01 = useMemo(() => ({
-    hidden: shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: 25 },
-    visible: {
-      opacity: 1,
-      y: 0,
-      transition: { duration: 0.6, ease: [0.16, 1, 0.3, 1], delay: shouldReduceMotion ? 0 : 0.1 },
-    },
-  }), [shouldReduceMotion])
+function useHeroEntry(reducedMotion, delay) {
+  const ref = useRef(null)
+  const visible = useInView(ref, { once: true, margin: '-100px' })
+  const controls = useAnimationControls()
 
-  const entryVar025 = useMemo(() => ({
-    hidden: shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: 25 },
-    visible: {
-      opacity: 1,
-      y: 0,
-      transition: { duration: 0.6, ease: [0.16, 1, 0.3, 1], delay: shouldReduceMotion ? 0 : 0.25 },
-    },
-  }), [shouldReduceMotion])
+  useLayoutEffect(() => {
+    if (reducedMotion) {
+      // Changing the duration alone leaves an in-flight entrance running.
+      controls.stop()
+      controls.set(resting)
+    } else if (visible) {
+      controls.start(resting)
+    }
+  }, [controls, reducedMotion, visible])
+
+  return {
+    ref,
+    initial: reducedMotion ? resting : { opacity: 0, y: 25 },
+    animate: controls,
+    transition: reducedMotion
+      ? { duration: 0 }
+      : { duration: 0.6, ease: [0.16, 1, 0.3, 1], delay },
+  }
+}
+
+export default memo(function ContactHero() {
+  const reducedMotion = useShellReducedMotion()
+  const heading = useHeroEntry(reducedMotion, 0.1)
+  const paragraph = useHeroEntry(reducedMotion, 0.25)
 
   return (
-    <div className="w-full relative z-20 flex flex-col items-start text-left">
+    <div className="contact-hero w-full relative z-20 flex flex-col items-start text-left">
       <motion.h2
-        variants={entryVar01}
-        initial="hidden"
-        whileInView="visible"
-        viewport={{ once: true, margin: '-100px' }}
-        className="font-heading text-4xl md:text-5xl lg:text-6xl font-bold leading-[1.1] tracking-tight mb-6"
+        id="contact-heading"
+        tabIndex={-1}
+        {...heading}
+        className="font-heading text-4xl md:text-5xl lg:text-6xl font-bold leading-[1.1] tracking-tight mb-6 focus:outline-none"
       >
         <span className="bg-gradient-to-r from-primary via-accent to-accent-hover bg-clip-text text-transparent filter drop-shadow-[0_0_25px_var(--accent-dim)]">
           Engineering Scalable Systems{' '}
@@ -42,10 +53,7 @@ export default React.memo(function ContactHero() {
       </motion.h2>
 
       <motion.p
-        variants={entryVar025}
-        initial="hidden"
-        whileInView="visible"
-        viewport={{ once: true, margin: '-100px' }}
+        {...paragraph}
         className="text-[15px] md:text-[16px] leading-relaxed text-white/75 font-normal w-full text-justify md:text-left max-w-3xl"
       >
         {DECORATIVE_TEXT}

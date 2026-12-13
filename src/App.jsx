@@ -52,23 +52,18 @@ function App() {
 
       <SmoothScroll>
         <main id="main-content" tabIndex={-1} className="relative focus:outline-none">
-          {isContactPreview ? (
-            <>
-              <Contact />
-              <Footer />
-            </>
-          ) : (
+          {!isContactPreview && (
             <>
               <Hero />
               <About />
               <Skills />
               <Projects />
               <Experience />
-              <Contact />
-              <Footer />
             </>
           )}
+          <Contact />
         </main>
+        <Footer />
       </SmoothScroll>
     </div>
   )

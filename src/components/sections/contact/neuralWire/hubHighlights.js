@@ -1,4 +1,5 @@
-import { MathUtils, Matrix3, Vector3 } from 'three'
+import { Matrix3, Vector3 } from 'three'
+import { MathUtils } from './animationConstants.js'
 
 const HUB_CLEARANCE_PHASES = Array.from({ length: 24 }, (_, index) => {
   const angle = index * Math.PI / 12
@@ -192,7 +193,11 @@ function scatterWingHighlights(candidates, targetCount, featured) {
   return { initial, candidates: body, featured, start, span, outerBand }
 }
 
-export function arrangeHubHighlights(geometry, lineGeometry, camera, width, height, flowAxes, { linkSides, wanderPx }) {
+export function arrangeHubHighlights(...args) {
+  return arrangeHubBuffers({ Matrix3, Vector3 }, ...args)
+}
+
+export function arrangeHubBuffers({ Matrix3, Vector3 }, geometry, lineGeometry, camera, width, height, flowAxes, { linkSides, wanderPx }) {
   if (!geometry || width <= 0 || height <= 0) return
 
   const { position, aPointStyle: styles, aRelativeCoord: relative, aPocketFrame: frame } = geometry.attributes

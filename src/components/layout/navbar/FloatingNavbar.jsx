@@ -27,7 +27,7 @@ const FloatingNavbar = memo(function FloatingNavbar({
             id="primary-navigation-panel"
             aria-label="Primary navigation"
             {...animation.panel}
-            className="fixed top-5 left-1/2 -translate-x-1/2 z-[95] overflow-hidden"
+            className="fixed top-5 left-1/2 -translate-x-1/2 z-[95] max-w-[calc(100vw-24px)] overflow-hidden"
             style={{
               background: 'var(--bg-surface)',
               border: '1.5px solid var(--border-glow)',

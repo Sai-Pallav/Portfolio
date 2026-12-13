@@ -54,7 +54,6 @@ export const WIRE_THEME_PALETTES = {
     neuralHazeScale: 0.34,
     neuralHazeAlphaCap: 0.014,
     neuralLineScale: 0.92,
-    neuralSignalGain: 1.04,
     neuralPointScale: 0.96,
   },
   // 5. Emerald Noir: Exact --accent (#10b981), --accent-secondary (#14b8a6), --accent-hover (#34d399)
@@ -95,7 +94,7 @@ export const WIRE_THEME_PALETTES = {
  * @returns {typeof WIRE_THEME_PALETTES['obsidian']}
  */
 export function getWireThemeConfig(themeKey) {
-  if (themeKey && WIRE_THEME_PALETTES[themeKey]) {
+  if (Object.hasOwn(WIRE_THEME_PALETTES, themeKey)) {
     return WIRE_THEME_PALETTES[themeKey]
   }
 

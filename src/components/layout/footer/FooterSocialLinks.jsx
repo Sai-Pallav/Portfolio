@@ -6,14 +6,14 @@ const variants = {
   pill: {
     label: 'Globe ring social and professional profiles',
     nav: 'flex flex-wrap items-center justify-center gap-2.5 sm:gap-3.5',
-    link: 'group relative inline-flex items-center gap-2.5 px-3.5 py-2 sm:px-4 sm:py-2.5 rounded-full bg-[var(--bg-surface)]/70 hover:bg-[var(--bg-raised)]/90 border border-white/[0.08] hover:border-[var(--accent)]/60 text-[var(--text-secondary)] hover:text-white transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-0.5 hover:shadow-[0_6px_20px_rgba(0,0,0,0.5),0_0_16px_var(--accent-glow)] active:translate-y-0 cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/60 select-none',
+    link: 'group relative inline-flex items-center gap-2.5 px-3.5 py-2 sm:px-4 sm:py-2.5 rounded-full bg-[var(--bg-surface)]/70 hover:bg-[var(--bg-raised)]/90 border border-white/[0.08] hover:border-[var(--accent)]/60 text-[var(--text-secondary)] hover:text-white transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-0.5 hover:shadow-[0_6px_20px_rgba(0,0,0,0.5),0_0_16px_var(--accent-glow)] active:translate-y-0 cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] select-none',
     icon: 'w-4 h-4 text-[var(--text-muted)] group-hover:text-[var(--accent)] transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-110 shrink-0',
     text: 'font-mono text-xs font-medium tracking-wider uppercase transition-colors duration-200',
   },
   compact: {
     label: 'Social and professional links',
     nav: 'flex flex-wrap justify-center md:justify-end items-center gap-x-5 gap-y-2.5 font-mono text-[11px] tracking-wider uppercase text-[var(--text-secondary)]',
-    link: 'group inline-flex items-center gap-1.5 py-1 px-2 -mx-1 rounded-md hover:text-[var(--text-primary)] hover:bg-white/[0.04] transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/60 focus-visible:rounded',
+    link: 'group inline-flex items-center gap-1.5 py-1 px-2 -mx-1 rounded-md hover:text-[var(--text-primary)] hover:bg-white/[0.04] transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:rounded',
     icon: 'w-3.5 h-3.5 text-[var(--text-muted)] group-hover:text-[var(--accent)] transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-110 shrink-0',
   },
 }

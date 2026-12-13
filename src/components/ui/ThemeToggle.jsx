@@ -29,7 +29,7 @@ export default function ThemeToggle({ showPicker, setShowPicker }) {
             ? `0 12px 40px rgba(0,0,0,0.8), 0 0 20px ${currentTheme.preview}40`
             : `0 8px 32px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255, 255, 255, 0.1)`
         }}
-        className="rounded-full focus-visible:ring-2 focus-visible:ring-accent backdrop-blur-md border flex items-center justify-center group text-xl cursor-pointer relative overflow-hidden z-10"
+        className="rounded-full bg-surface/80 focus-visible:outline-hidden focus-visible:ring-2! focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-surface backdrop-blur-md border flex items-center justify-center group text-xl cursor-pointer relative overflow-hidden z-10"
         style={{ width: FAB_SIZE, height: FAB_SIZE }}
         aria-label="Change color theme"
       >
