@@ -38,11 +38,13 @@ const ProjectsFilter = memo(function ProjectsFilter({ categories, activeCategory
         >
           <div
             aria-hidden="true"
-            className="absolute inset-y-0 left-0 w-1/3 bg-[#FAFAFA] rounded-full z-0 pointer-events-none shadow-[0_4px_12px_rgba(0,0,0,0.25)] transition-transform duration-[560ms] ease-[cubic-bezier(0.25,1,0.35,1)] motion-reduce:transition-none will-change-transform"
+            className="absolute inset-y-0 left-0 w-1/3 z-0 pointer-events-none transition-transform duration-[560ms] ease-[cubic-bezier(0.25,1,0.35,1)] motion-reduce:transition-none will-change-transform"
             style={{
               transform: `translate3d(${pillIndex * 100}%, 0, 0)`,
             }}
-          />
+          >
+            <div className="absolute inset-0.5 rounded-full bg-[#FAFAFA] shadow-[0_4px_12px_rgba(0,0,0,0.25)]" />
+          </div>
           {categories.map((cat, index) => {
             const isActive = pillCategory === cat.id;
             return (
@@ -64,7 +66,7 @@ const ProjectsFilter = memo(function ProjectsFilter({ categories, activeCategory
                   event.currentTarget.focus({ preventScroll: true });
                   onSelectCategory(cat.id);
                 }}
-                className="relative z-10 px-5 py-2 text-[11px] font-bold uppercase tracking-wider text-center whitespace-nowrap transition-colors duration-[480ms] ease-[cubic-bezier(0.25,1,0.35,1)] rounded-full cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/40 focus-visible:ring-offset-1 focus-visible:ring-offset-black"
+                className="relative z-10 min-h-10 [@media(pointer:coarse)]:min-h-11 px-5 py-2 text-[11px] font-bold uppercase tracking-wider text-center whitespace-nowrap transition-colors duration-[480ms] ease-[cubic-bezier(0.25,1,0.35,1)] rounded-full cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/40 focus-visible:ring-offset-1 focus-visible:ring-offset-black"
                 style={{
                   color: isActive ? "var(--bg)" : "var(--text-secondary)",
                 }}

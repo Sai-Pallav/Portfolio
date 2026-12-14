@@ -1,5 +1,4 @@
 import { useCallback, useState } from 'react'
-import Footer from '@/components/layout/Footer'
 import Navbar from '@/components/layout/Navbar'
 import BackToTop from '@/components/ui/BackToTop'
 import CustomCursor from '@/components/ui/CustomCursor'
@@ -63,7 +62,6 @@ function App() {
           )}
           <Contact />
         </main>
-        <Footer />
       </SmoothScroll>
     </div>
   )

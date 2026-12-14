@@ -17,7 +17,7 @@ const SkillsGrid = memo(function SkillsGrid() {
       variants={prefersReducedMotion ? REDUCED_GRID_VARIANTS : GRID_CONTAINER_VARIANTS}
       initial={prefersReducedMotion ? false : 'hidden'}
       animate="visible"
-      className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8 w-full max-w-7xl mx-auto px-4"
+      className="skills-grid grid w-full gap-[clamp(0.875rem,2vw,2rem)]"
     >
       {Object.entries(skills).map(([categoryKey, categoryItems]) => {
         if (!categoryItems || categoryItems.length === 0) return null

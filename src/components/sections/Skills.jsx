@@ -59,12 +59,12 @@ function Skills() {
     <section
       id="skills"
       aria-labelledby="skills-heading"
-      className="py-24 relative overflow-hidden bg-[var(--bg)]"
+      className="py-[clamp(3.5rem,7vw,6rem)] relative overflow-hidden bg-[var(--bg)]"
       style={SECTION_STYLE}
     >
       <SkillsBackground />
 
-      <div className="container mx-auto px-4 relative z-10 flex flex-col items-center">
+      <div className="mx-auto px-[clamp(1rem,3.5vw,3rem)] relative z-10">
         <motion.div
           ref={ref}
           variants={prefersReducedMotion ? REDUCED_CONTAINER_VARIANTS : SKILLS_CONTAINER_VARIANTS}

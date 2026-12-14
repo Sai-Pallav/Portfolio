@@ -41,17 +41,19 @@ const SkillsViewToggle = memo(function SkillsViewToggle({ view, onViewChange }) 
       role="tablist"
       aria-label="Skills display view"
       variants={prefersReducedMotion ? REDUCED_STATIC_VARIANTS : SKILLS_TOGGLE_VARIANTS}
-      className="flex items-center relative bg-[var(--bg-surface)]/60 border border-white/[0.06] p-1 rounded-full backdrop-blur-xl mb-16 shadow-[inset_0_1px_1px_rgba(255,255,255,0.02),0_12px_40px_rgba(0,0,0,0.5)]"
+      className="flex w-[clamp(11rem,22vw,12.5rem)] max-w-full items-center relative bg-[var(--bg-surface)]/60 border border-white/[0.06] p-1 rounded-full backdrop-blur-xl mb-[clamp(1.25rem,4vw,3.5rem)] shadow-[inset_0_1px_1px_rgba(255,255,255,0.02),0_12px_40px_rgba(0,0,0,0.5)]"
     >
-      <div role="presentation" className="relative grid grid-cols-2 items-center">
+      <div role="presentation" className="relative grid w-full grid-cols-2 items-center">
         <div
           aria-hidden="true"
-          className="absolute inset-y-0 left-0 w-1/2 bg-[#FAFAFA] rounded-full z-0 pointer-events-none shadow-[0_4px_12px_rgba(0,0,0,0.25)] transition-transform duration-[250ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none will-change-transform"
+          className="absolute inset-y-0 left-0 w-1/2 z-0 pointer-events-none transition-transform duration-[250ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none will-change-transform"
           style={{
             transform: `translate3d(${activeIndex * 100}%, 0, 0)`,
             transitionDuration: prefersReducedMotion ? '0ms' : undefined,
           }}
-        />
+        >
+          <div className="absolute inset-0.5 rounded-full bg-[#FAFAFA] shadow-[0_4px_12px_rgba(0,0,0,0.25)]" />
+        </div>
         {VIEW_OPTIONS.map(({ id, label }, index) => {
           const isActive = view === id
           return (
@@ -68,7 +70,7 @@ const SkillsViewToggle = memo(function SkillsViewToggle({ view, onViewChange }) 
               tabIndex={isActive ? 0 : -1}
               onClick={() => onViewChange(id)}
               onKeyDown={(e) => handleKeyDown(e, index)}
-              className="relative z-10 px-5 py-2 text-[11px] font-bold uppercase tracking-wider text-center whitespace-nowrap transition-colors duration-[250ms] motion-reduce:transition-none rounded-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              className="relative z-10 min-h-10 [@media(pointer:coarse)]:min-h-11 py-2 text-[11px] font-bold uppercase tracking-wider text-center whitespace-nowrap transition-colors duration-[250ms] motion-reduce:transition-none rounded-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
               style={{
                 color: isActive ? 'var(--bg)' : 'var(--text-secondary)',
                 transitionDuration: prefersReducedMotion ? '0ms' : undefined,

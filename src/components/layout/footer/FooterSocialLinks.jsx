@@ -5,10 +5,12 @@ import { FOOTER_LINKS } from './footerLinks'
 const variants = {
   pill: {
     label: 'Globe ring social and professional profiles',
-    nav: 'flex flex-wrap items-center justify-center gap-2.5 sm:gap-3.5',
-    link: 'group relative inline-flex items-center gap-2.5 px-3.5 py-2 sm:px-4 sm:py-2.5 rounded-full bg-[var(--bg-surface)]/70 hover:bg-[var(--bg-raised)]/90 border border-white/[0.08] hover:border-[var(--accent)]/60 text-[var(--text-secondary)] hover:text-white transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-0.5 hover:shadow-[0_6px_20px_rgba(0,0,0,0.5),0_0_16px_var(--accent-glow)] active:translate-y-0 cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] select-none',
-    icon: 'w-4 h-4 text-[var(--text-muted)] group-hover:text-[var(--accent)] transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-110 shrink-0',
-    text: 'font-mono text-xs font-medium tracking-wider uppercase transition-colors duration-200',
+    nav: 'footer-links-grid flex flex-wrap md:flex-nowrap items-center justify-center gap-2.5 md:gap-2 lg:gap-3.5 w-full mx-auto',
+    link: 'footer-link-card group relative overflow-hidden inline-flex items-center justify-center gap-2 h-[42px] px-3.5 md:px-3 lg:px-4 rounded-xl backdrop-blur-md text-[var(--text-secondary)] hover:text-[var(--text-heading)] focus-visible:text-[var(--text-heading)] transition-[color,border-color,box-shadow,transform,opacity] duration-200 ease-out cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] select-none',
+    icon: 'relative z-10 w-3.5 h-3.5 text-white/55 group-hover:text-[var(--accent)] group-focus-visible:text-[var(--accent)] transition-[color,transform] duration-200 ease-out group-hover:scale-110 shrink-0',
+    text: 'relative z-10 text-xs font-medium tracking-wide whitespace-nowrap transition-colors duration-200',
+    topEdge: 'pointer-events-none absolute top-0 inset-x-3 h-px bg-gradient-to-r from-transparent via-[var(--accent)] to-transparent opacity-30 transition-opacity duration-200 group-hover:opacity-85 group-focus-visible:opacity-85',
+    bottomEdge: 'pointer-events-none absolute bottom-0 inset-x-4 h-px bg-gradient-to-r from-transparent via-[var(--accent)] to-transparent opacity-0 transition-opacity duration-200 group-hover:opacity-45 group-focus-visible:opacity-45',
   },
   compact: {
     label: 'Social and professional links',
@@ -43,8 +45,16 @@ const FooterSocialLinks = memo(function FooterSocialLinks({
               aria-label={isPill ? accessibleLabel : undefined}
               className={styles.link}
             >
-              <SocialIcon platform={link.platform} className={styles.icon} aria-hidden="true" />
-              <span className={styles.text}>{label}</span>
+              {isPill && <span aria-hidden="true" className={styles.topEdge} />}
+              <SocialIcon
+                platform={link.platform}
+                className={copied ? 'relative z-10 w-3.5 h-3.5 text-[var(--accent)] shrink-0' : styles.icon}
+                aria-hidden="true"
+              />
+              <span className={copied ? `${styles.text} text-[var(--accent)]` : styles.text}>
+                {label}
+              </span>
+              {isPill && <span aria-hidden="true" className={styles.bottomEdge} />}
             </a>
           )
         })}

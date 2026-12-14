@@ -10,10 +10,40 @@
   mask-image: radial-gradient(ellipse at center, black 40%, transparent 95%);
 }
 
+.skills-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18.5rem), 1fr));
+}
+
+.skills-marquee {
+  container-type: inline-size;
+}
+
 .skills-marquee-mask {
+  --marquee-unit: clamp(0.42px, 0.114cqi, 1px);
+  --marquee-gap-reduction: clamp(0px, 7rem - 11.2cqi, 1.5cqi);
+  --marquee-tile-radius: clamp(0.75rem, 2.5cqi, 1.5rem);
+  height: clamp(15rem, 50cqi, 31.25rem);
   contain: layout paint;
-  -webkit-mask-image: radial-gradient(ellipse at center, black 30%, transparent 80%);
-  mask-image: radial-gradient(ellipse at center, black 30%, transparent 80%);
+  -webkit-mask-image: radial-gradient(ellipse closest-side, black 42%, transparent 100%);
+  mask-image: radial-gradient(ellipse closest-side, black 42%, transparent 100%);
+}
+
+@supports (mask-composite: intersect) {
+  .skills-marquee-mask {
+    /* Overlap the side fades to round off the corners. */
+    --marquee-edge-fade:
+      transparent,
+      rgb(0 0 0 / 0.15) 5%,
+      rgb(0 0 0 / 0.65) 12%,
+      black 20% 80%,
+      rgb(0 0 0 / 0.65) 88%,
+      rgb(0 0 0 / 0.15) 95%,
+      transparent;
+    mask-image:
+      linear-gradient(to right, var(--marquee-edge-fade)),
+      linear-gradient(to bottom, var(--marquee-edge-fade));
+    mask-composite: intersect;
+  }
 }
 
 @keyframes skills-panel-enter {
@@ -37,41 +67,27 @@
   }
 }
 
-/* ─── Pure CSS 3D Marquee Track Keyframes (1P = 1320px at 40px/s = 33s) ─── */
+/* The track travels one full set of tiles at every canvas size. */
 
 @keyframes skills-marquee-up {
   from {
-    transform: translate3d(0, 660px, 0);
+    transform: translate3d(0, var(--marquee-half-travel), 0);
   }
   to {
-    transform: translate3d(0, -660px, 0);
-  }
-}
-
-@keyframes skills-marquee-down {
-  from {
-    transform: translate3d(0, -660px, 0);
-  }
-  to {
-    transform: translate3d(0, 660px, 0);
+    transform: translate3d(0, calc(-1 * var(--marquee-half-travel)), 0);
   }
 }
 
 .skills-marquee-track {
-  animation-duration: 33s;
+  animation-name: skills-marquee-up;
   animation-timing-function: linear;
   animation-iteration-count: infinite;
-  animation-delay: -16.5s;
   animation-play-state: paused;
   will-change: transform;
 }
 
-.skills-marquee-track--up {
-  animation-name: skills-marquee-up;
-}
-
 .skills-marquee-track--down {
-  animation-name: skills-marquee-down;
+  animation-direction: reverse;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -83,12 +99,28 @@
 
 /* ─── GPU-Composited Marquee Tile States ─── */
 
+.skills-marquee-tile,
+.skills-marquee-tile::before,
+.skills-marquee-surface,
+.skills-marquee-accent-border {
+  border-radius: var(--marquee-tile-radius);
+}
+
+.skills-marquee-icon-size {
+  width: calc(80 * var(--marquee-unit));
+  height: calc(80 * var(--marquee-unit));
+}
+
+.skills-marquee-icon-size--with-label {
+  width: calc(48 * var(--marquee-unit));
+  height: calc(48 * var(--marquee-unit));
+}
+
 .skills-marquee-tile::before {
   content: '';
   position: absolute;
   inset: 0;
   z-index: 0;
-  border-radius: 1.5rem;
   pointer-events: none;
   box-shadow: 0 24px 48px -12px var(--border-glow);
   opacity: 0;
@@ -149,6 +181,66 @@
 
 .skills-marquee-icon--dark {
   filter: invert(1) grayscale(1);
+}
+
+.skills-marquee-tile-label {
+  color: rgb(255 255 255 / 0.65);
+  font-size: clamp(0.4375rem, 1cqi, 0.5625rem);
+}
+
+.skills-marquee-category-legend {
+  display: none;
+}
+
+@media (width < 48rem), (pointer: coarse) and (width < 60rem) {
+  .skills-marquee-mask {
+    --marquee-unit: clamp(0.46px, 0.123cqi, 1px);
+    --marquee-grid-scale: 0.95;
+    --marquee-gap-scale: 1.12;
+  }
+
+  .skills-marquee-floating-categories {
+    display: none;
+  }
+
+  .skills-marquee-category-legend {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.375rem;
+    max-width: clamp(18rem, 75cqi, 32rem);
+    margin-inline: auto;
+    margin-block-end: 0.5rem;
+  }
+
+  .skills-marquee-category-legend li {
+    padding: 0.25rem 0.5rem;
+    border: 1px solid rgb(255 255 255 / 0.09);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--bg-raised) 70%, transparent);
+    color: var(--text-primary);
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1.25;
+  }
+
+  .skills-marquee-surface {
+    border-color: rgb(255 255 255 / 0.075);
+    background-color: rgb(15 15 18 / 0.65);
+  }
+
+  .skills-marquee-icon {
+    opacity: 0.57;
+  }
+
+  .skills-marquee-icon--secondary {
+    opacity: 0.46;
+  }
+
+  .skills-marquee-tile-label {
+    color: rgb(255 255 255 / 0.76);
+    font-size: 0.625rem;
+  }
 }
 
 /* Hover & keyboard focus lift */

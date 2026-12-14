@@ -19,17 +19,23 @@ const REDUCED_TOOLTIP_VARIANTS = {
 }
 const ACCENT_BORDER_STYLE = { border: '1px solid var(--accent)' }
 const TILE_SIZE_STYLE = {
-  width: `${MARQUEE_SCROLL_CONFIG.TILE_SIZE}px`,
-  height: `${MARQUEE_SCROLL_CONFIG.TILE_SIZE}px`,
+  width: 'var(--marquee-tile-size)',
+  height: 'var(--marquee-tile-size)',
   contain: 'layout style',
 }
+const MARQUEE_GEOMETRY_STYLE = {
+  '--marquee-tile-size': `calc(${MARQUEE_SCROLL_CONFIG.TILE_SIZE} * var(--marquee-unit) * var(--marquee-grid-scale, 1))`,
+  '--marquee-tile-gap': `calc(${MARQUEE_SCROLL_CONFIG.TILE_GAP} * var(--marquee-unit) * var(--marquee-grid-scale, 1) * var(--marquee-gap-scale, 1) - var(--marquee-gap-reduction))`,
+}
+// Keep tile-width columns when the canvas is narrower than the tilted grid.
+const MARQUEE_GRID_CLASSES = 'relative grid shrink-0 grid-flow-col auto-cols-[var(--marquee-tile-size)] transform-3d origin-center'
 const COLUMN_GRID_STYLE = {
   transform: 'rotateX(55deg) rotateY(0deg) rotateZ(-45deg)',
-  gap: `${MARQUEE_SCROLL_CONFIG.TILE_GAP}px`,
+  columnGap: 'var(--marquee-tile-gap)',
 }
 const HEADER_GRID_STYLE = {
-  transform: 'rotateX(55deg) rotateY(0deg) rotateZ(-45deg) translateZ(30px)',
-  gap: `${MARQUEE_SCROLL_CONFIG.TILE_GAP}px`,
+  transform: 'rotateX(55deg) rotateY(0deg) rotateZ(-45deg) translateZ(calc(30 * var(--marquee-unit)))',
+  columnGap: 'var(--marquee-tile-gap)',
 }
 const TOOLTIP_SURFACE_STYLE = {
   background: `
@@ -63,7 +69,7 @@ function defaultRenderCardContent(item, { shouldEagerLoad = false } = {}) {
   const src = typeof item === 'string' ? item : item?.url
   if (!src) return null
   return (
-    <div className="z-10 size-20 flex items-center justify-center">
+    <div className="z-10 skills-marquee-icon-size flex items-center justify-center">
       <img
         src={src}
         alt=""
@@ -150,7 +156,7 @@ const MarqueeCard = memo(function MarqueeCard({
       }}
       tabIndex={isKeyboardTabStop ? 0 : -1}
       className={cn(
-        'skills-marquee-tile relative cursor-default pointer-events-auto rounded-3xl group/tile focus-visible:outline-none',
+        'skills-marquee-tile relative cursor-default pointer-events-auto group/tile focus-visible:outline-none',
         isFocused && 'skills-marquee-tile--focused',
         isKeyPressed && 'skills-marquee-tile--pressed',
         prefersReducedMotion && 'skills-marquee-tile--reduced',
@@ -167,7 +173,7 @@ const MarqueeCard = memo(function MarqueeCard({
       aria-describedby={isFocused ? tooltipId : undefined}
       aria-hidden={!isKeyboardTabStop ? 'true' : undefined}
     >
-      <div className="skills-marquee-surface absolute inset-0 overflow-hidden rounded-3xl border border-white/[0.04] shadow-[inset_0_1px_1px_rgba(255,255,255,0.05),0_4px_12px_rgba(0,0,0,0.4)] flex flex-col items-center justify-center group-focus-visible/tile:ring-2 group-focus-visible/tile:ring-[var(--accent)] group-focus-visible/tile:ring-offset-4 group-focus-visible/tile:ring-offset-[var(--bg)]">
+      <div className="skills-marquee-surface absolute inset-0 overflow-hidden border border-white/[0.04] shadow-[inset_0_1px_1px_rgba(255,255,255,0.05),0_4px_12px_rgba(0,0,0,0.4)] flex flex-col items-center justify-center group-focus-visible/tile:ring-2 group-focus-visible/tile:ring-[var(--accent)] group-focus-visible/tile:ring-offset-4 group-focus-visible/tile:ring-offset-[var(--bg)]">
         <div className="absolute inset-0 pointer-events-none bg-white/[0.02]" />
         <div className="skills-marquee-highlight absolute inset-0 pointer-events-none" />
 
@@ -176,7 +182,7 @@ const MarqueeCard = memo(function MarqueeCard({
           : defaultRenderCardContent(item, { shouldEagerLoad })}
 
         <div
-          className="skills-marquee-accent-border absolute inset-0 rounded-3xl pointer-events-none"
+          className="skills-marquee-accent-border absolute inset-0 pointer-events-none"
           style={ACCENT_BORDER_STYLE}
         />
       </div>
@@ -236,10 +242,12 @@ const MarqueeColumn = memo(function MarqueeColumn({
   }, [subarray, maxItems])
 
   const trackStyle = useMemo(() => {
-    const totalHeight = maxItems * MARQUEE_SCROLL_CONFIG.ITEM_HEIGHT
-    const cycleDuration = totalHeight / (MARQUEE_SCROLL_CONFIG.SPEED_PX_PER_S || 40)
+    const itemHeight = MARQUEE_SCROLL_CONFIG.TILE_SIZE + MARQUEE_SCROLL_CONFIG.TILE_GAP
+    const totalHeight = maxItems * itemHeight
+    const cycleDuration = totalHeight / MARQUEE_SCROLL_CONFIG.SPEED_PX_PER_S
     return {
-      gap: `${MARQUEE_SCROLL_CONFIG.TILE_GAP}px`,
+      '--marquee-half-travel': `calc(${maxItems / 2} * (var(--marquee-tile-size) + var(--marquee-tile-gap)))`,
+      rowGap: 'var(--marquee-tile-gap)',
       animationDuration: `${cycleDuration}s`,
       animationDelay: `${-(cycleDuration / 2)}s`,
     }
@@ -264,7 +272,7 @@ const MarqueeColumn = memo(function MarqueeColumn({
       ref={trackRef}
       className={cn(
         'skills-marquee-track flex flex-col items-start',
-        direction < 0 ? 'skills-marquee-track--up' : 'skills-marquee-track--down',
+        direction >= 0 && 'skills-marquee-track--down',
       )}
       style={trackStyle}
       role="list"
@@ -365,6 +373,7 @@ export const ThreeDMarquee = memo(function ThreeDMarquee({
     Array.isArray(directionPattern) && directionPattern.length > 0
       ? directionPattern
       : DEFAULT_DIRECTION_PATTERN
+  const hasColumnHeaders = Array.isArray(columnHeaders) && columnHeaders.length > 0
 
   return (
     <div
@@ -401,14 +410,23 @@ export const ThreeDMarquee = memo(function ThreeDMarquee({
         </div>
       </motion.div>
 
+      {hasColumnHeaders && (
+        <ul aria-hidden="true" className="skills-marquee-category-legend">
+          {columnHeaders.map((header, index) => (
+            <li key={index}>{header}</li>
+          ))}
+        </ul>
+      )}
+
       {/* ── The actual 3D grid (overflow-hidden for edge clipping) ── */}
       <div
-        className="mx-auto block h-[500px] w-full overflow-hidden rounded-3xl max-sm:h-[350px] relative skills-marquee-mask"
+        className="skills-marquee-mask relative w-full overflow-hidden rounded-3xl"
+        style={MARQUEE_GEOMETRY_STYLE}
       >
         <div className="absolute inset-0 flex items-center justify-center">
           <div
             style={COLUMN_GRID_STYLE}
-            className="relative grid grid-cols-5 scale-75 sm:scale-90 lg:scale-100 transform-3d origin-center pointer-events-none"
+            className={cn(MARQUEE_GRID_CLASSES, 'pointer-events-none')}
           >
             {chunks.map((subarray, colIndex) => {
               const direction = resolvedPattern[colIndex % resolvedPattern.length] ?? -1
@@ -435,29 +453,28 @@ export const ThreeDMarquee = memo(function ThreeDMarquee({
           </div>
         </div>
 
-        {Array.isArray(columnHeaders) && columnHeaders.length > 0 && (
+        {hasColumnHeaders && (
           <div
             aria-hidden="true"
-            className="absolute inset-0 flex items-center justify-center pointer-events-none z-10"
+            className="skills-marquee-floating-categories absolute inset-0 flex items-center justify-center pointer-events-none z-10"
           >
             <div
               style={HEADER_GRID_STYLE}
-              className="relative grid grid-cols-5 scale-75 sm:scale-90 lg:scale-100 transform-3d origin-center"
+              className={MARQUEE_GRID_CLASSES}
             >
               {columnHeaders.map((header, i) => {
                 const topPos = headerOffsets[i] ?? (-360 + i * 114)
                 return (
                   <div
                     key={i}
-                    className="flex justify-center relative"
-                    style={{ width: MARQUEE_SCROLL_CONFIG.TILE_SIZE }}
+                    className="relative flex justify-center"
                   >
                     <div
                       className="absolute transition-opacity duration-300"
-                      style={{ top: `${topPos}px`, opacity: hoveredItem ? 0 : 1 }}
+                      style={{ top: `calc(${topPos} * var(--marquee-unit))`, opacity: hoveredItem ? 0 : 1 }}
                     >
                       <div
-                        className="flex items-center justify-center px-5 py-2 rounded-full text-[10px] font-mono font-bold tracking-[0.2em] uppercase whitespace-nowrap border transition-opacity duration-300"
+                        className="flex items-center justify-center px-[clamp(0.5rem,2cqi,1.25rem)] py-[clamp(0.1875rem,0.8cqi,0.5rem)] rounded-full text-[clamp(0.4375rem,1.1cqi,0.625rem)] font-mono font-bold tracking-[0.2em] uppercase whitespace-nowrap border transition-opacity duration-300"
                         style={HEADER_PILL_STYLE}
                       >
                         {header}

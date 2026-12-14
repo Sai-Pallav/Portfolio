@@ -3,7 +3,6 @@ import { useReducedMotion } from 'framer-motion'
 import { ThreeDMarquee } from '@/components/ui/3d-marquee'
 import { SKILL_MARQUEE_COLUMNS } from '@/data/skills'
 import { cn } from '@/lib/utils'
-import { MARQUEE_SCROLL_CONFIG } from './skillsConfig'
 import {
   buildMarqueeColumnEntries,
   getDeviconUrl,
@@ -15,13 +14,9 @@ const MARQUEE_COLUMNS = buildMarqueeColumnEntries(SKILL_MARQUEE_COLUMNS)
 const MARQUEE_HEADERS = SKILL_MARQUEE_COLUMNS.map((column) => column.title)
 
 const LABEL_TEXT_STYLE = {
-  fontSize: '9px',
   fontWeight: 700,
   letterSpacing: '0.05em',
   textTransform: 'uppercase',
-  color: 'rgba(255,255,255,0.65)',
-  maxWidth: `${MARQUEE_SCROLL_CONFIG.TILE_SIZE - 16}px`,
-  wordBreak: 'break-word',
 }
 
 function getSkillHoverPayload(item) {
@@ -53,7 +48,7 @@ function renderSkillCardContent(item, { shouldEagerLoad = false } = {}) {
       <div
         className={cn(
           'skills-marquee-icon-wrap relative z-10 flex items-center justify-center pointer-events-none',
-          skill?.label ? 'size-12' : 'size-20',
+          skill?.label ? 'skills-marquee-icon-size--with-label' : 'skills-marquee-icon-size',
           !isPrimary && 'skills-marquee-icon-wrap--secondary',
         )}
       >
@@ -75,7 +70,7 @@ function renderSkillCardContent(item, { shouldEagerLoad = false } = {}) {
 
       {skill?.label && (
         <div
-          className="z-10 px-2 text-center leading-tight mt-1.5 pointer-events-none"
+          className="skills-marquee-tile-label z-10 max-w-full px-1 text-center leading-tight mt-0.5 sm:mt-1.5 [overflow-wrap:anywhere] pointer-events-none"
           style={LABEL_TEXT_STYLE}
         >
           {skill.label}
@@ -139,7 +134,7 @@ const SkillsMarquee = memo(function SkillsMarquee({ isActive = true }) {
   const prefersReducedMotion = Boolean(useReducedMotion())
 
   return (
-    <div className="mx-auto w-full max-w-7xl relative">
+    <div className="skills-marquee w-full">
       <ThreeDMarquee
         images={MARQUEE_COLUMNS}
         columnHeaders={MARQUEE_HEADERS}

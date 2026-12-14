@@ -37,7 +37,7 @@ export default memo(function ContactHero() {
   const paragraph = useHeroEntry(reducedMotion, 0.25)
 
   return (
-    <div className="contact-hero w-full relative z-20 flex flex-col items-start text-left">
+    <div className="contact-hero w-full relative z-20 flex flex-col items-center text-center">
       <motion.h2
         id="contact-heading"
         tabIndex={-1}
@@ -54,7 +54,7 @@ export default memo(function ContactHero() {
 
       <motion.p
         {...paragraph}
-        className="text-[15px] md:text-[16px] leading-relaxed text-white/75 font-normal w-full text-justify md:text-left max-w-3xl"
+        className="text-[15px] md:text-[16px] leading-relaxed text-white/75 font-normal w-full text-center mx-auto max-w-3xl"
       >
         {DECORATIVE_TEXT}
       </motion.p>
