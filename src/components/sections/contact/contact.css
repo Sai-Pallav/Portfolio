@@ -2,6 +2,64 @@
   animation-play-state: paused !important;
 }
 
+/* ============================================================================
+   CONTACT ATMOSPHERE — Sculpted volumetric dark-space stage
+   Dials are exposed as --contact-* custom properties on #contact.
+   ============================================================================ */
+#contact {
+  --contact-equator-y: 524px;
+  --contact-wash-opacity: 1;
+  --contact-grain-opacity: 0.032;
+  --contact-edge-opacity: 1;
+}
+
+#contact .contact-hero h2 {
+  margin-bottom: 1.25rem;
+}
+
+@media (min-width: 48rem) and (max-height: 780px) {
+  #contact {
+    padding-top: 5.5rem;
+    padding-bottom: 1.25rem;
+  }
+
+  #contact .contact-hero h2 {
+    margin-bottom: 1rem;
+  }
+
+  #contact .contact-scene {
+    margin-top: -0.5rem;
+  }
+}
+
+/* Per-theme perceptual luminance calibration (~0.75x–0.82x scale on bright hues vs violet/obsidian) */
+:root[data-theme="obsidian"] #contact,
+:root[data-theme="professional"] #contact,
+:root[data-theme="midnight-violet"] #contact {
+  --contact-wash-opacity: 1;
+  --contact-edge-opacity: 1;
+}
+
+:root[data-theme="graphite"] #contact {
+  --contact-wash-opacity: 0.94;
+  --contact-edge-opacity: 0.94;
+}
+
+:root[data-theme="nordic-frost"] #contact {
+  --contact-wash-opacity: 0.82;
+  --contact-edge-opacity: 0.88;
+}
+
+:root[data-theme="emerald-noir"] #contact {
+  --contact-wash-opacity: 0.78;
+  --contact-edge-opacity: 0.85;
+}
+
+:root[data-theme="electric-blue"] #contact {
+  --contact-wash-opacity: 0.75;
+  --contact-edge-opacity: 0.82;
+}
+
 #contact .contact-atmosphere {
   position: absolute;
   inset: 0;
@@ -17,30 +75,141 @@
 }
 
 #contact .contact-foundation {
-  background:
-    radial-gradient(ellipse 160% 120% at 50% 55%, #08080c 0%, #050508 50%, #030304 100%),
-    radial-gradient(ellipse 200% 160% at 50% 40%, color-mix(in srgb, var(--accent) 3.5%, transparent) 0%, color-mix(in srgb, var(--accent) 1.2%, transparent) 40%, transparent 85%);
+  background-color: color-mix(in srgb, var(--bg) 68%, #020204);
+  background-image: radial-gradient(
+    ellipse 108% 76% at 50% 38%,
+    color-mix(in srgb, var(--bg-surface) 14%, #050508) 0%,
+    color-mix(in srgb, var(--bg) 52%, #030305) 56%,
+    #020203 100%
+  );
 }
 
+/* Static tiled SVG feTurbulence anti-banding film grain across foundation, wash, and vignette */
+#contact .contact-foundation::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+  background-size: 180px 180px;
+  opacity: var(--contact-grain-opacity, 0.03);
+  mix-blend-mode: soft-light;
+}
+
+/* Multi-stop volumetric light washes (equatorial stage + upper-right diagonal key drift) */
 #contact .contact-wash {
-  background: radial-gradient(ellipse 140% 50% at 50% 0%, color-mix(in srgb, var(--accent) 4.5%, transparent) 0%, color-mix(in srgb, var(--accent) 1.6%, transparent) 35%, transparent 70%);
+  z-index: 1;
+  opacity: var(--contact-wash-opacity, 1);
+  transition: opacity 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+  background:
+    /* Equatorial Horizon Stage — cohesive luminous stage behind globe & convergence tips, 0% before side pockets */
+    radial-gradient(
+      ellipse 20% 9.5% at 50% var(--contact-equator-y, 524px),
+      color-mix(in srgb, var(--accent-secondary) 8.2%, transparent) 0%,
+      color-mix(in srgb, var(--accent-secondary) 5.8%, transparent) 18%,
+      color-mix(in srgb, var(--accent) 3.4%, transparent) 38%,
+      color-mix(in srgb, var(--accent) 1.4%, transparent) 56%,
+      color-mix(in srgb, var(--accent) 0.35%, transparent) 72%,
+      transparent 86%
+    ),
+    radial-gradient(
+      ellipse 38% 13% at 50% var(--contact-equator-y, 524px),
+      color-mix(in srgb, var(--accent) 12.8%, transparent) 0%,
+      color-mix(in srgb, var(--accent) 10.6%, transparent) 15%,
+      color-mix(in srgb, var(--accent-secondary) 7.4%, transparent) 30%,
+      color-mix(in srgb, var(--accent) 4.2%, transparent) 44%,
+      color-mix(in srgb, var(--accent) 1.7%, transparent) 58%,
+      color-mix(in srgb, var(--accent) 0.45%, transparent) 70%,
+      transparent 80%
+    ),
+    /* Diagonal Upper-Right Key Drift — calm upper sky depth drifting from "into Reality" toward the central globe */
+    radial-gradient(
+      ellipse 36% 25% at 75% 19%,
+      color-mix(in srgb, var(--accent-secondary) 10%, transparent) 0%,
+      color-mix(in srgb, var(--accent-secondary) 7.8%, transparent) 16%,
+      color-mix(in srgb, var(--accent) 5.2%, transparent) 32%,
+      color-mix(in srgb, var(--accent) 2.7%, transparent) 48%,
+      color-mix(in srgb, var(--accent) 1.0%, transparent) 64%,
+      color-mix(in srgb, var(--accent) 0.25%, transparent) 78%,
+      transparent 90%
+    ),
+    radial-gradient(
+      ellipse 30% 24% at 61% 33%,
+      color-mix(in srgb, var(--accent) 4.6%, transparent) 0%,
+      color-mix(in srgb, var(--accent) 3.1%, transparent) 18%,
+      color-mix(in srgb, var(--accent-secondary) 1.7%, transparent) 38%,
+      color-mix(in srgb, var(--accent) 0.7%, transparent) 56%,
+      color-mix(in srgb, var(--accent) 0.15%, transparent) 74%,
+      transparent 88%
+    );
 }
 
 #contact .contact-vignette {
-  background:
-    radial-gradient(ellipse 120% 50% at 50% -2%, rgba(255,255,255,0.025) 0%, rgba(255,255,255,0.008) 35%, transparent 70%),
-    radial-gradient(ellipse 110% 85% at 50% 46%, transparent 35%, rgba(0,0,0,0.22) 60%, rgba(0,0,0,0.60) 85%, rgba(0,0,0,0.85) 100%);
+  z-index: 3;
+  background: radial-gradient(
+    ellipse 110% 94% at 50% 42%,
+    transparent 50%,
+    rgba(0, 0, 0, 0.10) 64%,
+    rgba(0, 0, 0, 0.26) 76%,
+    rgba(0, 0, 0, 0.54) 87%,
+    rgba(0, 0, 0, 0.78) 94%,
+    rgba(0, 0, 0, 0.90) 100%
+  );
 }
 
 #contact .contact-edge {
   position: absolute;
   inset: 0 0 auto;
+  z-index: 5;
   height: 1px;
-  background: linear-gradient(to right, transparent 8%, color-mix(in srgb, var(--accent) 14%, transparent) 30%, color-mix(in srgb, var(--accent) 26%, transparent) 50%, color-mix(in srgb, var(--accent) 14%, transparent) 70%, transparent 92%);
+  opacity: var(--contact-edge-opacity, 1);
+  transition: opacity 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+  background: linear-gradient(
+    to right,
+    transparent 6%,
+    color-mix(in srgb, var(--accent) 14%, var(--border)) 30%,
+    color-mix(in srgb, var(--accent) 30%, rgba(255, 255, 255, 0.1)) 50%,
+    color-mix(in srgb, var(--accent) 14%, var(--border)) 70%,
+    transparent 94%
+  );
+}
+
+#contact .contact-edge::after {
+  content: '';
+  position: absolute;
+  inset: 1px 0 auto;
+  height: 150px;
+  background: radial-gradient(
+    ellipse 46% 100% at 50% 0%,
+    color-mix(in srgb, var(--accent) 5.2%, rgba(255, 255, 255, 0.012)) 0%,
+    color-mix(in srgb, var(--accent) 3.8%, transparent) 20%,
+    color-mix(in srgb, var(--accent-secondary) 2.2%, transparent) 42%,
+    color-mix(in srgb, var(--accent) 0.9%, transparent) 62%,
+    color-mix(in srgb, var(--accent) 0.2%, transparent) 78%,
+    transparent 90%
+  );
+}
+
+#contact .contact-edge-bottom {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 5;
+  height: 1px;
+  opacity: var(--contact-edge-opacity, 1);
+  transition: opacity 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+  background: linear-gradient(
+    to right,
+    transparent 10%,
+    color-mix(in srgb, var(--accent) 10%, var(--border)) 34%,
+    color-mix(in srgb, var(--accent) 22%, var(--border)) 50%,
+    color-mix(in srgb, var(--accent) 10%, var(--border)) 66%,
+    transparent 90%
+  );
 }
 
 #contact .contact-scene {
-  background: radial-gradient(ellipse 58% 43% at 50% 50%, color-mix(in srgb, var(--accent) 7%, transparent) 0%, color-mix(in srgb, var(--accent) 3%, transparent) 34%, color-mix(in srgb, var(--accent-secondary) 1.2%, transparent) 63%, transparent 88%);
+  background: none;
 }
 
 #contact-globe-inner {
@@ -96,7 +265,7 @@
 /* Reserve space outside the square canvas so the static controls never
    cover the resting globe or change the wire projection. */
 #contact .contact-scene:has(.contact-actions-static) {
-  margin-top: 7.5rem;
+  margin-top: 6.75rem;
 }
 
 #contact .contact-actions-static {
@@ -131,6 +300,10 @@
   #contact .contact-globe {
     transform: none !important;
     opacity: 1 !important;
+  }
+
+  #contact :is(.contact-wash, .contact-edge, .contact-edge-bottom) {
+    transition: none !important;
   }
 
   #contact .contact-actions-static * {

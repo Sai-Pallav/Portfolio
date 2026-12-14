@@ -13,7 +13,7 @@ import './contact.css'
 // Keep the wire and globe slots identical on either side of the import boundary.
 function SceneFrame({ wire, children, globeRef }) {
   return (
-    <div className="contact-scene relative w-full mt-8 lg:mt-10">
+    <div className="contact-scene relative w-full mt-1 lg:mt-0">
       <div className="absolute -inset-y-24 md:-inset-y-32 lg:-inset-y-44 left-1/2 -translate-x-1/2 w-screen pointer-events-none z-10 overflow-hidden flex items-center justify-center">
         {wire}
       </div>
@@ -83,6 +83,50 @@ export default memo(function ContactSection() {
     sectionRef.current.querySelector(`[data-contact-action="${key}"]`)?.focus({ preventScroll: true })
   }, [SceneLayer])
 
+  useLayoutEffect(() => {
+    const section = sectionRef.current
+    if (!section) return
+
+    let frameId = 0
+    const syncEquator = () => {
+      const globe = section.querySelector('#contact-globe-inner')
+      if (!globe) return
+      const sRect = section.getBoundingClientRect()
+      const gRect = globe.getBoundingClientRect()
+      const y = Math.round((gRect.top - sRect.top) + gRect.height / 2)
+      section.style.setProperty('--contact-equator-y', `${y}px`)
+    }
+
+    const scheduleSync = () => {
+      syncEquator()
+      cancelAnimationFrame(frameId)
+      frameId = requestAnimationFrame(syncEquator)
+    }
+
+    scheduleSync()
+    const resizeObserver = new ResizeObserver(scheduleSync)
+    resizeObserver.observe(section)
+    const hero = section.querySelector('.contact-hero')
+    const scene = section.querySelector('.contact-scene')
+    if (hero) resizeObserver.observe(hero)
+    if (scene) resizeObserver.observe(scene)
+
+    const mutationObserver = scene
+      ? new MutationObserver(scheduleSync)
+      : null
+    if (mutationObserver && scene) {
+      mutationObserver.observe(scene, { childList: true, subtree: true })
+    }
+
+    window.addEventListener('resize', scheduleSync, { passive: true })
+    return () => {
+      cancelAnimationFrame(frameId)
+      resizeObserver.disconnect()
+      mutationObserver?.disconnect()
+      window.removeEventListener('resize', scheduleSync)
+    }
+  }, [status, reducedMotion])
+
   return (
     <section
       id="contact"
@@ -92,14 +136,14 @@ export default memo(function ContactSection() {
       data-scene={status}
       onFocusCapture={SceneLayer ? undefined : triggerLoad}
       onClickCapture={failed ? retry : undefined}
-      className="relative isolate min-h-screen overflow-hidden px-6 lg:px-0 pt-16 pb-12 md:pt-24 md:pb-16"
+      className="relative isolate min-h-screen overflow-hidden px-6 lg:px-0 pt-24 pb-8 md:pt-[6.25rem] md:pb-10"
     >
       <div aria-hidden="true" className="contact-atmosphere">
         <div className="contact-foundation" />
         <div className="contact-wash" />
         <div className="contact-vignette" />
         <div className="contact-edge" />
-        <div className="absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-transparent via-[var(--border)] to-transparent" />
+        <div className="contact-edge-bottom" />
       </div>
 
       <div className="mx-auto max-w-7xl px-6 md:px-12 relative z-10">
