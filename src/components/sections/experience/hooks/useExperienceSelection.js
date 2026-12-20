@@ -1,5 +1,4 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react'
-import { ACTIVE_NODE_SCALE, BEAM_NODE_OFFSET } from '../experienceConfig'
 
 /**
  * @typedef {Object} BeamCoords
@@ -14,7 +13,7 @@ import { ACTIVE_NODE_SCALE, BEAM_NODE_OFFSET } from '../experienceConfig'
 
 /**
  * Computes settled EnergyBeam anchor coordinates from a single layout read of
- * the orbit container and target node, using scale-invariant node centering.
+ * the orbit container and target node center.
  *
  * @param {HTMLDivElement | null} containerEl
  * @param {HTMLButtonElement | null} nodeEl
@@ -30,15 +29,12 @@ function measureBeamCoords(containerEl, nodeEl, index) {
   const nodeCenterX = nodeRect.left + nodeRect.width / 2 - containerRect.left
   const nodeCenterY = nodeRect.top + nodeRect.height / 2 - containerRect.top
 
-  const settledW = nodeEl.offsetWidth * ACTIVE_NODE_SCALE
-  const settledH = nodeEl.offsetHeight * ACTIVE_NODE_SCALE
-
   return {
     nodeIndex: index,
     startX: containerRect.width / 2,
     startY: containerRect.height / 2,
-    endX: nodeCenterX - settledW / 2 + BEAM_NODE_OFFSET,
-    endY: nodeCenterY - settledH / 2 + BEAM_NODE_OFFSET,
+    endX: nodeCenterX,
+    endY: nodeCenterY,
     width: containerRect.width,
     height: containerRect.height,
   }
@@ -54,12 +50,12 @@ function measureBeamCoords(containerEl, nodeEl, index) {
  */
 export function useExperienceSelection(itemCount, orbitContainerRef, isMobile) {
   const [selectedNodeIndex, setSelectedNodeIndex] = useState(-1)
-  const [detailsPosition, setDetailsPosition] = useState(/** @type {'left' | 'right'} */ ('left'))
-  const [beamCoords, setBeamCoords] = useState(/** @type {BeamCoords | null} */ (null))
+  const [detailsPosition, setDetailsPosition] = useState(/** @type {'left' | 'right'} */('left'))
+  const [beamCoords, setBeamCoords] = useState(/** @type {BeamCoords | null} */(null))
   const [prevIsMobile, setPrevIsMobile] = useState(isMobile)
 
-  const detailsRef = useRef(/** @type {HTMLDivElement | null} */ (null))
-  const nodeRefs = useRef(/** @type {(HTMLButtonElement | null)[]} */ ([]))
+  const detailsRef = useRef(/** @type {HTMLDivElement | null} */(null))
+  const nodeRefs = useRef(/** @type {(HTMLButtonElement | null)[]} */([]))
   const selectedIndexRef = useRef(-1)
 
   // Reset desktop selection state immediately when viewport crosses into mobile
@@ -96,15 +92,13 @@ export function useExperienceSelection(itemCount, orbitContainerRef, isMobile) {
         const containerRect = containerEl.getBoundingClientRect()
         const nodeCenterX = nodeCenterViewportX - containerRect.left
         const nodeCenterY = nodeRect.top + nodeRect.height / 2 - containerRect.top
-        const settledW = nodeEl.offsetWidth * ACTIVE_NODE_SCALE
-        const settledH = nodeEl.offsetHeight * ACTIVE_NODE_SCALE
 
         setBeamCoords({
           nodeIndex: index,
           startX: containerRect.width / 2,
           startY: containerRect.height / 2,
-          endX: nodeCenterX - settledW / 2 + BEAM_NODE_OFFSET,
-          endY: nodeCenterY - settledH / 2 + BEAM_NODE_OFFSET,
+          endX: nodeCenterX,
+          endY: nodeCenterY,
           width: containerRect.width,
           height: containerRect.height,
         })

@@ -148,11 +148,14 @@ function OrbitingIconBadge({ action, projected, getEntry, hoveredCountRef, glowC
             </a>
           )}
           {projected && (
-            <div aria-hidden="true" className="invisible group-hover/tooltip:visible absolute bottom-full left-1/2 -translate-x-1/2 mb-3.5 px-3 py-1.5 rounded-lg bg-[var(--bg-raised)]/95 border border-[var(--border)] backdrop-blur-md opacity-0 group-hover/tooltip:opacity-100 transition-[opacity,transform,scale,visibility] duration-300 pointer-events-none shadow-[0_4px_16px_var(--shadow-color)] scale-90 group-hover/tooltip:scale-100 group-has-[:focus-visible]/tooltip:visible group-has-[:focus-visible]/tooltip:opacity-100 group-has-[:focus-visible]/tooltip:scale-100">
-              <span className="text-[10px] font-bold tracking-wider uppercase text-[var(--text-heading)] whitespace-nowrap">
-                {copied ? 'Copied!' : action.platform}
+            <div
+              aria-hidden="true"
+              className="invisible group-hover/tooltip:visible group-has-[:focus-visible]/tooltip:visible absolute bottom-full left-1/2 -translate-x-1/2 mb-3 inline-flex items-center justify-center rounded-lg px-2.5 py-1.5 bg-[color-mix(in_srgb,var(--bg-surface)_84%,transparent)] border border-[color-mix(in_srgb,var(--text-primary)_10%,transparent)] backdrop-blur-xl shadow-[0_6px_20px_-6px_var(--shadow-color),inset_0_1px_0_color-mix(in_srgb,var(--text-primary)_8%,transparent)] opacity-0 translate-y-1.5 scale-[0.97] group-hover/tooltip:opacity-100 group-hover/tooltip:translate-y-0 group-hover/tooltip:scale-100 group-has-[:focus-visible]/tooltip:opacity-100 group-has-[:focus-visible]/tooltip:translate-y-0 group-has-[:focus-visible]/tooltip:scale-100 transition-[opacity,transform,visibility] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none motion-reduce:transform-none pointer-events-none"
+            >
+              <span className={`text-[11px] font-normal leading-none tracking-[0.02em] capitalize whitespace-nowrap ${copied ? 'text-[var(--accent)]' : 'text-[color-mix(in_srgb,var(--text-primary)_90%,transparent)]'}`}>
+                {copied ? 'Copied' : action.platform === 'github' ? 'GitHub' : action.platform === 'linkedin' ? 'LinkedIn' : action.platform === 'leetcode' ? 'LeetCode' : action.platform}
               </span>
-              <div className="absolute top-full left-1/2 -translate-x-1/2 w-1.5 h-1.5 bg-[var(--bg-raised)] border-t border-l border-[var(--border)] rotate-45 -translate-y-[4px]" />
+              <span className="absolute top-full left-1/2 -translate-x-1/2 -translate-y-1/2 w-1.5 h-1.5 rotate-45 bg-[color-mix(in_srgb,var(--bg-surface)_84%,transparent)] border-r border-b border-[color-mix(in_srgb,var(--text-primary)_10%,transparent)]" />
             </div>
           )}
         </div>

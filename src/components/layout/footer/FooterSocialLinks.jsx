@@ -6,9 +6,9 @@ import { CONTACT_CARD_LINKS, FOOTER_LINKS } from './footerLinks'
 const variants = {
   pill: {
     label: 'Contact and professional profiles',
-    nav: 'grid w-full grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4',
-    link: 'contact-mini-card group relative flex h-full min-w-0 flex-col justify-between gap-3.5 rounded-2xl px-5 py-4 text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)] active:translate-y-0 motion-reduce:transition-none motion-reduce:transform-none',
-    icon: 'w-4 h-4 shrink-0 text-[color-mix(in_srgb,var(--accent)_85%,transparent)] transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:text-[var(--accent)] group-focus-visible:text-[var(--accent)] motion-reduce:transition-none',
+    nav: 'grid w-full grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 lg:gap-6',
+    link: 'contact-mini-card group relative flex h-full min-h-[104px] min-w-0 flex-col justify-center gap-3.5 rounded-2xl px-7 py-6 text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)] active:translate-y-0 motion-reduce:transition-none motion-reduce:transform-none',
+    icon: 'w-5 h-5 shrink-0 text-[color-mix(in_srgb,var(--accent)_88%,transparent)] transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:text-[var(--accent)] group-focus-visible:text-[var(--accent)] motion-reduce:transition-none',
   },
   compact: {
     label: 'Social and professional links',
@@ -29,7 +29,7 @@ const FooterSocialLinks = memo(function FooterSocialLinks({
     <>
       <nav aria-label={styles.label} className={styles.nav}>
         {links.map(link => {
-          const copyEmail = isPill && link.specialAction === 'email'
+          const copyEmail = isPill && link.specialAction === 'email' && Boolean(link.hasEmail)
           const copied = copyEmail && copiedKey === link.key
           const label = copied ? 'Copied' : link.label
           const accessibleLabel = copied ? `${label} ${link.accessibleLabel}` : link.accessibleLabel
@@ -67,7 +67,7 @@ const FooterSocialLinks = memo(function FooterSocialLinks({
                     className={`${styles.icon} ${copied ? '!text-[var(--accent)]' : ''}`}
                     aria-hidden="true"
                   />
-                  <span className={`truncate text-[13px] font-medium leading-none transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${copied ? 'text-[var(--accent)]' : 'text-[color-mix(in_srgb,var(--text-primary)_65%,transparent)] group-hover:text-[color-mix(in_srgb,var(--text-primary)_85%,transparent)]'}`}>
+                  <span className={`truncate text-[14px] font-medium leading-none transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${copied ? 'text-[var(--accent)]' : 'text-[color-mix(in_srgb,var(--text-primary)_65%,transparent)] group-hover:text-[color-mix(in_srgb,var(--text-primary)_85%,transparent)]'}`}>
                     {label}
                   </span>
                 </div>
@@ -90,7 +90,7 @@ const FooterSocialLinks = memo(function FooterSocialLinks({
 
               <p
                 title={link.detail}
-                className="overflow-hidden text-ellipsis whitespace-nowrap text-[14px] font-medium leading-snug tracking-[-0.01em] text-[color-mix(in_srgb,var(--text-primary)_92%,transparent)]"
+                className="overflow-hidden text-ellipsis whitespace-nowrap text-[16px] font-medium leading-snug tracking-[-0.01em] text-[color-mix(in_srgb,var(--text-primary)_92%,transparent)]"
               >
                 {link.detail}
               </p>

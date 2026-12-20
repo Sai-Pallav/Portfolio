@@ -180,7 +180,7 @@ function Experience() {
                     key={i}
                     variants={ringVariants}
                     custom={i}
-                    className="absolute inset-0 flex items-center justify-center"
+                    className="absolute inset-0 z-10 flex items-center justify-center"
                   >
                     <OrbitRing
                       radius={radius}
@@ -195,7 +195,7 @@ function Experience() {
 
                 {/* Rotating Parent Container */}
                 <div
-                  className="orbit-rotating-parent"
+                  className="orbit-rotating-parent z-30"
                   style={prefersReducedMotion ? { animation: 'none' } : undefined}
                 >
                   {/* Experience Nodes with CSS-based orbit rotation */}

@@ -9,9 +9,8 @@ import { personal } from '@/data/personal'
  * @property {boolean} isExternal Whether to open in a new tab.
  * @property {string} accessibleLabel Describes the pill action.
  * @property {string} detail Single-line handle or metadata shown inside the card.
- * @property {string} cta Short footer action label.
- * @property {string} arrow Directional indicator for the card footer.
  * @property {'email' | null} specialAction Optional action for the pill row only.
+ * @property {boolean} [hasEmail] Whether a real email address is configured.
  */
 
 function extractPathHandle(url, prefix = '@') {
@@ -33,11 +32,11 @@ function profile(key, label, detail) {
     isExternal: true,
     accessibleLabel: `${label} — open profile in new tab`,
     detail: detail ?? extractPathHandle(personal.socials[key]),
-    cta: 'Open',
-    arrow: '↗',
     specialAction: null,
   })
 }
+
+const hasEmail = Boolean(personal.email?.trim())
 
 /** @type {ReadonlyArray<Readonly<FooterLink>>} */
 export const FOOTER_LINKS = Object.freeze([
@@ -49,11 +48,12 @@ export const FOOTER_LINKS = Object.freeze([
     key: 'email',
     label: 'Email',
     platform: 'email',
-    href: personal.email ? `mailto:${personal.email}` : '#contact',
+    href: hasEmail ? `mailto:${personal.email}` : '#contact',
     isExternal: false,
-    accessibleLabel: personal.email ? 'Email — copy email address' : 'Email — reach out via contact',
-    detail: personal.email || 'Direct message',
+    accessibleLabel: hasEmail ? 'Email — copy email address' : 'Email — reach out via contact section',
+    detail: hasEmail ? personal.email : 'Direct message',
     specialAction: 'email',
+    hasEmail,
   }),
   Object.freeze({
     key: 'resume',
@@ -63,8 +63,6 @@ export const FOOTER_LINKS = Object.freeze([
     isExternal: true,
     accessibleLabel: 'Resume — download PDF',
     detail: 'PDF · Download',
-    cta: 'Download',
-    arrow: '↓',
     specialAction: null,
   }),
 ])

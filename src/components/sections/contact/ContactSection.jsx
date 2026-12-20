@@ -18,7 +18,7 @@ gsap.registerPlugin(ScrollTrigger)
 // Keep the wire and globe slots identical on either side of the import boundary.
 function SceneFrame({ wire, children, globeRef, sceneRef }) {
   return (
-    <div ref={sceneRef} className="contact-scene relative w-full mt-1 lg:mt-0">
+    <div ref={sceneRef} className="contact-scene relative w-full -mt-2 lg:-mt-6">
       <div className="contact-wire-layer absolute -inset-y-24 md:-inset-y-32 lg:-inset-y-44 left-1/2 -translate-x-1/2 w-screen pointer-events-none z-10 overflow-hidden flex items-center justify-center">
         {wire}
       </div>

@@ -15,13 +15,13 @@ import { ACTIVE_NODE_SCALE } from './experienceConfig'
  *   nodeRef: React.Ref
  * }} props
  */
-const ExperienceNode = memo(function ExperienceNode({ 
-  exp, 
-  index, 
-  isActive, 
+const ExperienceNode = memo(function ExperienceNode({
+  exp,
+  index,
+  isActive,
   isDimmed = false,
   onSelect,
-  nodeRef 
+  nodeRef
 }) {
   const prefersReducedMotion = Boolean(useReducedMotion())
 
@@ -51,27 +51,27 @@ const ExperienceNode = memo(function ExperienceNode({
         isDimmed || prefersReducedMotion
           ? undefined
           : {
-              scale: isActive ? ACTIVE_NODE_SCALE : 1.1,
-              opacity: 1,
-              transition: {
-                type: 'spring',
-                stiffness: 280,
-                damping: 24,
-                mass: 0.8
-              }
+            scale: isActive ? ACTIVE_NODE_SCALE : 1.1,
+            opacity: 1,
+            transition: {
+              type: 'spring',
+              stiffness: 280,
+              damping: 24,
+              mass: 0.8
             }
+          }
       }
       whileTap={
         isDimmed || prefersReducedMotion
           ? undefined
           : {
-              scale: isActive ? ACTIVE_NODE_SCALE : 1.05,
-              transition: {
-                type: 'spring',
-                stiffness: 350,
-                damping: 25
-              }
+            scale: isActive ? ACTIVE_NODE_SCALE : 1.05,
+            transition: {
+              type: 'spring',
+              stiffness: 350,
+              damping: 25
             }
+          }
       }
       aria-label={`View details for ${exp.role} at ${exp.company}`}
       aria-expanded={isActive}
@@ -79,13 +79,12 @@ const ExperienceNode = memo(function ExperienceNode({
     >
       {/* Node card */}
       <div
-        className={`relative overflow-hidden rounded-2xl bg-gradient-to-br from-white/[0.11] to-white/[0.06] backdrop-blur-md border shadow-2xl transition-[border-color,background-color,box-shadow] duration-300 ease-out ${
-          isActive
-            ? 'border-accent/60 shadow-[0_0_35px_var(--accent-dim)]'
-            : `border-white/20 ${isDimmed ? '' : 'group-hover:border-accent/60 group-hover:shadow-accent/30'}`
-        }`}
+        className={`relative overflow-hidden rounded-2xl backdrop-blur-md border shadow-2xl transition-[border-color,background-color,box-shadow] duration-300 ease-out ${isActive
+          ? 'bg-[color-mix(in_srgb,var(--bg-surface)_94%,transparent)] border-accent/60 shadow-[0_0_35px_var(--accent-dim)]'
+          : `bg-[color-mix(in_srgb,var(--bg-surface)_86%,transparent)] border-white/20 ${isDimmed ? '' : 'group-hover:border-accent/60 group-hover:shadow-accent/30'}`
+          }`}
       >
-        
+
         {/* Glow effect when active */}
         {isActive && (
           <motion.div
@@ -100,13 +99,13 @@ const ExperienceNode = memo(function ExperienceNode({
             aria-hidden="true"
           />
         )}
-        
+
         {/* Content */}
         <div className="relative p-4 flex items-center gap-3">
           {/* Icon */}
           <div className="relative w-12 h-12 rounded-xl bg-gradient-to-br from-accent/40 to-accent-hover/40 flex items-center justify-center flex-shrink-0 border border-accent/30 shadow-lg shadow-accent/20">
             <span className="text-2xl">{exp.icon || '💼'}</span>
-            
+
             {/* Pulse ring on active */}
             {isActive && (
               <motion.div
@@ -123,7 +122,7 @@ const ExperienceNode = memo(function ExperienceNode({
               />
             )}
           </div>
-          
+
           {/* Text content */}
           <div className="flex-1 min-w-0 text-left">
             <h3 className="font-bold text-sm text-[var(--text-heading)] truncate">
@@ -139,7 +138,7 @@ const ExperienceNode = memo(function ExperienceNode({
             </div>
           </div>
         </div>
-        
+
         {/* Focus indicator */}
         <div className="absolute inset-0 rounded-2xl opacity-0 group-focus-visible:opacity-100 group-focus-visible:ring-2 group-focus-visible:ring-accent group-focus-visible:ring-offset-2 group-focus-visible:ring-offset-bg transition-opacity pointer-events-none" />
       </div>

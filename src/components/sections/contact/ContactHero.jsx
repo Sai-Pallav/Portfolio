@@ -37,27 +37,29 @@ export default memo(function ContactHero() {
   const paragraph = useHeroEntry(reducedMotion, 0.25)
 
   return (
-    <div className="contact-hero w-full relative z-20 flex flex-col items-center text-center">
-      <motion.h2
-        id="contact-heading"
-        tabIndex={-1}
-        {...heading}
-        className="font-heading text-4xl md:text-5xl lg:text-6xl font-bold leading-[1.1] tracking-tight mb-6 focus:outline-none"
-      >
-        <span className="bg-gradient-to-r from-primary via-accent to-accent-hover bg-clip-text text-transparent filter drop-shadow-[0_0_25px_var(--accent-dim)]">
-          Engineering Scalable Systems{' '}
-        </span>
-        <span className="bg-gradient-to-r from-accent-hover via-accent to-primary bg-clip-text text-transparent filter drop-shadow-[0_0_25px_var(--accent-dim)]">
-          into Reality
-        </span>
-      </motion.h2>
+    <div className="contact-hero w-full relative z-20 flex flex-col items-center">
+      <div className="flex flex-col items-start max-w-full text-left">
+        <motion.h2
+          id="contact-heading"
+          tabIndex={-1}
+          {...heading}
+          className="font-heading text-4xl md:text-5xl lg:text-6xl font-bold leading-[1.1] tracking-tight mb-6 focus:outline-none"
+        >
+          <span className="bg-gradient-to-r from-primary via-accent to-accent-hover bg-clip-text text-transparent filter drop-shadow-[0_0_25px_var(--accent-dim)]">
+            Engineering Scalable Systems{' '}
+          </span>
+          <span className="bg-gradient-to-r from-accent-hover via-accent to-primary bg-clip-text text-transparent filter drop-shadow-[0_0_25px_var(--accent-dim)]">
+            into Reality
+          </span>
+        </motion.h2>
 
-      <motion.p
-        {...paragraph}
-        className="text-[15px] md:text-[16px] leading-relaxed text-white/75 font-normal w-full text-center mx-auto max-w-3xl"
-      >
-        {DECORATIVE_TEXT}
-      </motion.p>
+        <motion.p
+          {...paragraph}
+          className="text-[15px] md:text-[16px] leading-relaxed text-white/75 font-normal w-full text-left max-w-3xl"
+        >
+          {DECORATIVE_TEXT}
+        </motion.p>
+      </div>
     </div>
   )
 })

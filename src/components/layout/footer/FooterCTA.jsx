@@ -3,13 +3,13 @@ import { memo } from 'react'
 const FooterCTA = memo(function FooterCTA({ onStartConversation }) {
   return (
     <div className="max-w-6xl mx-auto w-full flex flex-col items-center justify-center text-center px-6">
-      <span className="text-[11px] font-mono uppercase tracking-[0.25em] text-[color-mix(in_srgb,var(--text-muted)_76%,white)] mb-2.5 select-none">
+      <span className="text-[11px] font-mono font-medium uppercase tracking-[0.26em] pl-[0.26em] text-[color-mix(in_srgb,var(--text-muted)_70%,var(--text-primary))] mb-3 select-none">
         Still here?
       </span>
-      <h2 className="text-2xl sm:text-3xl md:text-[32px] font-semibold font-heading text-[var(--text-heading)] tracking-tight leading-snug max-w-2xl mb-6">
+      <h2 className="text-[1.625rem] sm:text-3xl md:text-[2.125rem] font-semibold font-heading text-[var(--text-heading)] tracking-[-0.02em] leading-[1.18] max-w-2xl mb-7 text-balance">
         <span className="sm:whitespace-nowrap">
           Let&apos;s build something{' '}
-          <span className="contact-cta-accent bg-gradient-to-r from-primary via-accent to-accent-hover bg-clip-text">
+          <span className="contact-cta-accent bg-gradient-to-r from-[var(--accent)] via-[var(--accent-hover)] to-[var(--accent-secondary)] bg-clip-text">
             meaningful
           </span>
         </span>
@@ -24,7 +24,7 @@ const FooterCTA = memo(function FooterCTA({ onStartConversation }) {
         <span className="leading-none">Start a Conversation</span>
         <span
           aria-hidden="true"
-          className="inline-flex items-center justify-center transition-transform duration-200 ease-out group-hover:translate-x-[2px] group-focus-visible:translate-x-[2px]"
+          className="contact-cta-arrow inline-flex items-center justify-center transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:translate-x-[2px] group-focus-visible:translate-x-[2px] motion-reduce:transition-none motion-reduce:transform-none"
         >
           <svg
             width="13"
