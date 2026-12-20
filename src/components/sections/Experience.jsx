@@ -275,7 +275,7 @@ function Experience() {
           {/* Premium CTA */}
           <motion.div variants={itemVariants} className="text-center mt-20 md:mt-24">
             <motion.a
-              href="mailto:sai.pallav@bits-pilani.ac.in"
+              href="#contact"
               whileHover={prefersReducedMotion ? undefined : { scale: 1.05, y: -4 }}
               whileTap={prefersReducedMotion ? undefined : { scale: 0.98 }}
               className="inline-flex items-center gap-4 px-10 py-5 bg-gradient-to-r from-accent to-accent-hover text-accent-contrast font-bold text-lg rounded-2xl shadow-2xl shadow-accent/30 transition-[box-shadow,transform] duration-300 hover:shadow-accent/50 group relative overflow-hidden"

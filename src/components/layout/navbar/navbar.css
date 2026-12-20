@@ -19,13 +19,61 @@
   animation: nav-dot-pulse 2s ease-in-out infinite;
 }
 
+.nav-link {
+  color: color-mix(in srgb, var(--text-primary) 58%, transparent);
+}
+
+.nav-link--active,
+.nav-link--active:hover {
+  color: var(--nav-active-text);
+}
+
+.nav-active-pill {
+  background: color-mix(in srgb, var(--accent) 10%, rgba(0, 0, 0, 0.32));
+  border: 1px solid color-mix(in srgb, var(--accent) 15%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.nav-divider {
+  background: color-mix(in srgb, var(--text-primary) 22%, transparent);
+}
+
+.nav-resume-btn {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--accent) 90%, #ffffff 10%) 0%,
+    color-mix(in srgb, var(--accent) 92%, #000000 8%) 100%
+  );
+  color: var(--accent-contrast);
+  box-shadow:
+    0 4px 16px -2px color-mix(in srgb, var(--accent) 22%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  transition: box-shadow 0.22s cubic-bezier(0.23, 1, 0.32, 1), filter 0.22s cubic-bezier(0.23, 1, 0.32, 1);
+}
+
 .nav-resume-arrow {
-  animation: nav-resume-arrow 1.5s ease-in-out infinite;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.22s cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 .nav-resume-sheen {
   background: linear-gradient(105deg, transparent 40%, rgba(255, 255, 255, 0.22) 50%, transparent 60%);
   transform: translateX(-100%);
+}
+
+@media (hover: hover) {
+  .nav-link:hover {
+    color: var(--text-primary);
+  }
+
+  .nav-resume-btn:hover {
+    box-shadow:
+      0 4px 20px 0 color-mix(in srgb, var(--accent) 34%, transparent),
+      inset 0 1px 0 rgba(255, 255, 255, 0.4);
+    filter: brightness(1.06);
+  }
 }
 
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
@@ -35,6 +83,10 @@
 
   .group:hover > .nav-resume-sheen {
     transform: translateX(100%);
+  }
+
+  .group:hover .nav-resume-arrow {
+    transform: translateY(1.5px);
   }
 }
 
@@ -58,17 +110,11 @@
   50% { opacity: 1; transform: scale(1.3); }
 }
 
-@keyframes nav-resume-arrow {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(3px); }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .nav-ambient-glow,
   .nav-border-glow,
   .nav-pill-float,
-  .nav-dot-pulse,
-  .nav-resume-arrow {
+  .nav-dot-pulse {
     animation: none;
     transform: none;
   }

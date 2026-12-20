@@ -93,8 +93,8 @@ const TimelineNode = memo(function TimelineNode({ scrollYProgress, hasAwakened, 
               cy="24"
               r="23.5"
               fill="none"
-              stroke="color-mix(in srgb, var(--accent-hover) 78%, #ffffff)"
-              strokeOpacity="1"
+              stroke="var(--accent)"
+              strokeOpacity="0.35"
               strokeWidth="1.2"
               strokeDasharray="3 3"
             />

@@ -1,16 +1,14 @@
 import { memo } from 'react'
+import { ArrowUpRight, Check, Copy } from 'lucide-react'
 import SocialIcon from '@/components/ui/SocialIcon'
-import { FOOTER_LINKS } from './footerLinks'
+import { CONTACT_CARD_LINKS, FOOTER_LINKS } from './footerLinks'
 
 const variants = {
   pill: {
-    label: 'Globe ring social and professional profiles',
-    nav: 'footer-links-grid flex flex-wrap md:flex-nowrap items-center justify-center gap-2.5 md:gap-2 lg:gap-3.5 w-full mx-auto',
-    link: 'footer-link-card group relative overflow-hidden inline-flex items-center justify-center gap-2 h-[42px] px-3.5 md:px-3 lg:px-4 rounded-xl backdrop-blur-md text-[var(--text-secondary)] hover:text-[var(--text-heading)] focus-visible:text-[var(--text-heading)] transition-[color,border-color,box-shadow,transform,opacity] duration-200 ease-out cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] select-none',
-    icon: 'relative z-10 w-3.5 h-3.5 text-white/55 group-hover:text-[var(--accent)] group-focus-visible:text-[var(--accent)] transition-[color,transform] duration-200 ease-out group-hover:scale-110 shrink-0',
-    text: 'relative z-10 text-xs font-medium tracking-wide whitespace-nowrap transition-colors duration-200',
-    topEdge: 'pointer-events-none absolute top-0 inset-x-3 h-px bg-gradient-to-r from-transparent via-[var(--accent)] to-transparent opacity-30 transition-opacity duration-200 group-hover:opacity-85 group-focus-visible:opacity-85',
-    bottomEdge: 'pointer-events-none absolute bottom-0 inset-x-4 h-px bg-gradient-to-r from-transparent via-[var(--accent)] to-transparent opacity-0 transition-opacity duration-200 group-hover:opacity-45 group-focus-visible:opacity-45',
+    label: 'Contact and professional profiles',
+    nav: 'grid w-full grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4',
+    link: 'contact-mini-card group relative flex h-full min-w-0 flex-col justify-between gap-3.5 rounded-2xl px-5 py-4 text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)] active:translate-y-0 motion-reduce:transition-none motion-reduce:transform-none',
+    icon: 'w-4 h-4 shrink-0 text-[color-mix(in_srgb,var(--accent)_85%,transparent)] transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:text-[var(--accent)] group-focus-visible:text-[var(--accent)] motion-reduce:transition-none',
   },
   compact: {
     label: 'Social and professional links',
@@ -25,15 +23,32 @@ const FooterSocialLinks = memo(function FooterSocialLinks({
 }) {
   const styles = variants[variant]
   const isPill = variant === 'pill'
+  const links = isPill ? CONTACT_CARD_LINKS : FOOTER_LINKS
 
   return (
     <>
       <nav aria-label={styles.label} className={styles.nav}>
-        {FOOTER_LINKS.map(link => {
+        {links.map(link => {
           const copyEmail = isPill && link.specialAction === 'email'
           const copied = copyEmail && copiedKey === link.key
-          const label = copied ? 'Copied!' : link.label
+          const label = copied ? 'Copied' : link.label
           const accessibleLabel = copied ? `${label} ${link.accessibleLabel}` : link.accessibleLabel
+
+          if (!isPill) {
+            return (
+              <a
+                key={link.key}
+                href={link.href}
+                target={link.isExternal ? '_blank' : undefined}
+                rel={link.isExternal ? 'noopener noreferrer' : undefined}
+                aria-label={undefined}
+                className={styles.link}
+              >
+                <SocialIcon platform={link.platform} className={styles.icon} aria-hidden="true" />
+                <span>{label}</span>
+              </a>
+            )
+          }
 
           return (
             <a
@@ -41,20 +56,44 @@ const FooterSocialLinks = memo(function FooterSocialLinks({
               href={link.href}
               target={link.isExternal ? '_blank' : undefined}
               rel={link.isExternal ? 'noopener noreferrer' : undefined}
-              onClick={copyEmail ? onEmailClick : undefined}
-              aria-label={isPill ? accessibleLabel : undefined}
+              onClick={copyEmail ? event => { event.preventDefault(); onEmailClick?.() } : undefined}
+              aria-label={accessibleLabel}
               className={styles.link}
             >
-              {isPill && <span aria-hidden="true" className={styles.topEdge} />}
-              <SocialIcon
-                platform={link.platform}
-                className={copied ? 'relative z-10 w-3.5 h-3.5 text-[var(--accent)] shrink-0' : styles.icon}
-                aria-hidden="true"
-              />
-              <span className={copied ? `${styles.text} text-[var(--accent)]` : styles.text}>
-                {label}
-              </span>
-              {isPill && <span aria-hidden="true" className={styles.bottomEdge} />}
+              <div className="flex items-center justify-between gap-2 min-w-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <SocialIcon
+                    platform={link.platform}
+                    className={`${styles.icon} ${copied ? '!text-[var(--accent)]' : ''}`}
+                    aria-hidden="true"
+                  />
+                  <span className={`truncate text-[13px] font-medium leading-none transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${copied ? 'text-[var(--accent)]' : 'text-[color-mix(in_srgb,var(--text-primary)_65%,transparent)] group-hover:text-[color-mix(in_srgb,var(--text-primary)_85%,transparent)]'}`}>
+                    {label}
+                  </span>
+                </div>
+
+                {copyEmail ? (
+                  <span
+                    aria-hidden="true"
+                    className={`inline-flex shrink-0 items-center justify-center transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${copied ? 'text-[var(--accent)]' : 'text-[color-mix(in_srgb,var(--text-primary)_45%,transparent)] group-hover:text-[var(--accent)] group-focus-visible:text-[var(--accent)]'}`}
+                  >
+                    {copied ? <Check className="w-3.5 h-3.5" strokeWidth={2} /> : <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                  </span>
+                ) : (
+                  <ArrowUpRight
+                    aria-hidden="true"
+                    strokeWidth={1.75}
+                    className="w-3.5 h-3.5 shrink-0 text-[color-mix(in_srgb,var(--text-primary)_45%,transparent)] transition-[transform,color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:translate-x-[2px] group-hover:-translate-y-[2px] group-hover:text-[var(--accent)] group-focus-visible:translate-x-[2px] group-focus-visible:-translate-y-[2px] group-focus-visible:text-[var(--accent)] motion-reduce:transition-none motion-reduce:transform-none"
+                  />
+                )}
+              </div>
+
+              <p
+                title={link.detail}
+                className="overflow-hidden text-ellipsis whitespace-nowrap text-[14px] font-medium leading-snug tracking-[-0.01em] text-[color-mix(in_srgb,var(--text-primary)_92%,transparent)]"
+              >
+                {link.detail}
+              </p>
             </a>
           )
         })}

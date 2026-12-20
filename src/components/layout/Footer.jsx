@@ -13,7 +13,7 @@ export default function Footer() {
       />
       <div data-contact-cta className="relative z-10 pb-24 lg:pb-14">
         <FooterCTA onStartConversation={handleStartConversation} />
-        <div className="max-w-6xl mx-auto w-full mt-10 px-6 flex justify-center items-center">
+        <div className="mt-10 mx-auto w-full max-w-5xl px-4">
           <FooterSocialLinks
             variant="pill"
             copiedKey={copiedKey}

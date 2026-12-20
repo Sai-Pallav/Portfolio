@@ -3,7 +3,7 @@ import { personal } from '@/data/personal'
 import { useShellReducedMotion } from '@/hooks/useShellReducedMotion'
 import { getLenisInstance, resolveElementById } from '@/utils/navigation'
 
-const COPY_CONFIRMATION_MS = 2000
+const COPY_CONFIRMATION_MS = 1800
 
 function focusContact(section) {
   const name = section.querySelector('input#name:enabled')
@@ -46,6 +46,7 @@ export function useFooterActions() {
   }, [])
 
   const handleEmailClick = useCallback(async () => {
+    if (!personal.email) return
     const requestId = ++copyRequestIdRef.current
     clearTimeout(resetTimerRef.current)
     resetTimerRef.current = null

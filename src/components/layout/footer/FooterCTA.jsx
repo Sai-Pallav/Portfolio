@@ -19,12 +19,28 @@ const FooterCTA = memo(function FooterCTA({ onStartConversation }) {
       <button
         type="button"
         onClick={onStartConversation}
-        className="group inline-flex items-center gap-2 rounded-full border border-[var(--accent)]/55 bg-[var(--bg-raised)]/85 px-6 py-2.5 sm:py-3 text-xs font-semibold text-[var(--text-primary)] transition-[border-color] duration-200 ease-out hover:border-[var(--accent)] focus-visible:border-[var(--accent)] cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]"
+        className="contact-cta-btn group relative inline-flex h-11 items-center gap-2 overflow-hidden rounded-full px-7 text-[13px] font-semibold tracking-[-0.01em] cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]"
       >
-        <span>Start a Conversation</span>
-        <span className="text-[var(--accent)] transition-transform duration-200 ease-out group-hover:translate-x-1 group-focus-visible:translate-x-1">
-          <svg width="1em" height="1lh" fill="currentColor" aria-hidden="true" focusable="false">
-            <text y="1em">→</text>
+        <span className="leading-none">Start a Conversation</span>
+        <span
+          aria-hidden="true"
+          className="inline-flex items-center justify-center transition-transform duration-200 ease-out group-hover:translate-x-[2px] group-focus-visible:translate-x-[2px]"
+        >
+          <svg
+            width="13"
+            height="13"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className="block"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path d="M3 8h10" />
+            <path d="m9 4 4 4-4 4" />
           </svg>
         </span>
       </button>

@@ -2,7 +2,7 @@ import { memo, useLayoutEffect, useRef } from 'react'
 import { motion, useAnimationControls, useInView } from 'framer-motion'
 import { useShellReducedMotion } from '@/hooks/useShellReducedMotion'
 
-const DECORATIVE_TEXT = "I specialize in backend engineering—API development, database design, and system architecture. Right now I'm looking for summer 2026 internship opportunities where I can work on real-world problems at scale. Whether you have a technical question, a project idea, or an open role, reach out. I'll get back to you within a day."
+const DECORATIVE_TEXT = "I specialize in backend engineering—API development, database design, and system architecture. Right now I'm looking for 2027 software engineering roles and impactful internship opportunities at scale. Whether you have a technical question, a project idea, or an open role, reach out. I'll get back to you within a day."
 
 const resting = { opacity: 1, y: 0 }
 

@@ -10,11 +10,11 @@ export const personal = {
   location:     'Hyderabad, India',
   availability: 'Open to Internships · June 2026',
   availableNow: true,              // Controls the green pulse badge
-  email:        'sai.pallav@bits-pilani.ac.in',
+  email:        '',
   resume:       '/resume.pdf',     // Will resolve to public/resume.pdf
   socials: {
     github:    'https://github.com/Sai-Pallav',
-    linkedin:  'https://linkedin.com/in/sai-pallav',
+    linkedin:  'https://www.linkedin.com/in/kota-sai-pallav',
     twitter:   'https://twitter.com/sai_pallav',
     leetcode:  'https://leetcode.com/sai_pallav',
     gfg:       'https://auth.geeksforgeeks.org/user/saipallav', // GeeksforGeeks profile

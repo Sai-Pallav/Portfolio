@@ -32,7 +32,6 @@ export const navbarMotion = {
     animate: { opacity: 1, y: 0 },
     exit: fadeOut,
     transition: { delay: index * 0.04, duration: 0.25 },
-    whileHover: { y: -3 },
     whileTap: tap,
   }),
   indicator: { layoutId: 'activeIndicator', transition: { type: 'spring', stiffness: 380, damping: 30 } },
@@ -43,7 +42,7 @@ export const navbarMotion = {
   resume: {
     initial: { opacity: 0, scale: 0.85 }, animate: { opacity: 1, scale: 1 },
     exit: fadeOut, transition: { delay: 0.32, duration: 0.25 },
-    whileHover: { scale: 1.05, y: -2 }, whileTap: tap,
+    whileTap: tap,
   },
   resumeSweep: {
     initial: { x: '-100%' }, whileHover: { x: '100%' }, transition: { duration: 0.45 },

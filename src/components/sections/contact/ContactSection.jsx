@@ -16,9 +16,9 @@ import './contact.css'
 gsap.registerPlugin(ScrollTrigger)
 
 // Keep the wire and globe slots identical on either side of the import boundary.
-function SceneFrame({ wire, children, globeRef }) {
+function SceneFrame({ wire, children, globeRef, sceneRef }) {
   return (
-    <div className="contact-scene relative w-full mt-1 lg:mt-0">
+    <div ref={sceneRef} className="contact-scene relative w-full mt-1 lg:mt-0">
       <div className="contact-wire-layer absolute -inset-y-24 md:-inset-y-32 lg:-inset-y-44 left-1/2 -translate-x-1/2 w-screen pointer-events-none z-10 overflow-hidden flex items-center justify-center">
         {wire}
       </div>
@@ -37,8 +37,10 @@ function SceneFrame({ wire, children, globeRef }) {
 
 export default memo(function ContactSection() {
   const sectionRef = useRef(null)
+  const sceneRef = useRef(null)
   const pendingFocus = useRef(null)
   const isInView = useInView(sectionRef, { margin: '0px' })
+  const isSceneInView = useInView(sceneRef, { margin: '-35% 0px 0px 0px' })
   const isDocumentVisible = useContactVisibility()
   const { key: themeKey, wireTheme } = useContactTheme()
   const reducedMotion = useShellReducedMotion()
@@ -227,7 +229,9 @@ export default memo(function ContactSection() {
       {SceneLayer ? (
         <SceneLayer
           SceneFrame={SceneFrame}
+          sceneRef={sceneRef}
           isInView={isInView}
+          isControllerInView={isSceneInView}
           isDocumentVisible={isDocumentVisible}
           reducedMotion={reducedMotion}
           themeKey={themeKey}
@@ -235,7 +239,7 @@ export default memo(function ContactSection() {
           clipboard={clipboard}
         />
       ) : (
-        <SceneFrame globeRef={pendingRef}>
+        <SceneFrame sceneRef={sceneRef} globeRef={pendingRef}>
           <ContactActions mode="pending" {...clipboard} />
         </SceneFrame>
       )}

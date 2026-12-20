@@ -6,7 +6,7 @@ import './navbar.css'
 
 const NavbarLinks = memo(function NavbarLinks({ activeSection, onNavClick, animation }) {
   return (
-    <div className="relative grid w-[min(338px,calc(100vw-26px))] grid-cols-2 gap-1.5 p-3 whitespace-nowrap md:flex md:w-auto md:items-center md:gap-1">
+    <div className="relative grid w-[min(338px,calc(100vw-26px))] grid-cols-2 gap-1.5 p-2.5 whitespace-nowrap md:flex md:w-auto md:items-center md:gap-1 md:p-2">
       {NAV_ITEMS.map((item, index) => {
         const isActive = activeSection === item.id
         return (
@@ -16,14 +16,12 @@ const NavbarLinks = memo(function NavbarLinks({ activeSection, onNavClick, anima
             aria-current={isActive ? 'location' : undefined}
             onClick={event => onNavClick(event, item)}
             {...animation.link(index)}
-            className="relative px-4 py-2.5 rounded-full text-center text-sm font-medium transition-colors duration-200 z-10 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-            style={{ color: isActive ? 'var(--nav-active-text)' : 'var(--text-secondary)' }}
+            className={`nav-link${isActive ? ' nav-link--active' : ''} relative flex h-9 items-center justify-center rounded-full px-3.5 text-center text-[14px] font-medium leading-none tracking-[-0.01em] transition-colors duration-200 z-10 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]`}
           >
             {isActive && (
               <motion.div
                 {...animation.indicator}
-                className="absolute inset-0 rounded-full -z-10"
-                style={{ background: 'var(--accent-dim)' }}
+                className="nav-active-pill absolute inset-0 rounded-full -z-10"
               />
             )}
             <span className="relative z-10">{item.label}</span>
@@ -33,8 +31,7 @@ const NavbarLinks = memo(function NavbarLinks({ activeSection, onNavClick, anima
 
       <motion.div
         {...animation.divider}
-        className="col-span-2 my-2 h-px w-full self-center md:mx-2 md:my-0 md:h-7 md:w-px"
-        style={{ background: 'var(--border-glow)' }}
+        className="nav-divider col-span-2 my-1.5 h-px w-full self-center shrink-0 md:mx-3 md:my-0 md:h-[18px] md:w-px"
       />
 
       <motion.a
@@ -42,16 +39,26 @@ const NavbarLinks = memo(function NavbarLinks({ activeSection, onNavClick, anima
         target="_blank"
         rel="noopener noreferrer"
         {...animation.resume}
-        className="group relative col-span-2 w-full md:ml-1 md:w-auto px-5 py-2.5 rounded-full text-sm font-semibold overflow-hidden focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
-        style={{ background: 'var(--accent)', color: 'var(--accent-contrast)' }}
+        className="nav-resume-btn group relative col-span-2 flex h-9 w-full md:w-auto items-center justify-center px-4 rounded-full text-[14px] font-semibold leading-none tracking-[-0.01em] overflow-hidden focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
       >
         <span aria-hidden="true" className="nav-resume-sheen absolute inset-0 pointer-events-none" />
-        <span className="relative z-10 flex items-center justify-center gap-1.5">
-          Resume
-          {/* Retain the original DM Sans glyph advance and baseline. */}
-          <span aria-hidden="true" className={animation.reduced ? undefined : 'nav-resume-arrow'}>
-            <svg aria-hidden="true" width="0.890625em" height="1lh" fill="currentColor">
-              <text y="75%">↓</text>
+        <span className="relative z-10 flex items-center justify-center gap-1.5 leading-none">
+          <span>Resume</span>
+          <span aria-hidden="true" className="nav-resume-arrow">
+            <svg
+              aria-hidden="true"
+              className="block"
+              width="12"
+              height="12"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.75"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M8 3.5v9" />
+              <path d="m4.25 8.75 3.75 3.75 3.75-3.75" />
             </svg>
           </span>
         </span>
