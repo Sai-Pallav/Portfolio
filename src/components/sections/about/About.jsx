@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { personal } from '@/data/personal'
-import { CAMPUS_CONNECT_ANCHOR } from '@/data/projects'
 import AboutTileWall from './AboutTileWall'
 import AboutController from './AboutController'
 import { loadAboutConfig } from './aboutConfig'
@@ -10,16 +9,83 @@ import './about-scene.css'
 
 const profileDetails = [
   ['Based in', personal.location],
-  ['Focus', 'Backend engineering, performance, and applied AI'],
-  ['Toolkit', 'React, TypeScript, Node.js, and Python'],
+  ['Focus', 'Full-stack web & applied AI systems'],
+  ['Approach', 'Scalable architecture & clean performance'],
 ]
 
+const ROLE_PHRASES = [
+  'Software Engineer',
+  'Full-Stack Web Developer',
+  'AI & Machine Learning Enthusiast',
+]
+
+function TypewriterRole({ reducedMotion }) {
+  const [phraseIndex, setPhraseIndex] = useState(0)
+  const [charCount, setCharCount] = useState(ROLE_PHRASES[0].length)
+  const [isDeleting, setIsDeleting] = useState(false)
+
+  useEffect(() => {
+    if (reducedMotion) return undefined
+
+    const current = ROLE_PHRASES[phraseIndex]
+    let delay = isDeleting ? 32 : 58
+
+    if (!isDeleting && charCount === current.length) {
+      delay = 1900
+    } else if (isDeleting && charCount === 0) {
+      delay = 320
+    }
+
+    const timer = window.setTimeout(() => {
+      if (!isDeleting && charCount < current.length) {
+        setCharCount((c) => c + 1)
+      } else if (!isDeleting && charCount === current.length) {
+        setIsDeleting(true)
+      } else if (isDeleting && charCount > 0) {
+        setCharCount((c) => c - 1)
+      } else {
+        setIsDeleting(false)
+        setPhraseIndex((i) => (i + 1) % ROLE_PHRASES.length)
+      }
+    }, delay)
+
+    return () => window.clearTimeout(timer)
+  }, [charCount, isDeleting, phraseIndex, reducedMotion])
+
+  if (reducedMotion) {
+    return (
+      <span>
+        Software Engineer · Full-Stack &amp;{' '}
+        <span className="about-scene__role-accent">AI/ML</span>
+      </span>
+    )
+  }
+
+  const current = ROLE_PHRASES[phraseIndex]
+  const visibleText = current.slice(0, charCount)
+  const splitIndex = current.lastIndexOf(' ') + 1
+  const prefixText = visibleText.slice(0, splitIndex)
+  const endWordText = visibleText.slice(splitIndex)
+
+  return (
+    <>
+      <span>
+        {prefixText}
+        {endWordText && (
+          <span className="about-scene__role-accent">{endWordText}</span>
+        )}
+      </span>
+      <span className="about-scene__cursor" aria-hidden="true" />
+    </>
+  )
+}
+
 export default function About() {
-  const sectionRef = useRef(/** @type {HTMLElement | null} */ (null))
-  const contentRef = useRef(/** @type {HTMLDivElement | null} */ (null))
-  const introRef = useRef(/** @type {HTMLDivElement | null} */ (null))
-  const portraitRef = useRef(/** @type {HTMLElement | null} */ (null))
-  const [portrait, setPortrait] = useState(/** @type {import('./PhotoCard').PortraitAsset | null} */ (null))
+  const sectionRef = useRef(/** @type {HTMLElement | null} */(null))
+  const contentRef = useRef(/** @type {HTMLDivElement | null} */(null))
+  const introRef = useRef(/** @type {HTMLDivElement | null} */(null))
+  const portraitRef = useRef(/** @type {HTMLElement | null} */(null))
+  const [portrait, setPortrait] = useState(/** @type {import('./PhotoCard').PortraitAsset | null} */(null))
   // The cube wall is drawn with WebGL. Without WebGL, or with reduced motion, the portrait and
   // copy are simply shown settled from the start.
   const [motionAllowed, setMotionAllowed] = useState(() => !window.matchMedia('(prefers-reduced-motion: reduce)').matches)
@@ -27,7 +93,7 @@ export default function About() {
   const scrubEnabled = motionAllowed && !glFailed
   const [settled, setSettled] = useState(false)
   const [config, setConfig] = useState(() => loadAboutConfig())
-  const [wallSnapshot, setWallSnapshot] = useState(/** @type {any} */ (null))
+  const [wallSnapshot, setWallSnapshot] = useState(/** @type {any} */(null))
   const markUnsupported = useCallback(() => setGlFailed(true), [])
 
   useEffect(() => {
@@ -51,26 +117,28 @@ export default function About() {
       <div ref={contentRef} id="about-content" className="about-scene__content">
         <div ref={introRef} className="about-scene__intro">
           <header data-about-line="headline">
-            <p className="about-scene__eyebrow">About</p>
-            <h2 id="about-heading" tabIndex={-1} className="about-scene__name">{personal.name}</h2>
-            <p className="about-scene__role">{personal.role}</p>
+            <h2 id="about-heading" tabIndex={-1} className="about-scene__name">
+              <span className="about-scene__name-line about-scene__name-line--primary">
+                About Me
+              </span>
+            </h2>
+            <p className="about-scene__identity">Kota Sai Pallav</p>
+            <p className="about-scene__role" aria-label="Software Engineer, Full-Stack Web Developer, AI and Machine Learning Enthusiast">
+              <TypewriterRole reducedMotion={!motionAllowed} />
+            </p>
           </header>
-          <p data-about-line="lead" className="about-scene__lead">
-            I build responsive web applications and the distributed systems behind them.
-          </p>
           <p data-about-line="bio" className="about-scene__bio">
-            I contribute to open-source projects while studying at {personal.university}.
+            I build reliable full-stack web applications and AI-driven systems with a focus on performance and clean architecture—turning complex problems into scalable, user-ready software.
           </p>
 
           <div data-about-line="details" className="about-scene__facts">
             <dl className="about-scene__details">
               <div className="about-scene__impact">
-                <dt className="sr-only">Campus reach</dt>
+                <dt>Education</dt>
                 <dd>
-                  <strong>300+</strong>
+                  <strong>B.Tech ’27</strong>
                   <span>
-                    active campus users on{' '}
-                    <a href={`#${CAMPUS_CONNECT_ANCHOR}`}>BITS Campus Connect</a>
+                    CSE (Data Science) · Malla Reddy Deemed University
                   </span>
                 </dd>
               </div>

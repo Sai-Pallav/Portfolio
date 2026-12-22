@@ -40,7 +40,6 @@ export default memo(function ContactSection() {
   const sceneRef = useRef(null)
   const pendingFocus = useRef(null)
   const isInView = useInView(sectionRef, { margin: '0px' })
-  const isSceneInView = useInView(sceneRef, { margin: '-35% 0px 0px 0px' })
   const isDocumentVisible = useContactVisibility()
   const { key: themeKey, wireTheme } = useContactTheme()
   const reducedMotion = useShellReducedMotion()
@@ -231,7 +230,7 @@ export default memo(function ContactSection() {
           SceneFrame={SceneFrame}
           sceneRef={sceneRef}
           isInView={isInView}
-          isControllerInView={isSceneInView}
+          isControllerInView={isInView}
           isDocumentVisible={isDocumentVisible}
           reducedMotion={reducedMotion}
           themeKey={themeKey}
