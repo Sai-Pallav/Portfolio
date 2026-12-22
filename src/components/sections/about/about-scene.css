@@ -1,0 +1,374 @@
+.about-scene {
+  --about-ground: var(--bg);
+  --about-mist: color-mix(in srgb, var(--text-secondary) 67%, var(--accent-hover));
+  --mosaic-base: color-mix(in srgb, var(--bg-surface) 52%, var(--about-ground));
+  --mosaic-air: color-mix(in srgb, var(--about-mist) 7%, var(--bg-surface));
+  --mosaic-glint: color-mix(in srgb, var(--accent-hover) 58%, var(--text-heading));
+  /* One studio floor shared by copy, corridor and portrait: centred, so both halves match.
+     studio() in CubeWallGL.js must match. */
+  --studio-field:
+    linear-gradient(180deg,
+      var(--about-ground) 0%,
+      color-mix(in srgb, var(--about-ground) 62%, transparent) 7%,
+      color-mix(in srgb, var(--about-ground) 20%, transparent) 16%,
+      transparent 28%, transparent 72%,
+      color-mix(in srgb, var(--about-ground) 20%, transparent) 84%,
+      color-mix(in srgb, var(--about-ground) 62%, transparent) 93%,
+      var(--about-ground) 100%),
+    radial-gradient(ellipse farthest-corner at 50% 46%,
+      color-mix(in srgb, var(--mosaic-air) 55%, var(--mosaic-base)) 0%,
+      color-mix(in srgb, var(--mosaic-air) 38%, var(--mosaic-base)) 22%,
+      color-mix(in srgb, var(--mosaic-air) 16%, var(--mosaic-base)) 44%,
+      color-mix(in srgb, var(--mosaic-base) 85%, var(--about-ground)) 66%,
+      var(--about-ground) 100%);
+  /* Reading tone for thin copy: the secondary hue, lifted toward the heading tone. */
+  --about-reading: color-mix(in srgb, var(--text-heading) 58%, var(--text-secondary));
+  --scene-top: max(clamp(2.5rem, 5svh, 3.5rem), env(safe-area-inset-top));
+  --scene-bottom: max(clamp(2rem, 4svh, 3rem), env(safe-area-inset-bottom));
+  --scene-height: calc(100svh - var(--scene-top) - var(--scene-bottom));
+  --scene-gutter: clamp(0.9rem, 4.5vw, 3.75rem);
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  align-content: center;
+  align-items: start;
+  min-block-size: var(--about-section-height, 100svh);
+  margin-block: 0;
+  padding-block: var(--scene-top) var(--scene-bottom);
+  overflow: clip;
+  background: var(--about-ground);
+}
+
+.about-scene__environment {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: var(--studio-field);
+}
+
+.about-scene__content {
+  position: relative;
+  display: grid;
+  /* The portrait takes whatever height the copy leaves, so the scene fits the screen; the portrait
+     scales down inside its row (container units) instead of pushing the scene past the viewport. */
+  grid-template-rows: minmax(12rem, 1fr) auto;
+  gap: clamp(0.55rem, 1.4svh, 0.95rem);
+  inline-size: min(100%, 82rem);
+  min-block-size: var(--scene-height);
+  margin-inline: auto;
+  padding-inline: var(--scene-gutter);
+}
+
+.about-scene__portrait {
+  position: relative;
+  z-index: 1;
+  isolation: isolate;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  grid-row: 1;
+  place-items: center;
+  min-inline-size: 0;
+  min-block-size: 0;
+  container-type: size;
+}
+
+.about-portrait {
+  --portrait-ratio: calc(894 / 1024);
+  position: relative;
+  inline-size: min(94%, 51rem);
+  inline-size: min(94%, 51rem, calc(90cqh * var(--portrait-ratio)));
+  aspect-ratio: var(--portrait-ratio);
+  transform-origin: center center;
+}
+
+.about-scene[data-scrubbed='true'] .about-portrait {
+  opacity: 0;
+}
+
+.about-portrait__image {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: center;
+  /* A long eased fade, so the figure sinks into the dark instead of ending on a line. The shader
+     uses the same curve (smoothstep). */
+  --portrait-fade: linear-gradient(
+    rgb(0 0 0 / 100%) calc(var(--portrait-feather, 76%) + (100% - var(--portrait-feather, 76%)) * 0),
+    rgb(0 0 0 / 95.7%) calc(var(--portrait-feather, 76%) + (100% - var(--portrait-feather, 76%)) * 0.125),
+    rgb(0 0 0 / 84.4%) calc(var(--portrait-feather, 76%) + (100% - var(--portrait-feather, 76%)) * 0.25),
+    rgb(0 0 0 / 68.4%) calc(var(--portrait-feather, 76%) + (100% - var(--portrait-feather, 76%)) * 0.375),
+    rgb(0 0 0 / 50%) calc(var(--portrait-feather, 76%) + (100% - var(--portrait-feather, 76%)) * 0.5),
+    rgb(0 0 0 / 31.6%) calc(var(--portrait-feather, 76%) + (100% - var(--portrait-feather, 76%)) * 0.625),
+    rgb(0 0 0 / 15.6%) calc(var(--portrait-feather, 76%) + (100% - var(--portrait-feather, 76%)) * 0.75),
+    rgb(0 0 0 / 4.3%) calc(var(--portrait-feather, 76%) + (100% - var(--portrait-feather, 76%)) * 0.875),
+    rgb(0 0 0 / 0%) calc(var(--portrait-feather, 76%) + (100% - var(--portrait-feather, 76%)) * 1));
+  -webkit-mask-image: var(--portrait-fade);
+  mask-image: var(--portrait-fade);
+}
+
+.about-portrait__unavailable {
+  display: grid;
+  height: 100%;
+  place-items: center;
+  color: var(--text-secondary);
+}
+
+.about-scene__intro {
+  position: relative;
+  z-index: 3;
+  /* Leave room for the fixed site controls on narrow screens. */
+  padding-inline-end: max(0px, calc(5.25rem - var(--scene-gutter)));
+  /* Set by AboutTileWall when the copy is taller than the scene (wide, short screens): scales
+     its type and spacing together so the section fits the screen. 1 = no change. */
+  zoom: var(--about-fit, 1);
+}
+
+/* While the tile wall is scrubbed, the copy is masked along the wave's diagonal. AboutTileWall
+   writes the state and position each frame; hidden is the default until it does. */
+.about-scene[data-scrubbed='true'] .about-scene__intro:not([data-copy-mask='open']) {
+  -webkit-mask-image: linear-gradient(225deg, #000 var(--copy-mask-start, 0%), transparent var(--copy-mask-end, 0%));
+  mask-image: linear-gradient(225deg, #000 var(--copy-mask-start, 0%), transparent var(--copy-mask-end, 0%));
+}
+
+.about-scene[data-scrubbed='true'] .about-scene__intro:not([data-copy-mask='partial'], [data-copy-mask='open']) {
+  opacity: 0;
+}
+
+.about-scene__name {
+  color: var(--text-primary);
+  font-family: var(--font-heading);
+  font-size: clamp(1.9rem, 7vw, 2.5rem);
+  font-weight: 700;
+  line-height: 1.08;
+  letter-spacing: -0.025em;
+  white-space: nowrap;
+}
+
+.about-scene__name-line {
+  display: inline-block;
+  padding-block-end: 0.04em;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+
+.about-scene__name-line--primary {
+  background-image: linear-gradient(to right,
+      var(--text-primary),
+      color-mix(in srgb, var(--accent-hover) 66%, var(--text-primary)),
+      color-mix(in srgb, var(--accent-hover) 84%, var(--text-primary)));
+}
+
+.about-scene__identity {
+  margin-block-start: clamp(0.7rem, 1.8svh, 1.15rem);
+  color: var(--text-primary);
+  font-family: var(--font-heading);
+  font-size: clamp(1.35rem, 2.4vw, 1.85rem);
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+}
+
+.about-scene__role {
+  position: relative;
+  margin-block-start: clamp(0.35rem, 0.9svh, 0.6rem);
+  color: var(--text-heading);
+  font-family: var(--font-heading);
+  font-size: clamp(1.1rem, 1.75vw, 1.4rem);
+  font-weight: 400;
+  line-height: 1.35;
+  letter-spacing: -0.015em;
+}
+
+.about-scene__role-accent {
+  font-family: var(--font-heading);
+  font-weight: 650;
+  color: color-mix(in srgb, var(--accent-hover) 78%, var(--text-heading));
+}
+
+.about-scene__typewriter {
+  display: grid;
+}
+
+.about-scene__role-text,
+.about-scene__role-sizer {
+  grid-area: 1 / 1;
+}
+
+.about-scene__role-sizer {
+  visibility: hidden;
+}
+
+.about-scene__typewriter[data-paused='true'] .about-scene__cursor,
+.about-scene__role-sizer .about-scene__cursor {
+  animation: none;
+}
+
+.about-scene__cursor {
+  display: inline-block;
+  inline-size: 2px;
+  block-size: 1.05em;
+  margin-inline-start: 0.2em;
+  vertical-align: -0.14em;
+  background-color: var(--accent-hover);
+  animation: about-cursor-blink 0.9s steps(2, start) infinite;
+}
+
+@keyframes about-cursor-blink {
+
+  0%,
+  49% {
+    opacity: 1;
+  }
+
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+
+.about-scene__bio {
+  max-inline-size: 54ch;
+  margin-block-start: clamp(1.25rem, 2.8svh, 1.85rem);
+  color: var(--about-reading);
+  font-size: clamp(0.95rem, 1.2vw, 1.08rem);
+  line-height: 1.65;
+  text-wrap: pretty;
+}
+
+.about-scene__facts {
+  margin-block-start: clamp(1.25rem, 3svh, 2rem);
+  border-block-start: 1px solid color-mix(in srgb, var(--accent-hover) 24%, var(--border));
+}
+
+.about-scene__impact dd {
+  color: var(--about-reading);
+  display: grid;
+  gap: 0.2rem;
+}
+
+.about-scene__impact strong {
+  color: color-mix(in srgb, var(--accent-hover) 36%, var(--text-heading));
+  font-family: var(--font-heading);
+  font-size: clamp(1.05rem, 1.6vw, 1.35rem);
+  font-weight: 620;
+  line-height: 1.25;
+  letter-spacing: -0.025em;
+}
+
+.about-scene__details {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  padding-block-start: clamp(0.95rem, 2.2svh, 1.35rem);
+  padding-block-end: 0.25rem;
+  gap: clamp(0.85rem, 2.2svh, 1.35rem) clamp(1.5rem, 4.5vw, 3.25rem);
+}
+
+.about-scene__details dt {
+  font-family: var(--font-mono);
+  font-weight: 500;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--text-primary) 42%, var(--text-secondary));
+  font-size: 0.75rem;
+  letter-spacing: 0.095em;
+}
+
+.about-scene__details dd {
+  margin-block-start: 0.35rem;
+  color: var(--text-heading);
+  font-size: clamp(0.82rem, 1.15vw, 0.96rem);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+@media (max-width: 559px),
+(max-width: 767px) and (orientation: portrait) {
+  .about-scene__identity {
+    margin-block-start: 0.55rem;
+  }
+
+  .about-scene__role {
+    margin-block-start: 0.2rem;
+  }
+
+  .about-scene__facts {
+    margin-block-start: 0.55rem;
+  }
+
+  .about-scene__details {
+    padding-block-start: 0.55rem;
+    row-gap: 0.45rem;
+  }
+}
+
+@media (min-width: 768px),
+(min-width: 560px) and (orientation: landscape) {
+  .about-scene {
+    --scene-clearance: max(clamp(2.75rem, 5.5svh, 4.25rem), env(safe-area-inset-top), env(safe-area-inset-bottom));
+    --scene-top: var(--scene-clearance);
+    --scene-bottom: var(--scene-clearance);
+    --scene-outer-gutter: clamp(3.5rem, 6vw, 4.5rem);
+  }
+
+  .about-scene__content {
+    grid-template-columns: minmax(0, 0.96fr) minmax(0, 1.04fr);
+    grid-template-rows: minmax(0, 1fr);
+    column-gap: clamp(1.5rem, 3.5vw, 3.5rem);
+    padding-inline-end: var(--scene-outer-gutter);
+  }
+
+  .about-scene__intro {
+    grid-row: 1;
+    grid-column: 1;
+    align-self: center;
+    max-inline-size: 38rem;
+    padding-inline-end: 0;
+  }
+
+  .about-scene__portrait {
+    grid-column: 2;
+  }
+
+  .about-scene__name {
+    font-size: clamp(2.4rem, min(4.8vw, 7.2svh), 3.85rem);
+  }
+
+  .about-portrait {
+    --portrait-width: min(calc(100cqw + clamp(1rem, 3vw, 2.5rem)),
+        48rem,
+        calc(100cqh * var(--portrait-ratio)));
+    inline-size: var(--portrait-width);
+    inset-inline-start: min(clamp(0.5rem, calc(3vw - 0.75rem), 2rem),
+        calc(max(0px, (100vw - 82rem) / 2) + var(--scene-outer-gutter) + (100cqw - var(--portrait-width)) / 2 - 0.375rem));
+    translate: var(--portrait-x, 0px) var(--portrait-y, 0px);
+    scale: var(--portrait-scale, 1);
+  }
+}
+
+@media (min-width: 768px) and (hover: hover) and (pointer: fine) {
+  .about-scene[data-scrubbed='true'] .about-portrait {
+    --portrait-width: min(calc(100cqw + clamp(1rem, 4.5vw, 4rem)),
+        51rem,
+        calc((100svh - 2 * var(--scene-clearance)) * var(--portrait-ratio)));
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .about-scene[data-revealed='false'] .about-portrait__unavailable {
+    opacity: 0;
+  }
+}
+
+.about-scene[data-scrubbed='false'] .about-portrait,
+.about-scene[data-scrubbed='false'] .about-portrait__unavailable {
+  opacity: 1 !important;
+  transform: none !important;
+  transition: none !important;
+}

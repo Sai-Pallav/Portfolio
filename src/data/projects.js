@@ -1,3 +1,41 @@
+/** @typedef {'fullstack' | 'systems'} ProjectCategory */
+
+/** @typedef {'all' | ProjectCategory} ProjectFilterKey */
+
+/**
+ * @typedef {Object} ProjectMetric
+ * @property {string} value
+ * @property {string} label
+ */
+
+/**
+ * @typedef {Object} ProjectItem
+ * @property {number} id
+ * @property {string} title
+ * @property {string} description
+ * @property {string[]} tags
+ * @property {ProjectCategory} category
+ * @property {string} image
+ * @property {string} [github]
+ * @property {string} [live]
+ * @property {boolean} featured
+ * @property {string} date
+ * @property {string[]} highlights
+ * @property {string} [anchor]
+ */
+
+/**
+ * @typedef {Object} ProjectCategoryFilter
+ * @property {ProjectFilterKey} id
+ * @property {string} label
+ */
+
+/** @typedef {'desktop' | 'mobile'} ProjectCardVariant */
+
+/** @type {'project-campus-connect'} */
+export const CAMPUS_CONNECT_ANCHOR = 'project-campus-connect';
+
+/** @type {ProjectItem[]} */
 export const projects = [
   {
     id:          1,
@@ -18,6 +56,7 @@ export const projects = [
   },
   {
     id:          2,
+    anchor:      CAMPUS_CONNECT_ANCHOR,
     title:       'BITS Campus Connect',
     description: 'A unified student portal and peer-to-peer campus forum. Handles real-time messaging, events scheduling, and student verification. Used active-caching to accelerate dashboard queries.',
     tags:        ['React', 'Node.js', 'PostgreSQL', 'Redis', 'Socket.IO'],

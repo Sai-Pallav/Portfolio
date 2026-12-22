@@ -4,7 +4,8 @@ import {
   GraphNode,
   segmentsIntersect2D,
 } from './neuralGraphModel.js'
-import { computeNeuralDeformationJS, SIDE_ANIMATION_CONFIG, ANIMATION_CONTRACT_VERSION, DEPTH_NORM_EPS } from './animationContract.js'
+import { MathUtils, computeNeuralDeformationJS, SIDE_ANIMATION_CONFIG, ANIMATION_CONTRACT_VERSION, DEPTH_NORM_EPS } from './animationConstants.js'
+import { GeometryBuffers, getGeometryMath, describeSideWireData, reconstructSideWireData } from './geometryTransfer.js'
 import {
   getAlmondPocketBounds,
   computeRelativeCoordArray,
@@ -34,8 +35,8 @@ export const H_VAL = 1.13
  * Strictly 0.0 at u = 0 (near central globe) to guarantee zero collision with orbital rings.
  */
 export function computeConstraintWeight(u) {
-  const innerFactor = THREE.MathUtils.smootherstep(u, 0.0, 0.20)
-  const outerFactor = 1.0 - 0.15 * THREE.MathUtils.smootherstep(u, 0.90, 1.05)
+  const innerFactor = MathUtils.smootherstep(u, 0.0, 0.20)
+  const outerFactor = 1.0 - 0.15 * MathUtils.smootherstep(u, 0.90, 1.05)
   return innerFactor * outerFactor
 }
 
@@ -47,11 +48,11 @@ export function computeOuterVertexAlpha(u, outerFade = 0.08, maxU = 1.0) {
   if (outerFade <= 0.001) return 1.0
   const end = Math.max(0.2, maxU)
   const start = end - Math.max(0.01, outerFade * end)
-  return Math.pow(1.0 - THREE.MathUtils.smootherstep(u, start, end), 1.5)
+  return Math.pow(1.0 - MathUtils.smootherstep(u, start, end), 1.5)
 }
 
 export function computeVertexAlpha(u, innerFade = 0.04, outerFade = 0.08, maxU = 1.0) {
-  const inner = THREE.MathUtils.smootherstep(u, 0.0, Math.max(0.12, innerFade))
+  const inner = MathUtils.smootherstep(u, 0.0, Math.max(0.12, innerFade))
   return inner * computeOuterVertexAlpha(u, outerFade, maxU)
 }
 
@@ -69,7 +70,7 @@ export const TAPER_SATURATION_K = 0.55    // C2-smooth outer saturation cap fact
 
 export function env(u, H) {
   const safeU = Math.max(0.0, u)
-  const innerPinch = THREE.MathUtils.smootherstep(safeU, 0.0, TAPER_INNER_TIGHTNESS)
+  const innerPinch = MathUtils.smootherstep(safeU, 0.0, TAPER_INNER_TIGHTNESS)
   const midRamp = Math.pow(safeU, TAPER_MID_RAMP)
   const sat = Math.tanh(TAPER_SATURATION_K * midRamp) / Math.tanh(TAPER_SATURATION_K)
   return H * TAPER_OUTER_CAP * innerPinch * sat
@@ -115,10 +116,10 @@ export function computeRibbonSpacingOffset(index, u, H, config = {}) {
   const uNorm = Math.max(0.0, Math.min(1.0, u))
 
   // Continuous C² taper from inner (spInner) to outer (spOuter)
-  const tTaper = spInner + (spOuter - spInner) * THREE.MathUtils.smootherstep(uNorm, 0.0, 1.0)
+  const tTaper = spInner + (spOuter - spInner) * MathUtils.smootherstep(uNorm, 0.0, 1.0)
 
   // Controlled inner connection maintaining ribbon bundle separation at the globe socket
-  const tGlobe = THREE.MathUtils.smootherstep(uNorm, 0.0, 0.22)
+  const tGlobe = MathUtils.smootherstep(uNorm, 0.0, 0.22)
 
   // Natural vertical fanning signs for global outer/inner spacing multiplier:
   // Ribbon 0: expands upward (+0.45)
@@ -127,7 +128,7 @@ export function computeRibbonSpacingOffset(index, u, H, config = {}) {
   // Ribbon 3: expands upward-mid (+0.20)
   const fanSigns = [0.45, -0.45, -0.20, 0.20]
   const sign = fanSigns[index] ?? 0.0
-  const fanMultiplier = (spInner - 1.0) + ((spOuter - 1.0) - (spInner - 1.0)) * THREE.MathUtils.smootherstep(uNorm, 0.10, 1.0)
+  const fanMultiplier = (spInner - 1.0) + ((spOuter - 1.0) - (spInner - 1.0)) * MathUtils.smootherstep(uNorm, 0.10, 1.0)
   const globalFan = fanMultiplier * sign * H
 
   return (pairwiseDy * tTaper + globalFan) * tGlobe
@@ -149,15 +150,15 @@ export function getHeroWaveProfile(index, u, H, config, out) {
   if (index === 2 && config.ribbon3YOffset === undefined) {
     rY = -0.02
   }
-  const outerT = THREE.MathUtils.smootherstep(u, 0.48, 1.0)
+  const outerT = MathUtils.smootherstep(u, 0.48, 1.0)
   const e = env(u, H) * (1.0 + 0.15 * (config.outerFlexibility ?? 1.0) * outerT)
   out[0] = wingSweep(u, H, config.wingSweep ?? 0.28)
-    + (1.0 - THREE.MathUtils.smootherstep(u, 0.0, 0.35)) * (config.innerYOffset ?? 0)
-    + THREE.MathUtils.smootherstep(u, 0.25, 1.0) * (config.outerYOffset ?? 0)
-    + rY * THREE.MathUtils.smootherstep(u, 0.0, 0.22)
+    + (1.0 - MathUtils.smootherstep(u, 0.0, 0.35)) * (config.innerYOffset ?? 0)
+    + MathUtils.smootherstep(u, 0.25, 1.0) * (config.outerYOffset ?? 0)
+    + rY * MathUtils.smootherstep(u, 0.0, 0.22)
     + outerT * outerT * 0.28 * H * (config.outerFlare ?? 0.6) * HERO_FLARE_SIGNS[index]
     + computeRibbonSpacingOffset(index, u, H, config)
-  out[1] = THREE.MathUtils.smootherstep(u, 0.30, 1.0) * (config.outerZOffset ?? 0)
+  out[1] = MathUtils.smootherstep(u, 0.30, 1.0) * (config.outerZOffset ?? 0)
   out[2] = e * (config.amplitude ?? 1.0) * HERO_Y_SCALES[index] * rAmp
   out[3] = e * (config.zAmplitude ?? 1.0) * 0.22 * Math.min(1.2, rAmp)
   out[4] = 2.5 * Math.PI * (config.frequency ?? 1.0) * rFreq * u + HERO_PHASES[index]
@@ -463,7 +464,7 @@ class ParameterizedPointsBuilder {
 // Organic trailing lengths at outer ends for natural silk flexibility.
 // ─────────────────────────────────────────────────────────────────────────────
 
-function generateCompanionSilkStrands(side, H, config = {}) {
+function generateCompanionSilkStrands(math, side, H, config = {}) {
   const isLeft = side === 'left'
   const sign = isLeft ? -1 : 1
   const outerFade = config.outerFade !== undefined ? config.outerFade : 0.15
@@ -486,7 +487,7 @@ function generateCompanionSilkStrands(side, H, config = {}) {
   const IndexArray = vertCount > 65535 ? Uint32Array : Uint16Array
   const indexArr = new IndexArray(indexCount)
 
-  const colorScratch = new THREE.Color()
+  const colorScratch = new math.Color()
   const prof = heroProfileScratch
   let vCursor = 0
   let iCursor = 0
@@ -552,8 +553,8 @@ function generateCompanionSilkStrands(side, H, config = {}) {
           us[s] = u
           heroYs[s] = biasY + ampY * sinP
           heroZs[s] = biasZ + ampZ * cosP
-          eInners[s] = env(u, H) * THREE.MathUtils.smootherstep(u, 0.0, 0.22)
-          tipTapers[s] = 1.0 - 0.48 * THREE.MathUtils.smootherstep(u, 0.55, strandMaxU)
+          eInners[s] = env(u, H) * MathUtils.smootherstep(u, 0.0, 0.22)
+          tipTapers[s] = 1.0 - 0.48 * MathUtils.smootherstep(u, 0.55, strandMaxU)
           outerAlphas[s] = computeOuterVertexAlpha(u, outerFade, strandMaxU)
 
           const cy = ampY * sinP
@@ -611,15 +612,15 @@ function generateCompanionSilkStrands(side, H, config = {}) {
     }
   }
 
-  const geo = new THREE.BufferGeometry()
-  geo.setAttribute('position', new THREE.BufferAttribute(posArr, 3))
-  geo.setAttribute('aU', new THREE.BufferAttribute(uArr, 1))
-  geo.setAttribute('aAlpha', new THREE.BufferAttribute(alphaArr, 1))
-  geo.setAttribute('color', new THREE.BufferAttribute(colArr, 3))
-  geo.setAttribute('aFlowCos', new THREE.BufferAttribute(flowCosArr, 3))
-  geo.setAttribute('aFlowSin', new THREE.BufferAttribute(flowSinArr, 3))
-  geo.setAttribute('aFlowInvRadiusZ', new THREE.BufferAttribute(invRzArr, 1))
-  geo.setIndex(new THREE.BufferAttribute(indexArr, 1))
+  const geo = new GeometryBuffers(math)
+  geo.setAttribute('position', new math.BufferAttribute(posArr, 3))
+  geo.setAttribute('aU', new math.BufferAttribute(uArr, 1))
+  geo.setAttribute('aAlpha', new math.BufferAttribute(alphaArr, 1))
+  geo.setAttribute('color', new math.BufferAttribute(colArr, 3))
+  geo.setAttribute('aFlowCos', new math.BufferAttribute(flowCosArr, 3))
+  geo.setAttribute('aFlowSin', new math.BufferAttribute(flowSinArr, 3))
+  geo.setAttribute('aFlowInvRadiusZ', new math.BufferAttribute(invRzArr, 1))
+  geo.setIndex(new math.BufferAttribute(indexArr, 1))
   geo.userData = { isAnimationReady: true, wireParams: WIRE_ANIMATION_PARAMS }
   return geo
 }
@@ -1218,7 +1219,7 @@ export const generate3DNeuralTriangulation = generateVolumetricNeuralField
 // 5-6 exact curve-crossing flares strictly on intersections for u >= 0.35.
 // ─────────────────────────────────────────────────────────────────────────────
 
-function generate5SweepingOuterBeadedStreams(side, H, config = {}) {
+function generate5SweepingOuterBeadedStreams(math, side, H, config = {}) {
   const isLeft = side === 'left'
   const sign = isLeft ? -1 : 1
   const N_DOTS = 75
@@ -1245,7 +1246,7 @@ function generate5SweepingOuterBeadedStreams(side, H, config = {}) {
     for (let idx = 0; idx < N_DOTS; idx++) {
       const t = idx / (N_DOTS - 1)
       const u = 0.22 + t * (0.98 - 0.22)
-      const offset = 0.018 * width * THREE.MathUtils.smootherstep(u, 0, 0.08)
+      const offset = 0.018 * width * MathUtils.smootherstep(u, 0, 0.08)
 
       getHeroWaveProfile(owner, u, H, config, prof)
       const biasY = prof[0]
@@ -1286,14 +1287,14 @@ function generate5SweepingOuterBeadedStreams(side, H, config = {}) {
     }
   }
 
-  const geo = new THREE.BufferGeometry()
-  geo.setAttribute('position', new THREE.BufferAttribute(posArr, 3))
-  geo.setAttribute('aU', new THREE.BufferAttribute(uArr, 1))
-  geo.setAttribute('size', new THREE.BufferAttribute(sizeArr, 1))
-  geo.setAttribute('alpha', new THREE.BufferAttribute(alphaArr, 1))
-  geo.setAttribute('aFlowCos', new THREE.BufferAttribute(flowCosArr, 3))
-  geo.setAttribute('aFlowSin', new THREE.BufferAttribute(flowSinArr, 3))
-  geo.setAttribute('aFlowInvRadiusZ', new THREE.BufferAttribute(invRzArr, 1))
+  const geo = new GeometryBuffers(math)
+  geo.setAttribute('position', new math.BufferAttribute(posArr, 3))
+  geo.setAttribute('aU', new math.BufferAttribute(uArr, 1))
+  geo.setAttribute('size', new math.BufferAttribute(sizeArr, 1))
+  geo.setAttribute('alpha', new math.BufferAttribute(alphaArr, 1))
+  geo.setAttribute('aFlowCos', new math.BufferAttribute(flowCosArr, 3))
+  geo.setAttribute('aFlowSin', new math.BufferAttribute(flowSinArr, 3))
+  geo.setAttribute('aFlowInvRadiusZ', new math.BufferAttribute(invRzArr, 1))
   geo.userData = { isAnimationReady: true, wireParams: WIRE_ANIMATION_PARAMS }
   return geo
 }
@@ -1332,20 +1333,20 @@ export function get6ExactCurveCrossingFlares(side, H, config = {}) {
   return pointsBuilder.buildGeometry(true, false)
 }
 
-function generate900PinpointStardust(side, H, prng, config = {}) {
+function generate900PinpointStardust(math, side, H, prng, config = {}) {
   const isLeft = side === 'left'
   const sign = isLeft ? -1 : 1
   const STARDUST_COUNT = 900
   const innerFade = config.innerFade !== undefined ? config.innerFade : 0.04
 
   const colorPalette = [
-    new THREE.Color('#1068ff'), // Electric Royal-Blue
-    new THREE.Color('#0055ff'), // Deep Royal-Blue
-    new THREE.Color('#30d5ff'), // Bright Cyan
-    new THREE.Color('#00d8ff'), // Electric Cyan
-    new THREE.Color('#9d30ff'), // Vibrant Violet
-    new THREE.Color('#c084fc'), // Lavender Violet
-    new THREE.Color('#e0ffff'), // Crisp White-Cyan
+    new math.Color('#1068ff'), // Electric Royal-Blue
+    new math.Color('#0055ff'), // Deep Royal-Blue
+    new math.Color('#30d5ff'), // Bright Cyan
+    new math.Color('#00d8ff'), // Electric Cyan
+    new math.Color('#9d30ff'), // Vibrant Violet
+    new math.Color('#c084fc'), // Lavender Violet
+    new math.Color('#e0ffff'), // Crisp White-Cyan
   ]
 
   const posArr = new Float32Array(STARDUST_COUNT * 3)
@@ -1401,13 +1402,13 @@ function generate900PinpointStardust(side, H, prng, config = {}) {
     flowSinArr[p3 + 2] = ampZ * sinP
   }
 
-  const geo = new THREE.BufferGeometry()
-  geo.setAttribute('position', new THREE.BufferAttribute(posArr, 3))
-  geo.setAttribute('size', new THREE.BufferAttribute(sizeArr, 1))
-  geo.setAttribute('alpha', new THREE.BufferAttribute(alphaArr, 1))
-  geo.setAttribute('color', new THREE.BufferAttribute(colArr, 3))
-  geo.setAttribute('aFlowCos', new THREE.BufferAttribute(flowCosArr, 3))
-  geo.setAttribute('aFlowSin', new THREE.BufferAttribute(flowSinArr, 3))
+  const geo = new GeometryBuffers(math)
+  geo.setAttribute('position', new math.BufferAttribute(posArr, 3))
+  geo.setAttribute('size', new math.BufferAttribute(sizeArr, 1))
+  geo.setAttribute('alpha', new math.BufferAttribute(alphaArr, 1))
+  geo.setAttribute('color', new math.BufferAttribute(colArr, 3))
+  geo.setAttribute('aFlowCos', new math.BufferAttribute(flowCosArr, 3))
+  geo.setAttribute('aFlowSin', new math.BufferAttribute(flowSinArr, 3))
   geo.userData = { isAnimationReady: true, wireParams: WIRE_ANIMATION_PARAMS }
   return geo
 }
@@ -1419,7 +1420,7 @@ function generate900PinpointStardust(side, H, prng, config = {}) {
  * @param {'left' | 'right'} side
  * @param {object} [config]
  */
-export function generateSideWireData(side, config = {}) {
+function buildWireLayers(math, side, config = {}) {
   const seed = side === 'left' ? 104729 : 1299709
   const prng = createPrng(seed)
   const graph = new NeuralWireGraph(side)
@@ -1462,7 +1463,7 @@ export function generateSideWireData(side, config = {}) {
       zs[s] = biasZ + ampZ * cosP
       us[s] = u
       alphas[s] = computeOuterVertexAlpha(u, outerFade, heroMaxU)
-      tapers[s] = THREE.MathUtils.smootherstep(u, 0.0, 0.20)
+      tapers[s] = MathUtils.smootherstep(u, 0.0, 0.20)
 
       const cy = ampY * sinP
       const cz = ampZ * cosP
@@ -1537,14 +1538,14 @@ export function generateSideWireData(side, config = {}) {
       vOffset += count
     }
 
-    const geo = new THREE.BufferGeometry()
-    geo.setAttribute('position', new THREE.BufferAttribute(posArr, 3))
-    geo.setAttribute('aU', new THREE.BufferAttribute(uArr, 1))
-    geo.setAttribute('aAlpha', new THREE.BufferAttribute(alphaArr, 1))
-    geo.setAttribute('aFlowCos', new THREE.BufferAttribute(flowCosArr, 3))
-    geo.setAttribute('aFlowSin', new THREE.BufferAttribute(flowSinArr, 3))
-    geo.setAttribute('aFlowInvRadiusZ', new THREE.BufferAttribute(invRzArr, 1))
-    geo.setIndex(new THREE.BufferAttribute(indexArr, 1))
+    const geo = new GeometryBuffers(math)
+    geo.setAttribute('position', new math.BufferAttribute(posArr, 3))
+    geo.setAttribute('aU', new math.BufferAttribute(uArr, 1))
+    geo.setAttribute('aAlpha', new math.BufferAttribute(alphaArr, 1))
+    geo.setAttribute('aFlowCos', new math.BufferAttribute(flowCosArr, 3))
+    geo.setAttribute('aFlowSin', new math.BufferAttribute(flowSinArr, 3))
+    geo.setAttribute('aFlowInvRadiusZ', new math.BufferAttribute(invRzArr, 1))
+    geo.setIndex(new math.BufferAttribute(indexArr, 1))
     geo.userData = { isAnimationReady: true, wireParams: WIRE_ANIMATION_PARAMS }
     return geo
   }
@@ -1596,14 +1597,14 @@ export function generateSideWireData(side, config = {}) {
       }
     }
 
-    const geo = new THREE.BufferGeometry()
-    geo.setAttribute('position', new THREE.BufferAttribute(posArr, 3))
-    geo.setAttribute('aU', new THREE.BufferAttribute(uArr, 1))
-    geo.setAttribute('aAlpha', new THREE.BufferAttribute(alphaArr, 1))
-    geo.setAttribute('aFlowCos', new THREE.BufferAttribute(flowCosArr, 3))
-    geo.setAttribute('aFlowSin', new THREE.BufferAttribute(flowSinArr, 3))
-    geo.setAttribute('aFlowInvRadiusZ', new THREE.BufferAttribute(invRzArr, 1))
-    geo.setIndex(new THREE.BufferAttribute(indexArr, 1))
+    const geo = new GeometryBuffers(math)
+    geo.setAttribute('position', new math.BufferAttribute(posArr, 3))
+    geo.setAttribute('aU', new math.BufferAttribute(uArr, 1))
+    geo.setAttribute('aAlpha', new math.BufferAttribute(alphaArr, 1))
+    geo.setAttribute('aFlowCos', new math.BufferAttribute(flowCosArr, 3))
+    geo.setAttribute('aFlowSin', new math.BufferAttribute(flowSinArr, 3))
+    geo.setAttribute('aFlowInvRadiusZ', new math.BufferAttribute(invRzArr, 1))
+    geo.setIndex(new math.BufferAttribute(indexArr, 1))
     geo.userData = { isAnimationReady: true, wireParams: WIRE_ANIMATION_PARAMS }
     return geo
   }
@@ -1624,18 +1625,18 @@ export function generateSideWireData(side, config = {}) {
   const depthGeo = buildOffsetAuraLineGeo(violetStrand, auraOffsets)
 
   // 3. Companion Silk Strands bundled tightly along Hero Waves (ZERO HAMMOCK NET!)
-  const subFilamentsGeo = generateCompanionSilkStrands(side, H, config)
+  const subFilamentsGeo = generateCompanionSilkStrands(math, side, H, config)
 
   // 4. Volumetric 3-Layer Neural Network Field (handled independently by MergedNeuralNetworkField)
-  const neuralLinesGeo = new THREE.BufferGeometry()
-  const neuralPointsGeo = new THREE.BufferGeometry()
-  const neuralHazeGeo = new THREE.BufferGeometry()
+  const neuralLinesGeo = null
+  const neuralPointsGeo = null
+  const neuralHazeGeo = null
 
   // 5. 5 Sweeping Outer Beaded Dot-Streams floating well outside the main waves
-  const beadedStreamsGeo = generate5SweepingOuterBeadedStreams(side, H, config)
+  const beadedStreamsGeo = generate5SweepingOuterBeadedStreams(math, side, H, config)
 
   // 6. 6 Exact Curve-Crossing Flares (obsolete / unused by active render tree)
-  const focalFlaresGeo = new THREE.BufferGeometry()
+  const focalFlaresGeo = null
 
   // 7. Skip dead bokehGeo build while advancing PRNG by 25 * 5 = 125 calls
   // so stardustGeo positions & attributes stay bit-identical to baseline.
@@ -1643,12 +1644,11 @@ export function generateSideWireData(side, config = {}) {
   const bokehGeo = null
 
   // 8. 900 Tiny Pinpoint Stardust Specks
-  const stardustGeo = generate900PinpointStardust(side, H, prng, config)
+  const stardustGeo = generate900PinpointStardust(math, side, H, prng, config)
 
   // Canonical graph exports
   const canonicalModel = graph.exportCanonicalModel()
   primaryCoreGeo.userData.graphModel = canonicalModel
-  neuralLinesGeo.userData.graphModel = canonicalModel
 
   return {
     primaryCoreGeo,
@@ -1683,69 +1683,208 @@ export function generateSideWireData(side, config = {}) {
 }
 
 /**
- * Module-level deterministic geometry cache with LRU cleanup to prevent leaks.
+ * Merges multiple line buffer geometries into a single indexed LineSegments BufferGeometry
+ * with static color-slot and pre-aura alpha attributes for uniform-driven theme updates.
+ * Under AdditiveBlending and depthWrite: false, rendering in a single draw call
+ * is mathematically identical to rendering separate LineSegments draw calls.
  */
-const cachedGeometryMap = new Map()
+function mergeWirePathLayers(math, layers) {
+  let totalVerts = 0
+  let totalIndices = 0
+  for (let i = 0; i < layers.length; i++) {
+    const g = layers[i].geo
+    if (g && g.attributes.position) {
+      const count = g.attributes.position.count
+      totalVerts += count
+      totalIndices += g.index ? g.index.count : count
+    }
+  }
+  if (totalVerts === 0) return null
 
-export function getGeometryCacheKey(side, config = {}) {
-  const amp = (config.amplitude !== undefined ? config.amplitude : 1.0).toFixed(2)
-  const freq = (config.frequency !== undefined ? config.frequency : 1.0).toFixed(2)
-  const sweep = (config.wingSweep !== undefined ? config.wingSweep : 0.28).toFixed(2)
-  const innerY = (config.innerYOffset !== undefined ? config.innerYOffset : 0.0).toFixed(2)
-  const outerY = (config.outerYOffset !== undefined ? config.outerYOffset : 0.0).toFixed(2)
-  const zAmp = (config.zAmplitude !== undefined ? config.zAmplitude : 1.0).toFixed(2)
-  const strandSpread = (config.strandSpread !== undefined ? config.strandSpread : 1.0).toFixed(2)
-  const innerFade = (config.innerFade !== undefined ? config.innerFade : 0.04).toFixed(2)
-  const strCount = (config.stringCount !== undefined ? config.stringCount : 11)
-  const strWidth = (config.stringWidth !== undefined ? config.stringWidth : 1.0).toFixed(2)
+  const posArr = new Float32Array(totalVerts * 3)
+  const uArr = new Float32Array(totalVerts)
+  const alphaArr = new Float32Array(totalVerts)
+  const useGlowArr = new Float32Array(totalVerts)
+  const slotArr = new Float32Array(totalVerts)
+  const flowCosArr = new Float32Array(totalVerts * 3)
+  const flowSinArr = new Float32Array(totalVerts * 3)
+  const flowInvRzArr = new Float32Array(totalVerts)
+  const IndexArray = totalVerts > 65535 ? Uint32Array : Uint16Array
+  const indexArr = new IndexArray(totalIndices)
 
-  const r1Amp = (config.ribbon1Amp !== undefined ? config.ribbon1Amp : 1.0).toFixed(2)
-  const r2Amp = (config.ribbon2Amp !== undefined ? config.ribbon2Amp : 1.0).toFixed(2)
-  const r3Amp = (config.ribbon3Amp !== undefined ? config.ribbon3Amp : 1.0).toFixed(2)
-  const r4Amp = (config.ribbon4Amp !== undefined ? config.ribbon4Amp : 1.0).toFixed(2)
+  const tipAlphaBySlot = new Array(7).fill(0)
+  let offset = 0
+  let indexOffset = 0
 
-  const r1Y = (config.ribbon1YOffset !== undefined ? config.ribbon1YOffset : 0.0).toFixed(2)
-  const r2Y = (config.ribbon2YOffset !== undefined ? config.ribbon2YOffset : 0.0).toFixed(2)
-  let r3YVal = config.ribbon3YOffset !== undefined ? config.ribbon3YOffset : -0.02
-  const r3Y = r3YVal.toFixed(2)
-  const r4Y = (config.ribbon4YOffset !== undefined ? config.ribbon4YOffset : 0.0).toFixed(2)
+  for (let l = 0; l < layers.length; l++) {
+    const { geo, defaultSlot = 2, alphaMultiplier, silkPaletteSlots = false, scaleByGlow = false } = layers[l]
+    if (!geo || !geo.attributes.position) continue
 
-  const r1F = (config.ribbon1Freq !== undefined ? config.ribbon1Freq : 1.0).toFixed(2)
-  const r2F = (config.ribbon2Freq !== undefined ? config.ribbon2Freq : 1.0).toFixed(2)
-  const r3F = (config.ribbon3Freq !== undefined ? config.ribbon3Freq : 1.0).toFixed(2)
-  const r4F = (config.ribbon4Freq !== undefined ? config.ribbon4Freq : 1.0).toFixed(2)
+    const count = geo.attributes.position.count
+    const pos = geo.attributes.position.array
+    const flowCos = geo.attributes.aFlowCos.array
+    const flowSin = geo.attributes.aFlowSin.array
+    const invRz = geo.attributes.aFlowInvRadiusZ ? geo.attributes.aFlowInvRadiusZ.array : null
+    const u = geo.attributes.aU ? geo.attributes.aU.array : null
+    const alpha = geo.attributes.aAlpha ? geo.attributes.aAlpha.array : null
+    const col = geo.attributes.color ? geo.attributes.color.array : null
+    const isIndexed = Boolean(geo.index)
 
-  const oFlex = (config.outerFlexibility !== undefined ? config.outerFlexibility : 1.0).toFixed(2)
-  const oFlare = (config.outerFlare !== undefined ? config.outerFlare : 0.6).toFixed(2)
-  const oFade = (config.outerFade !== undefined ? config.outerFade : 0.15).toFixed(2)
-  const oZ = (config.outerZOffset !== undefined ? config.outerZOffset : 0.0).toFixed(2)
+    posArr.set(pos, offset * 3)
+    flowCosArr.set(flowCos, offset * 3)
+    flowSinArr.set(flowSin, offset * 3)
+    if (u) uArr.set(u, offset)
+    if (invRz) {
+      flowInvRzArr.set(invRz, offset)
+    } else {
+      const eps2 = DEPTH_NORM_EPS * DEPTH_NORM_EPS
+      for (let i = 0; i < count; i++) {
+        const cz = flowCos[i * 3 + 2]
+        const sz = flowSin[i * 3 + 2]
+        flowInvRzArr[offset + i] = 1.0 / Math.sqrt(cz * cz + sz * sz + eps2)
+      }
+    }
 
-  const d01 = (config.distRibbon01 !== undefined ? config.distRibbon01 : 0.0).toFixed(2)
-  const d12 = (config.distRibbon12 !== undefined ? config.distRibbon12 : 0.0).toFixed(2)
-  const d23 = (config.distRibbon23 !== undefined ? config.distRibbon23 : 0.0).toFixed(2)
-  const spOuter = (config.ribbonSpacingOuter !== undefined ? config.ribbonSpacingOuter : 1.0).toFixed(2)
-  const spInner = (config.ribbonSpacingInner !== undefined ? config.ribbonSpacingInner : 1.0).toFixed(2)
+    for (let i = 0; i < count; i++) {
+      const idx = offset + i
+      const i3 = i * 3
 
-  return `v13:${side}:${amp}:${freq}:${sweep}:${innerY}:${outerY}:${zAmp}:${strandSpread}:${innerFade}:${strCount}:${strWidth}:${r1Amp}:${r2Amp}:${r3Amp}:${r4Amp}:${r1Y}:${r2Y}:${r3Y}:${r4Y}:${r1F}:${r2F}:${r3F}:${r4F}:${oFlex}:${oFlare}:${oFade}:${oZ}:${d01}:${d12}:${d23}:${spOuter}:${spInner}:${ANIMATION_CONTRACT_VERSION}`
+      const aVal = (alpha ? alpha[i] : 1) * alphaMultiplier
+      alphaArr[idx] = aVal
+      useGlowArr[idx] = scaleByGlow ? 1.0 : 0.0
+
+      let slot = defaultSlot
+      if (col && silkPaletteSlots) {
+        const r = col[i3]
+        const g = col[i3 + 1]
+        slot = (r > 0.25 && g < 0.35) ? 0 : (g > 0.6 ? 1 : 2)
+      }
+      slotArr[idx] = slot
+
+      if (u && u[i] === 0 && (isIndexed || i % 2 === 0)) {
+        tipAlphaBySlot[slot] += aVal
+      }
+    }
+
+    if (isIndexed) {
+      const srcIdx = geo.index.array
+      for (let k = 0; k < srcIdx.length; k++) {
+        indexArr[indexOffset + k] = offset + srcIdx[k]
+      }
+      indexOffset += srcIdx.length
+    } else {
+      for (let k = 0; k < count; k++) {
+        indexArr[indexOffset + k] = offset + k
+      }
+      indexOffset += count
+    }
+
+    offset += count
+  }
+
+  const merged = new GeometryBuffers(math)
+  merged.userData.tipAlphaBySlot = tipAlphaBySlot
+  merged.setAttribute('position', new math.BufferAttribute(posArr, 3))
+  merged.setAttribute('aU', new math.BufferAttribute(uArr, 1))
+  merged.setAttribute('aAlpha', new math.BufferAttribute(alphaArr, 1))
+  merged.setAttribute('aUseGlow', new math.BufferAttribute(useGlowArr, 1))
+  merged.setAttribute('aColorSlot', new math.BufferAttribute(slotArr, 1))
+  merged.setAttribute('aFlowCos', new math.BufferAttribute(flowCosArr, 3))
+  merged.setAttribute('aFlowSin', new math.BufferAttribute(flowSinArr, 3))
+  merged.setAttribute('aFlowInvRadiusZ', new math.BufferAttribute(flowInvRzArr, 1))
+  merged.setIndex(new math.BufferAttribute(indexArr, 1))
+  merged.computeBoundingSphere()
+  return merged
 }
 
-export function getSideWireData(side, config = {}) {
-  const key = getGeometryCacheKey(side, config)
-  if (!cachedGeometryMap.has(key)) {
-    // Keep at most 4 entries in cache to bound GPU memory
-    if (cachedGeometryMap.size > 4) {
-      const oldestKey = cachedGeometryMap.keys().next().value
-      const oldData = cachedGeometryMap.get(oldestKey)
-      if (oldData) {
-        Object.values(oldData).forEach((v) => {
-          if (v && typeof v.dispose === 'function') v.dispose()
-        })
-      }
-      cachedGeometryMap.delete(oldestKey)
-    }
-    cachedGeometryMap.set(key, generateSideWireData(side, config))
+function mergeColoredLayers(math, data) {
+  const { subFilamentsGeo, primaryHaloGeo, depthGeo, secondaryGeo, primaryCoreGeo } = data
+  return mergeWirePathLayers(math, [
+    // 1. Companion silk strands, kept below the primary cores
+    { geo: subFilamentsGeo, alphaMultiplier: 0.78, silkPaletteSlots: true, scaleByGlow: true },
+    // 2. Hero 0, 1, 3: 6-Pass Primary Aura (alpha mult: 0.32 * auraScale * glow via uGlowIntensity)
+    { geo: primaryHaloGeo, defaultSlot: 3, alphaMultiplier: 0.32, scaleByGlow: true },
+    // 3. Hero 2: 6-Pass Secondary Accent Aura (alpha mult: 0.42 * auraScale * glow via uGlowIntensity)
+    { geo: depthGeo, defaultSlot: 4, alphaMultiplier: 0.42, scaleByGlow: true },
+    // 4. Hero 2: Secondary Accent Energy Core (alpha mult: 0.95)
+    { geo: secondaryGeo, defaultSlot: 5, alphaMultiplier: 0.95, scaleByGlow: false },
+    // 5. Hero 0, 1, 3: Crisp Energy Core (alpha mult: 0.95)
+    { geo: primaryCoreGeo, defaultSlot: 6, alphaMultiplier: 0.95, scaleByGlow: false },
+  ])
+}
+
+/** Build each unique layer once. Runtime worker builds omit unrendered pre-merge line buffers. */
+export function generateSideWireBuffers({ side, config, mergedOnly = false }, math) {
+  const layers = buildWireLayers(math, side, config)
+  if (mergedOnly) {
+    return describeSideWireData({
+      mergedLineGeo: mergeColoredLayers(math, layers),
+      beadedStreamsGeo: layers.beadedStreamsGeo,
+      stardustGeo: layers.stardustGeo,
+      graph: layers.graph,
+    })
   }
-  return cachedGeometryMap.get(key)
+  return describeSideWireData(layers)
+}
+
+export function generateSideWireData(side, config = {}) {
+  return reconstructSideWireData(generateSideWireBuffers({ side, config }, getGeometryMath()))
+}
+
+/** The same wave profile drives the hero paths and the neural pocket sampler. */
+export function getWaveProfileInput(config) {
+  return {
+    amplitude: config.amplitude,
+    frequency: config.frequency,
+    zAmplitude: config.zAmplitude,
+    wingSweep: config.wingSweep,
+    innerYOffset: config.innerYOffset,
+    outerYOffset: config.outerYOffset,
+    outerZOffset: config.outerZOffset,
+    outerFlexibility: config.outerFlexibility,
+    outerFlare: config.outerFlare,
+    ribbon1Amp: config.ribbon1Amp,
+    ribbon2Amp: config.ribbon2Amp,
+    ribbon3Amp: config.ribbon3Amp,
+    ribbon4Amp: config.ribbon4Amp,
+    ribbon1YOffset: config.ribbon1YOffset,
+    ribbon2YOffset: config.ribbon2YOffset,
+    ribbon3YOffset: config.ribbon3YOffset,
+    ribbon4YOffset: config.ribbon4YOffset,
+    ribbon1Freq: config.ribbon1Freq,
+    ribbon2Freq: config.ribbon2Freq,
+    ribbon3Freq: config.ribbon3Freq,
+    ribbon4Freq: config.ribbon4Freq,
+    distRibbon01: config.distRibbon01,
+    distRibbon12: config.distRibbon12,
+    distRibbon23: config.distRibbon23,
+    ribbonSpacingOuter: config.ribbonSpacingOuter,
+    ribbonSpacingInner: config.ribbonSpacingInner,
+  }
+}
+
+/**
+ * JSON round-trips the controller's finite numbers exactly and normalizes -0.
+ * Keep the builder's own defaults by omitting missing inputs from the snapshot.
+ */
+export function getGeometryCacheKey(side, config = {}) {
+  return JSON.stringify({
+    version: ANIMATION_CONTRACT_VERSION,
+    side,
+    config: {
+      ...getWaveProfileInput(config),
+      strandSpread: config.strandSpread,
+      stringCount: config.stringCount,
+      stringWidth: config.stringWidth,
+      innerFade: config.innerFade,
+      outerFade: config.outerFade,
+    },
+  })
+}
+
+/** Compatibility API for verification scripts. The caller owns this uncached data. */
+export function getSideWireData(side, config = {}) {
+  return generateSideWireData(side, config)
 }
 
 /**
@@ -1857,17 +1996,13 @@ export function createBokehTexture(size = 64) {
   return texture
 }
 
-const cachedGlowTextures = {}
+/** Compatibility API. The caller owns this texture. Scenes use useGlowTexture. */
+export function getGlowTexture(size = 64) {
+  return createGlowTexture(size)
+}
+
 let cachedHeroTexture = null
 let cachedBokehTexture = null
-
-export function getGlowTexture(size = 64) {
-  if (typeof document === 'undefined') return null
-  if (!cachedGlowTextures[size]) {
-    cachedGlowTextures[size] = createGlowTexture(size)
-  }
-  return cachedGlowTextures[size]
-}
 
 export function getHeroGlowTexture(size = 128) {
   if (typeof document === 'undefined') return null

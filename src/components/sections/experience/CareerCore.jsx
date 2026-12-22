@@ -1,4 +1,4 @@
-import { motion } from 'framer-motion'
+import { motion, useReducedMotion } from 'framer-motion'
 import { memo, useId } from 'react'
 
 // Pre-calculate energy particle coordinates statically to prevent trigonometry overhead during render
@@ -14,20 +14,23 @@ const CORE_PARTICLES = Array.from({ length: 8 }).map((_, i) => {
  * Central Career Core - A glowing energy source with rotating rings and pulsing effects.
  * Represents the heart of the career orbit system.
  * 
- * @param {{ isActive: boolean }} props
+ * @param {{ isActive: boolean, isViewportActive?: boolean }} props
  */
-const CareerCore = memo(function CareerCore({ isActive }) {
+const CareerCore = memo(function CareerCore({ isActive, isViewportActive = true }) {
   const idSuffix = useId().replace(/:/g, '')
   const uid = `career-core-${idSuffix}`
+  const prefersReducedMotion = Boolean(useReducedMotion())
+  const isMotionPaused = prefersReducedMotion || !isViewportActive
+
   return (
     <div className="relative flex items-center justify-center">
       {/* Outer glow effect */}
       <motion.div
-        animate={{
+        animate={isMotionPaused ? { scale: 1, opacity: 0.45 } : {
           scale: [0.95, 1.05, 0.95],
           opacity: [0.3, 0.6, 0.3]
         }}
-        transition={{
+        transition={isMotionPaused ? { duration: 0 } : {
           duration: 3,
           repeat: Infinity,
           ease: "easeInOut"
@@ -42,14 +45,14 @@ const CareerCore = memo(function CareerCore({ isActive }) {
       {/* Main core container */}
       <motion.div
         className="relative w-40 h-40 md:w-56 md:h-56"
-        initial={{ scale: 0, opacity: 0 }}
+        initial={prefersReducedMotion ? false : { scale: 0, opacity: 0 }}
         animate={{ scale: 1, opacity: 1 }}
-        transition={{ duration: 1, ease: [0.16, 1, 0.3, 1] }}
+        transition={prefersReducedMotion ? { duration: 0 } : { duration: 1, ease: [0.16, 1, 0.3, 1] }}
       >
         {/* Outer rotating ring 1 */}
         <motion.div
-          animate={{ rotate: 360 }}
-          transition={{
+          animate={isMotionPaused ? { rotate: 0 } : { rotate: 360 }}
+          transition={isMotionPaused ? { duration: 0 } : {
             duration: 20,
             repeat: Infinity,
             ease: "linear"
@@ -79,8 +82,8 @@ const CareerCore = memo(function CareerCore({ isActive }) {
         
         {/* Outer rotating ring 2 (opposite direction) */}
         <motion.div
-          animate={{ rotate: -360 }}
-          transition={{
+          animate={isMotionPaused ? { rotate: 0 } : { rotate: -360 }}
+          transition={isMotionPaused ? { duration: 0 } : {
             duration: 30,
             repeat: Infinity,
             ease: "linear"
@@ -107,18 +110,31 @@ const CareerCore = memo(function CareerCore({ isActive }) {
             />
           </svg>
         </motion.div>
-        
-        {/* Inner core with pulsing glow */}
+
+        {/* GPU-composited outer bloom overlay (replaces per-frame boxShadow repaint) */}
         <motion.div
-          animate={{
+          animate={isMotionPaused ? { scale: 1, opacity: 0.45 } : {
             scale: [0.98, 1.02, 0.98],
-            boxShadow: [
-              '0 0 40px var(--accent)',
-              '0 0 80px var(--accent)',
-              '0 0 40px var(--accent)'
-            ]
+            opacity: [0, 0.9, 0]
           }}
-          transition={{
+          transition={isMotionPaused ? { duration: 0 } : {
+            duration: 3,
+            repeat: Infinity,
+            ease: "easeInOut"
+          }}
+          className="absolute inset-8 rounded-full pointer-events-none"
+          style={{
+            boxShadow: '0 0 80px var(--accent)',
+          }}
+          aria-hidden="true"
+        />
+        
+        {/* Inner core with static base shadow and composited pulse */}
+        <motion.div
+          animate={isMotionPaused ? { scale: 1 } : {
+            scale: [0.98, 1.02, 0.98]
+          }}
+          transition={isMotionPaused ? { duration: 0 } : {
             duration: 3,
             repeat: Infinity,
             ease: "easeInOut"
@@ -126,15 +142,16 @@ const CareerCore = memo(function CareerCore({ isActive }) {
           className="absolute inset-8 rounded-full flex items-center justify-center overflow-hidden"
           style={{
             background: 'radial-gradient(circle at center, var(--accent) 0%, var(--accent-hover) 50%, var(--accent-dim) 100%)',
+            boxShadow: '0 0 40px var(--accent)',
           }}
         >
           {/* Inner energy effect */}
           <motion.div
-            animate={{
+            animate={isMotionPaused ? { rotate: 0, scale: 1 } : {
               rotate: 360,
               scale: [1, 1.1, 1]
             }}
-            transition={{
+            transition={isMotionPaused ? { duration: 0 } : {
               duration: 10,
               repeat: Infinity,
               ease: "linear"
@@ -156,9 +173,9 @@ const CareerCore = memo(function CareerCore({ isActive }) {
                 strokeWidth="1.5"
                 strokeLinecap="round"
                 strokeLinejoin="round"
-                initial={{ pathLength: 0 }}
+                initial={prefersReducedMotion ? false : { pathLength: 0 }}
                 animate={{ pathLength: 1 }}
-                transition={{ duration: 2 }}
+                transition={prefersReducedMotion ? { duration: 0 } : { duration: 2 }}
               />
               <motion.path
                 d="M2 17L12 22L22 17"
@@ -166,9 +183,9 @@ const CareerCore = memo(function CareerCore({ isActive }) {
                 strokeWidth="1.5"
                 strokeLinecap="round"
                 strokeLinejoin="round"
-                initial={{ pathLength: 0 }}
+                initial={prefersReducedMotion ? false : { pathLength: 0 }}
                 animate={{ pathLength: 1 }}
-                transition={{ duration: 2, delay: 0.5 }}
+                transition={prefersReducedMotion ? { duration: 0 } : { duration: 2, delay: 0.5 }}
               />
               <motion.path
                 d="M2 12L12 17L22 12"
@@ -176,9 +193,9 @@ const CareerCore = memo(function CareerCore({ isActive }) {
                 strokeWidth="1.5"
                 strokeLinecap="round"
                 strokeLinejoin="round"
-                initial={{ pathLength: 0 }}
+                initial={prefersReducedMotion ? false : { pathLength: 0 }}
                 animate={{ pathLength: 1 }}
-                transition={{ duration: 2, delay: 1 }}
+                transition={prefersReducedMotion ? { duration: 0 } : { duration: 2, delay: 1 }}
               />
             </svg>
           </div>
@@ -193,11 +210,11 @@ const CareerCore = memo(function CareerCore({ isActive }) {
               cy={particle.cy}
               r="2"
               fill="var(--accent)"
-              animate={{
+              animate={isMotionPaused ? { opacity: 0.5, scale: 1 } : {
                 opacity: [0.2, 0.8, 0.2],
                 scale: [0.8, 1.2, 0.8]
               }}
-              transition={{
+              transition={isMotionPaused ? { duration: 0 } : {
                 duration: 2,
                 repeat: Infinity,
                 delay: i * 0.25
@@ -209,9 +226,9 @@ const CareerCore = memo(function CareerCore({ isActive }) {
         {/* Active state indicator */}
         {isActive && (
           <motion.div
-            initial={{ scale: 0.8, opacity: 0 }}
+            initial={prefersReducedMotion ? false : { scale: 0.8, opacity: 0 }}
             animate={{ scale: 1.2, opacity: 0.4 }}
-            transition={{ duration: 0.5 }}
+            transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.5 }}
             className="absolute -inset-4 rounded-full blur-xl"
             style={{
               background: 'radial-gradient(circle, var(--accent) 0%, transparent 70%)',

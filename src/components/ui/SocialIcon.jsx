@@ -33,13 +33,16 @@ const FALLBACK = (
   <path d="M12 0c-6.627 0-12 5.373-12 12s5.373 12 12 12 12-5.373 12-12-5.373-12-12-12zm0 22c-5.514 0-10-4.486-10-10s4.486-10 10-10 10 4.486 10 10-4.486 10-10 10z" />
 )
 
-function SocialIcon({ platform, className = 'w-5 h-5' }) {
+function SocialIcon({ platform, className = 'w-5 h-5', 'aria-hidden': ariaHidden }) {
   const icon = ICONS[platform]
+  const focusable = ariaHidden === true || ariaHidden === 'true' ? 'false' : undefined
   if (icon) {
     return (
       <svg 
         className={`${className} fill-current`} 
         viewBox="0 0 24 24"
+        aria-hidden={ariaHidden}
+        focusable={focusable}
         style={icon.scale ? { transform: `scale(${icon.scale})`, transformOrigin: 'center' } : undefined}
       >
         {icon.path}
@@ -47,7 +50,7 @@ function SocialIcon({ platform, className = 'w-5 h-5' }) {
     )
   }
   return (
-    <svg className={className} fill="currentColor" viewBox="0 0 24 24">
+    <svg className={className} fill="currentColor" viewBox="0 0 24 24" aria-hidden={ariaHidden} focusable={focusable}>
       {FALLBACK}
     </svg>
   )

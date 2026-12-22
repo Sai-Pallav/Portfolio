@@ -1,0 +1,500 @@
+/* Static background textures, radial masks, and pointer spotlight masks for the Skills section */
+
+.skills-bg-grid {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.015) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.015) 1px, transparent 1px);
+  background-size: 48px 48px;
+  background-position: center top;
+  -webkit-mask-image: radial-gradient(ellipse at center, black 40%, transparent 95%);
+  mask-image: radial-gradient(ellipse at center, black 40%, transparent 95%);
+}
+
+.skills-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18.5rem), 1fr));
+}
+
+.skills-marquee {
+  container-type: inline-size;
+}
+
+.skills-marquee-mask {
+  --marquee-unit: clamp(0.42px, 0.114cqi, 1px);
+  --marquee-gap-reduction: clamp(0px, 7rem - 11.2cqi, 1.5cqi);
+  --marquee-tile-radius: clamp(0.75rem, 2.5cqi, 1.5rem);
+  height: clamp(15rem, 50cqi, 31.25rem);
+  contain: layout paint;
+  -webkit-mask-image: radial-gradient(ellipse closest-side, black 42%, transparent 100%);
+  mask-image: radial-gradient(ellipse closest-side, black 42%, transparent 100%);
+}
+
+@supports (mask-composite: intersect) {
+  .skills-marquee-mask {
+    /* Overlap the side fades to round off the corners. */
+    --marquee-edge-fade:
+      transparent,
+      rgb(0 0 0 / 0.15) 5%,
+      rgb(0 0 0 / 0.65) 12%,
+      black 20% 80%,
+      rgb(0 0 0 / 0.65) 88%,
+      rgb(0 0 0 / 0.15) 95%,
+      transparent;
+    mask-image:
+      linear-gradient(to right, var(--marquee-edge-fade)),
+      linear-gradient(to bottom, var(--marquee-edge-fade));
+    mask-composite: intersect;
+  }
+}
+
+@keyframes skills-panel-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 15px, 0);
+  }
+
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.skills-panel-enter {
+  animation: skills-panel-enter 0.4s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skills-panel-enter {
+    animation: none !important;
+  }
+}
+
+/* The track travels one full set of tiles at every canvas size. */
+
+@keyframes skills-marquee-up {
+  from {
+    transform: translate3d(0, var(--marquee-half-travel), 0);
+  }
+
+  to {
+    transform: translate3d(0, calc(-1 * var(--marquee-half-travel)), 0);
+  }
+}
+
+.skills-marquee-track {
+  animation-name: skills-marquee-up;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  animation-play-state: paused;
+  will-change: transform;
+}
+
+.skills-marquee-track--down {
+  animation-direction: reverse;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skills-marquee-track {
+    animation: none !important;
+    transform: translate3d(0, 0, 0) !important;
+  }
+}
+
+/* ─── GPU-Composited Marquee Tile States ─── */
+
+.skills-marquee-mech-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.skills-marquee-tile,
+.skills-marquee-tile::before,
+.skills-marquee-mech-wrap,
+.skills-marquee-surface,
+.skills-marquee-accent-border {
+  border-radius: var(--marquee-tile-radius);
+}
+
+/* Button motion: a soft, controlled rise with a barely visible settle */
+.skills-marquee-tile {
+  --tile-lift: calc(11 * var(--marquee-unit) * var(--marquee-grid-scale, 1));
+  --tile-pop: 520ms cubic-bezier(0.3, 1.14, 0.5, 1);
+  --tile-return: 340ms cubic-bezier(0.4, 0, 0.2, 1);
+  --tile-press: 130ms cubic-bezier(0.4, 0, 0.2, 1);
+  z-index: 0;
+}
+
+.skills-marquee-tile:hover,
+.skills-marquee-tile:focus-visible,
+.skills-marquee-tile--focused,
+.skills-marquee-tile:active,
+.skills-marquee-tile--pressed {
+  z-index: 2;
+}
+
+/* Grounded shadow: a tight contact layer plus a wide, soft ambient one */
+.skills-marquee-tile::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  box-shadow:
+    calc(-5 * var(--marquee-unit)) calc(6 * var(--marquee-unit)) calc(10 * var(--marquee-unit)) rgb(0 0 0 / 0.5),
+    calc(-16 * var(--marquee-unit)) calc(18 * var(--marquee-unit)) calc(38 * var(--marquee-unit)) rgb(0 0 0 / 0.6);
+  opacity: 0;
+  transition: opacity 340ms ease-out;
+}
+
+.skills-marquee-icon-size {
+  width: calc(80 * var(--marquee-unit) * var(--icon-scale, 1));
+  height: calc(80 * var(--marquee-unit) * var(--icon-scale, 1));
+}
+
+.skills-marquee-icon-size--with-label {
+  width: calc(58 * var(--marquee-unit) * var(--icon-scale, 1));
+  height: calc(58 * var(--marquee-unit) * var(--icon-scale, 1));
+}
+
+/* Smoked-obsidian 3D edge anchored strictly behind the top cap */
+.skills-marquee-mech-wrap {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 100ms linear 270ms,
+    visibility 0ms linear 370ms;
+}
+
+.skills-marquee-mech-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+/* Resting offsets tuck the walls fully under the top face */
+.skills-mech-body {
+  --body-rest: 16px;
+  --body-press: 14.5px;
+  transform: translate(var(--body-rest), calc(-1 * var(--body-rest)));
+  transition: transform var(--tile-return);
+}
+
+.skills-mech-body--plate {
+  --body-rest: 5px;
+  --body-press: 6px;
+}
+
+.skills-mech-base {
+  transform: translate(4.5px, -4.5px);
+  transition: transform var(--tile-return);
+}
+
+.skills-mech-base-top {
+  fill: #08080b;
+}
+
+/* Edge light colors, read by the shared gradients in SkillTilePlinth.jsx */
+.skills-mech-tone--glow stop {
+  stop-color: color-mix(in srgb, var(--accent) 88%, #ffffff 12%);
+}
+
+.skills-mech-tone--line stop {
+  stop-color: color-mix(in srgb, var(--accent) 48%, #ffffff 52%);
+}
+
+/* Top cap face: neutral satin, lit from the back corner, so color stays in the edge light */
+.skills-marquee-surface {
+  z-index: 3;
+  background-color: rgba(15, 15, 18, 0.45);
+  transition:
+    transform var(--tile-return),
+    background-color 160ms ease-out 340ms;
+}
+
+.skills-marquee-highlight {
+  background: linear-gradient(225deg,
+      rgb(37 37 43 / 0.98) 0%,
+      rgb(28 28 33 / 0.99) 42%,
+      rgb(20 20 25 / 0.99) 100%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.05),
+    inset -1px 0 0 rgb(255 255 255 / 0.05);
+  opacity: 0;
+  transition: opacity 340ms ease-out;
+}
+
+/* Fine rim: faint at the back, crisp along the two front edges */
+.skills-marquee-accent-border {
+  border: 1px solid color-mix(in srgb, var(--accent) 14%, rgb(255 255 255 / 0.24));
+  opacity: 0;
+  -webkit-mask-image: linear-gradient(225deg,
+      rgb(0 0 0 / 0.16) 0%,
+      rgb(0 0 0 / 0.24) 38%,
+      rgb(0 0 0 / 0.62) 72%,
+      rgb(0 0 0 / 0.92) 100%);
+  mask-image: linear-gradient(225deg,
+      rgb(0 0 0 / 0.16) 0%,
+      rgb(0 0 0 / 0.24) 38%,
+      rgb(0 0 0 / 0.62) 72%,
+      rgb(0 0 0 / 0.92) 100%);
+  transition:
+    opacity 400ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 260ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.skills-marquee-icon-wrap::before {
+  content: '';
+  position: absolute;
+  inset: calc(-8 * var(--marquee-unit));
+  border-radius: 9999px;
+  transform: translate3d(-12%, 12%, 0);
+  pointer-events: none;
+  background: radial-gradient(circle, var(--border-glow) 0%, transparent 70%);
+  opacity: 0;
+  transition: opacity 360ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.skills-marquee-icon-wrap--secondary::before {
+  inset: -6px;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.14) 0%, transparent 70%);
+}
+
+.skills-marquee-icon {
+  opacity: 0.45;
+  transform: scale(1);
+  filter: grayscale(1);
+  transition:
+    opacity 320ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 420ms cubic-bezier(0.16, 1, 0.3, 1),
+    filter 320ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.skills-marquee-icon--secondary {
+  opacity: 0.35;
+}
+
+.skills-marquee-icon--dark {
+  filter: invert(0.9) grayscale(1);
+}
+
+/* Deep-toned logos lifted to stay legible on the dark tile */
+.skills-marquee-icon--dim {
+  filter: brightness(1.75) grayscale(1);
+}
+
+.skills-marquee-tile-label {
+  color: rgb(255 255 255 / 0.65);
+  font-size: clamp(0.4375rem, 1cqi, 0.5625rem);
+}
+
+.skills-marquee-category-legend {
+  display: none;
+}
+
+@media (width < 48rem),
+(pointer: coarse) and (width < 60rem) {
+  .skills-marquee-mask {
+    --marquee-unit: clamp(0.46px, 0.123cqi, 1px);
+    --marquee-grid-scale: 0.95;
+    --marquee-gap-scale: 1.12;
+  }
+
+  .skills-marquee-floating-categories {
+    display: none;
+  }
+
+  .skills-marquee-category-legend {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.375rem;
+    max-width: clamp(18rem, 75cqi, 32rem);
+    margin-inline: auto;
+    margin-block-end: 0.5rem;
+  }
+
+  .skills-marquee-category-legend li {
+    padding: 0.25rem 0.5rem;
+    border: 1px solid rgb(255 255 255 / 0.09);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--bg-raised) 70%, transparent);
+    color: var(--text-primary);
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1.25;
+  }
+
+  .skills-marquee-surface {
+    border-color: rgb(255 255 255 / 0.075);
+    background-color: rgb(15 15 18 / 0.65);
+  }
+
+  .skills-marquee-icon {
+    opacity: 0.57;
+  }
+
+  .skills-marquee-icon--secondary {
+    opacity: 0.46;
+  }
+
+  .skills-marquee-tile-label {
+    color: rgb(255 255 255 / 0.76);
+    font-size: 0.625rem;
+  }
+}
+
+/* Hover & keyboard focus: the tile pops up like a button */
+.skills-marquee-tile:hover::before,
+.skills-marquee-tile:focus-visible::before,
+.skills-marquee-tile--focused::before {
+  opacity: 1;
+}
+
+.skills-marquee-tile:hover .skills-marquee-mech-wrap,
+.skills-marquee-tile:focus-visible .skills-marquee-mech-wrap,
+.skills-marquee-tile--focused .skills-marquee-mech-wrap {
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity 60ms linear,
+    visibility 0ms linear 0ms;
+}
+
+.skills-marquee-tile:hover .skills-mech-body,
+.skills-marquee-tile:focus-visible .skills-mech-body,
+.skills-marquee-tile--focused .skills-mech-body {
+  transform: translate(11px, -11px);
+  transition: transform var(--tile-pop);
+}
+
+.skills-marquee-tile:hover .skills-mech-base,
+.skills-marquee-tile:focus-visible .skills-mech-base,
+.skills-marquee-tile--focused .skills-mech-base {
+  transform: translate(0, 0);
+  transition: transform var(--tile-pop);
+}
+
+.skills-marquee-tile:hover .skills-marquee-surface,
+.skills-marquee-tile:focus-visible .skills-marquee-surface,
+.skills-marquee-tile--focused .skills-marquee-surface {
+  /* Solid from the first frame, so the walls never show through the face */
+  background-color: rgb(12 12 15);
+  transform: translate3d(var(--tile-lift), calc(-1 * var(--tile-lift)), 0);
+  transition: transform var(--tile-pop);
+}
+
+.skills-marquee-tile:hover .skills-marquee-highlight,
+.skills-marquee-tile:focus-visible .skills-marquee-highlight,
+.skills-marquee-tile--focused .skills-marquee-highlight {
+  transition: opacity 260ms ease-out;
+}
+
+.skills-marquee-tile:hover .skills-marquee-highlight,
+.skills-marquee-tile:focus-visible .skills-marquee-highlight,
+.skills-marquee-tile--focused .skills-marquee-highlight,
+.skills-marquee-tile:active .skills-marquee-highlight,
+.skills-marquee-tile--pressed .skills-marquee-highlight,
+.skills-marquee-tile:hover .skills-marquee-accent-border,
+.skills-marquee-tile:focus-visible .skills-marquee-accent-border,
+.skills-marquee-tile--focused .skills-marquee-accent-border,
+.skills-marquee-tile:active .skills-marquee-accent-border,
+.skills-marquee-tile--pressed .skills-marquee-accent-border {
+  opacity: 1;
+}
+
+.skills-marquee-tile:hover .skills-marquee-icon-wrap::before,
+.skills-marquee-tile:focus-visible .skills-marquee-icon-wrap::before,
+.skills-marquee-tile--focused .skills-marquee-icon-wrap::before {
+  opacity: 0.38;
+}
+
+.skills-marquee-tile:hover .skills-marquee-icon-wrap--secondary::before,
+.skills-marquee-tile:focus-visible .skills-marquee-icon-wrap--secondary::before,
+.skills-marquee-tile--focused .skills-marquee-icon-wrap--secondary::before {
+  opacity: 0.3;
+}
+
+.skills-marquee-tile:hover .skills-marquee-icon,
+.skills-marquee-tile:focus-visible .skills-marquee-icon,
+.skills-marquee-tile--focused .skills-marquee-icon {
+  opacity: 1;
+  transform: scale(1.06);
+  filter: grayscale(0);
+}
+
+.skills-marquee-tile:hover .skills-marquee-icon--secondary,
+.skills-marquee-tile:focus-visible .skills-marquee-icon--secondary,
+.skills-marquee-tile--focused .skills-marquee-icon--secondary {
+  opacity: 0.75;
+  transform: scale(1.03);
+}
+
+.skills-marquee-tile:hover .skills-marquee-icon--dark,
+.skills-marquee-tile:focus-visible .skills-marquee-icon--dark,
+.skills-marquee-tile--focused .skills-marquee-icon--dark {
+  filter: invert(0.9) grayscale(0);
+}
+
+.skills-marquee-tile:hover .skills-marquee-icon--dim,
+.skills-marquee-tile:focus-visible .skills-marquee-icon--dim,
+.skills-marquee-tile--focused .skills-marquee-icon--dim {
+  filter: brightness(1.75) grayscale(0);
+}
+
+/* Press: pushed most of the way back down onto the base */
+.skills-marquee-tile.skills-marquee-tile:active .skills-marquee-mech-wrap,
+.skills-marquee-tile.skills-marquee-tile--pressed .skills-marquee-mech-wrap {
+  opacity: 1;
+  visibility: visible;
+}
+
+.skills-marquee-tile.skills-marquee-tile:active .skills-mech-body,
+.skills-marquee-tile.skills-marquee-tile--pressed .skills-mech-body {
+  transform: translate(var(--body-press), calc(-1 * var(--body-press)));
+  transition: transform var(--tile-press);
+}
+
+.skills-marquee-tile.skills-marquee-tile:active .skills-marquee-surface,
+.skills-marquee-tile.skills-marquee-tile--pressed .skills-marquee-surface {
+  transform: translate3d(calc(0.35 * var(--tile-lift)), calc(-0.35 * var(--tile-lift)), 0);
+  transition: transform var(--tile-press);
+}
+
+.skills-marquee-tile.skills-marquee-tile:active .skills-marquee-accent-border,
+.skills-marquee-tile.skills-marquee-tile--pressed .skills-marquee-accent-border {
+  border-color: color-mix(in srgb, var(--accent) 22%, rgb(255 255 255 / 0.2));
+}
+
+.skills-marquee-tile--reduced::before,
+.skills-marquee-tile--reduced .skills-marquee-mech-wrap,
+.skills-marquee-tile--reduced .skills-mech-body,
+.skills-marquee-tile--reduced .skills-mech-base,
+.skills-marquee-tile--reduced .skills-marquee-surface,
+.skills-marquee-tile--reduced .skills-marquee-highlight,
+.skills-marquee-tile--reduced .skills-marquee-accent-border,
+.skills-marquee-tile--reduced .skills-marquee-icon-wrap::before,
+.skills-marquee-tile--reduced .skills-marquee-icon {
+  transition-duration: 0ms !important;
+  transition-delay: 0ms !important;
+}
+
+.skill-item-spotlight {
+  background: radial-gradient(130px circle at var(--mouse-x, 0px) var(--mouse-y, 0px),
+      var(--accent-dim),
+      transparent 85%);
+}
+
+.skill-item-border-mask {
+  -webkit-mask-image: radial-gradient(90px circle at var(--mouse-x, 0px) var(--mouse-y, 0px),
+      black,
+      transparent);
+  mask-image: radial-gradient(90px circle at var(--mouse-x, 0px) var(--mouse-y, 0px),
+      black,
+      transparent);
+}

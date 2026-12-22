@@ -1,46 +1,23 @@
 import { memo } from "react";
-import { BRANCH_WIDTH } from "./timelineAnimation";
+import { BRANCH_WIDTH, TIMELINE_GEOMETRY } from "./projectsConfig.js";
+
+const { DESKTOP_BRANCH_HEIGHT } = TIMELINE_GEOMETRY;
 
 const BranchConnector = memo(function BranchConnector({ isLeft }) {
   return (
-    <div className="relative" style={{ width: `${BRANCH_WIDTH}px`, height: "6px" }}>
+    <div className="relative" style={{ width: `${BRANCH_WIDTH}px`, height: `${DESKTOP_BRANCH_HEIGHT}px` }}>
       {/* Flowing Data Signal SVG */}
       <svg
         className="pointer-events-none overflow-visible block"
         style={{
           width: `${BRANCH_WIDTH}px`,
-          height: "6px",
+          height: `${DESKTOP_BRANCH_HEIGHT}px`,
         }}
-        viewBox={`0 0 ${BRANCH_WIDTH} 6`}
+        viewBox={`0 0 ${BRANCH_WIDTH} ${DESKTOP_BRANCH_HEIGHT}`}
         preserveAspectRatio="none"
         aria-hidden="true"
+        focusable="false"
       >
-        <defs>
-          <style>
-            {`
-              @keyframes flow {
-                to {
-                  stroke-dashoffset: ${isLeft ? '16' : '-16'};
-                }
-              }
-              .bg-guide-line {
-                opacity: 0.2;
-              }
-              .flowing-signal {
-                stroke-dasharray: 6 10;
-                animation: flow 1.5s linear infinite;
-                stroke-width: 2.2px;
-                filter: drop-shadow(0 0 2px var(--accent));
-              }
-              .endpoint-circle {
-                r: 2.5px;
-                opacity: 0.9;
-                filter: drop-shadow(0 0 3px var(--accent));
-              }
-            `}
-          </style>
-        </defs>
-
         {/* Layer 1: Muted Background Guide Line */}
         <line
           x1={isLeft ? BRANCH_WIDTH : 0}
@@ -50,7 +27,7 @@ const BranchConnector = memo(function BranchConnector({ isLeft }) {
           stroke="var(--accent)"
           strokeWidth="1.5"
           strokeLinecap="round"
-          className="bg-guide-line"
+          className="projects-branch-guide"
         />
 
         {/* Layer 2: Flowing Data-Signal Overlay */}
@@ -61,15 +38,15 @@ const BranchConnector = memo(function BranchConnector({ isLeft }) {
           y2="3"
           stroke="var(--accent)"
           strokeLinecap="round"
-          className="flowing-signal"
+          className="projects-branch-signal"
         />
 
         {/* Layer 3: Connection Endpoint Circle at Card Edge */}
         <circle
-          cx={isLeft ? 0 : BRANCH_WIDTH}
+          cx={isLeft ? -0.5 : BRANCH_WIDTH + 0.5}
           cy="3"
           fill="var(--accent)"
-          className="endpoint-circle"
+          className="projects-branch-endpoint"
         />
       </svg>
     </div>

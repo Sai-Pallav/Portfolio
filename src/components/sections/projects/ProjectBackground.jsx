@@ -1,6 +1,7 @@
-import { useEffect, useState, useRef, memo } from "react";
-import { motion, useTransform, motionValue, useReducedMotion } from "framer-motion";
-// Removed PcbFragment import to clean up background circuit elements
+import { memo } from "react";
+import { motion, useTransform } from "framer-motion";
+import { PROJECT_BACKGROUND } from "./projectsConfig.js";
+import { useProjectBackground } from "./hooks/useProjectBackground.js";
 
 /* ─────────────────────────────────────────────────────────────
    DOT GRID LAYER
@@ -35,125 +36,25 @@ const DotGridLayer = memo(function DotGridLayer() {
 /* ─────────────────────────────────────────────────────────────
    MAIN COMPONENT
 ───────────────────────────────────────────────────────────── */
-function ProjectBackground({ scrollYProgress, activeCategory }) {
-  const isReducedMotion = useReducedMotion();
-  const [itemPositions, setItemPositions] = useState([]);
-  const [isMobileView, setIsMobileView] = useState(false);
-  const cardsRef = useRef([]);
-
-  const [focusValues, setFocusValues] = useState([]);
-
-  // Detect card positions in DOM relative to our parent section container
-  useEffect(() => {
-    const updatePositions = () => {
-      const section = document.getElementById("projects");
-      if (!section) return;
-
-      const sectionRect = section.getBoundingClientRect();
-      const mobileStatus = window.innerWidth < 768;
-
-      setIsMobileView(mobileStatus);
-
-      const cards = document.querySelectorAll(".group\\/item");
-      cardsRef.current = Array.from(cards);
-      const positions = cardsRef.current.map((card) => {
-        const rect = card.getBoundingClientRect();
-        const cardCenterY = rect.top - sectionRect.top + rect.height / 2;
-        const cardCenterX = rect.left - sectionRect.left + rect.width / 2;
-
-        // Find whether the card is to the left or right of the timeline spine
-        const isLeft = !mobileStatus && (rect.left - sectionRect.left + rect.width < sectionRect.width / 2 + 10);
-
-        return {
-          top: rect.top - sectionRect.top,
-          left: rect.left - sectionRect.left,
-          width: rect.width,
-          height: rect.height,
-          centerY: cardCenterY,
-          centerX: cardCenterX,
-          isLeft,
-        };
-      });
-
-      setItemPositions(positions);
-      setFocusValues((prev) => {
-        const next = [...prev];
-        while (next.length < positions.length) {
-          next.push(motionValue(0));
-        }
-        return next.slice(0, positions.length);
-      });
-    };
-
-    updatePositions();
-
-    // Periodically re-measure to handle images loading in or layout adjustments
-    const timer = setTimeout(updatePositions, 300);
-    window.addEventListener("resize", updatePositions);
-
-    return () => {
-      clearTimeout(timer);
-      window.removeEventListener("resize", updatePositions);
-    };
-  }, [activeCategory, isMobileView]);
-
-  // Compute card proximity focus values on scroll (Selective static illumination)
-  useEffect(() => {
-    let ticking = false;
-
-    const checkProximity = () => {
-      const section = document.getElementById("projects");
-      if (!section) {
-        ticking = false;
-        return;
-      }
-
-      const centerY = window.innerHeight / 2;
-
-      // Use pre-measured itemPositions to calculate vertical centers
-      if (itemPositions && itemPositions.length > 0) {
-        const sectionTop = section.offsetTop;
-        const scrollTop = window.scrollY;
-        const currentSectionRelativeTop = sectionTop - scrollTop;
-
-        itemPositions.forEach((pos, index) => {
-          const focusVal = focusValues[index];
-          if (!focusVal) return;
-
-          const cardCenter = currentSectionRelativeTop + pos.top + pos.height / 2;
-          const falloffRange = window.innerHeight * 0.55;
-          const distance = Math.abs(cardCenter - centerY);
-          const focusFactor = Math.max(0, 1 - distance / falloffRange);
-          const easedFocus = Math.pow(focusFactor, 2.5);
-          focusVal.set(easedFocus);
-        });
-      }
-
-      ticking = false;
-    };
-
-    const onScroll = () => {
-      if (!ticking) {
-        window.requestAnimationFrame(checkProximity);
-        ticking = true;
-      }
-    };
-
-    window.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", onScroll);
-    checkProximity();
-
-    return () => {
-      window.removeEventListener("scroll", onScroll);
-      window.removeEventListener("resize", onScroll);
-    };
-  }, [itemPositions, focusValues]);
-
-  // Map scroll progress directly to the center coordinates of the moving energy corridor pulse
-  const energyGlowY = useTransform(scrollYProgress || { get: () => 0 }, [0, 1], ["0%", "100%"]);
+function ProjectBackground({ activeCategory, isMobile, sectionRef, timelineRef, layoutObserver, prefersReducedMotion }) {
+  const { itemPositions, focusValues, timelineBounds, hasMeasured, energyGlowY } = useProjectBackground({
+    activeCategory,
+    isMobile,
+    sectionRef,
+    timelineRef,
+    layoutObserver,
+    prefersReducedMotion,
+  });
 
   return (
-    <>
+    <div className="projects-background" aria-hidden="true">
+      {/* ─── Deep Dark Base Backdrop ─── */}
+      <div
+        className="absolute inset-0 -z-50 pointer-events-none select-none"
+        style={{ backgroundColor: "rgba(0, 0, 0, 0.55)" }}
+        aria-hidden="true"
+      />
+
       {/* ─── Layer 0: Film Grain Noise Texture (Premium Matte Effect) ─── */}
       <div
         className="absolute inset-0 -z-45 pointer-events-none opacity-[0.012] mix-blend-overlay select-none"
@@ -163,7 +64,7 @@ function ProjectBackground({ scrollYProgress, activeCategory }) {
       />
 
       {/* ─── Layer 0.5: Elegant Static Ambient Mesh Orbs ─── */}
-      <div className="absolute inset-0 -z-40 pointer-events-none overflow-hidden select-none opacity-40">
+      <div className="absolute inset-0 -z-40 pointer-events-none overflow-hidden select-none opacity-15">
         <div
           className="absolute rounded-full blur-[150px]"
           style={{
@@ -200,38 +101,50 @@ function ProjectBackground({ scrollYProgress, activeCategory }) {
       <DotGridLayer />
 
       {/* ─── Layer 2: Timeline Spine Corridor ─── */}
-      <div
-        className="absolute inset-y-0 -z-20 pointer-events-none overflow-hidden select-none bg-transparent"
-        style={{
-          left: isMobileView ? "10px" : "50%",
-          transform: isMobileView ? "none" : "translateX(-50%)",
-          width: isMobileView ? "20px" : "180px",
-        }}
-      >
-        {/* Soft spine gradient glow corridor */}
+      {hasMeasured && itemPositions.length > 0 && timelineBounds.height > 0 && (
         <div
-          className="absolute inset-0 w-full"
+          className="absolute -z-20 pointer-events-none overflow-hidden select-none bg-transparent"
           style={{
-            background: `linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 4.5%, transparent) 50%, transparent)`,
+            top: `${timelineBounds.top}px`,
+            height: `${timelineBounds.height}px`,
+            left: isMobile ? `${timelineBounds.mobileSpineX}px` : "50%",
+            transform: "translateX(-50%)",
+            width: `${PROJECT_BACKGROUND.corridorWidth[isMobile ? "mobile" : "desktop"]}px`,
+            maskImage:
+              "linear-gradient(to bottom, transparent 0px, black 48px, black calc(100% - 64px), transparent 100%)",
+            WebkitMaskImage:
+              "linear-gradient(to bottom, transparent 0px, black 48px, black calc(100% - 64px), transparent 100%)",
           }}
-        />
-
-        {/* Traveling energy node following viewport center */}
-        {!isReducedMotion && (
-          <motion.div
-            className="absolute left-1/2 -translate-x-1/2 w-48 h-96 pointer-events-none blur-[45px]"
+        >
+          {/* Soft spine gradient glow corridor */}
+          <div
+            className="absolute inset-0 w-full"
             style={{
-              top: energyGlowY,
-              transform: "translate(-50%, -50%)",
-              background: "radial-gradient(circle, color-mix(in srgb, var(--accent) 14%, transparent) 0%, transparent 70%)",
+              background: `linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 4.5%, transparent) 50%, transparent)`,
+              maskImage:
+                "linear-gradient(to bottom, transparent 0px, black 72px, black calc(100% - 120px), transparent 100%)",
+              WebkitMaskImage:
+                "linear-gradient(to bottom, transparent 0px, black 72px, black calc(100% - 120px), transparent 100%)",
             }}
           />
-        )}
-      </div>
+
+          {/* Traveling energy node following viewport center */}
+          {!prefersReducedMotion && (
+            <motion.div
+              className="projects-energy-glow absolute top-0 left-1/2 w-48 h-96 pointer-events-none blur-[45px]"
+              style={{
+                x: "-100%",
+                y: energyGlowY,
+                background: "radial-gradient(circle, color-mix(in srgb, var(--accent) 14%, transparent) 0%, transparent 70%)",
+              }}
+            />
+          )}
+        </div>
+      )}
 
       {/* ─── Layer 4: Static Focus Zone Lights ─── */}
       <div className="absolute inset-0 -z-25 pointer-events-none overflow-hidden select-none">
-        {itemPositions.map((pos, index) => {
+        {hasMeasured && itemPositions.map((pos, index) => {
           const focusVal = focusValues[index];
           if (!focusVal) return null;
           return (
@@ -239,36 +152,36 @@ function ProjectBackground({ scrollYProgress, activeCategory }) {
               key={`light-volume-${index}`}
               focusVal={focusVal}
               pos={pos}
-              isMobileView={isMobileView}
+              isMobile={isMobile}
+              prefersReducedMotion={prefersReducedMotion}
             />
           );
         })}
       </div>
-    </>
+    </div>
   );
 }
 
-// Static connection lines removed to clear background circuit elements
+const ProjectLightVolume = memo(function ProjectLightVolume({ focusVal, pos, isMobile, prefersReducedMotion }) {
+  const { lightOpacityBase, lightOpacityMultiplier, lightScaleBase, lightScaleMultiplier, lightSize } = PROJECT_BACKGROUND;
+  const opacity_volume = useTransform(focusVal, (f) => lightOpacityBase + f * lightOpacityMultiplier);
+  const scale_volume = useTransform(focusVal, (f) => lightScaleBase + f * lightScaleMultiplier);
 
-const ProjectLightVolume = memo(function ProjectLightVolume({ focusVal, pos, isMobileView }) {
-  const opacity_volume = useTransform(focusVal, (f) => 0.012 + f * 0.035);
-  const scale_volume = useTransform(focusVal, (f) => 0.9 + f * 0.15);
-
-  const size = isMobileView ? 280 : 520;
+  const size = lightSize[isMobile ? "mobile" : "desktop"];
   const left = pos.centerX - size / 2;
   const top = pos.centerY - size / 2;
 
   return (
     <motion.div
-      className="absolute rounded-full pointer-events-none blur-[120px] will-change-transform"
+      className="projects-light-volume absolute rounded-full pointer-events-none blur-[120px]"
       style={{
         left,
         top,
         width: `${size}px`,
         height: `${size}px`,
         background: `radial-gradient(circle, color-mix(in srgb, var(--accent) 14%, transparent) 0%, transparent 70%)`,
-        opacity: opacity_volume,
-        scale: scale_volume,
+        opacity: prefersReducedMotion ? lightOpacityBase : opacity_volume,
+        scale: prefersReducedMotion ? lightScaleBase : scale_volume,
       }}
     />
   );

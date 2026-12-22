@@ -1,8 +1,7 @@
-import { memo, useMemo, useEffect, useLayoutEffect, useRef, useContext } from 'react'
+import { memo, useCallback, useMemo, useLayoutEffect, useContext } from 'react'
 import * as THREE from 'three'
-import { getGlowTexture } from './generateWireGeometry'
+import { useCommittedResource, useGlowTexture } from './wireResources'
 import {
-  FlowTimeContext,
   FlowTrigContext,
   TRAVEL_DEFORMATION_GLSL,
   DEPTH_DIM_MIN,
@@ -59,10 +58,9 @@ export const BeadedStreams = memo(function BeadedStreams({
   themeConfig = {},
   nodeScale = 1.0,
 }) {
-  const timeUniform = useContext(FlowTimeContext)
   const flowTrigUniform = useContext(FlowTrigContext)
-  const glow = themeConfig.glowIntensity ?? 1.0
-  const glowTexture = useMemo(() => getGlowTexture(64), [])
+  const glow = themeConfig.glowIntensity ?? 0.72
+  const glowTexture = useGlowTexture(64)
 
   const beadColor = useMemo(() => {
     const bright = new THREE.Color(themeConfig.connectionNode || themeConfig.primaryWire || '#38d8ff')
@@ -70,14 +68,14 @@ export const BeadedStreams = memo(function BeadedStreams({
     return bright.lerp(base, 0.35)
   }, [themeConfig.connectionNode, themeConfig.primaryWire])
 
-  const beadedMat = useMemo(() => {
+  const beadedMat = useCommittedResource(useCallback(() => {
+    if (!glowTexture) return null
     return new THREE.ShaderMaterial({
       uniforms: {
         uColor: { value: new THREE.Color() },
         uTexture: { value: glowTexture },
         uGlowIntensity: { value: 1.0 },
         uPointSizeScale: { value: 28.0 },
-        uTime: timeUniform,
         uFlowTrig: flowTrigUniform,
         uDepthDimMin: { value: DEPTH_DIM_MIN },
         uDepthDimMax: { value: DEPTH_DIM_MAX },
@@ -89,34 +87,21 @@ export const BeadedStreams = memo(function BeadedStreams({
       depthWrite: false,
       depthTest: false,
     })
-  }, [glowTexture, timeUniform, flowTrigUniform])
+  }, [glowTexture, flowTrigUniform]))
 
   useLayoutEffect(() => {
+    if (!beadedMat) return
     beadedMat.uniforms.uColor.value.copy(beadColor)
     beadedMat.uniforms.uTexture.value = glowTexture
     beadedMat.uniforms.uGlowIntensity.value = glow
     beadedMat.uniforms.uPointSizeScale.value = 28.0 * nodeScale * Math.min(1.25, glow)
   }, [beadedMat, beadColor, glowTexture, glow, nodeScale])
 
-  useEffect(() => {
-    return () => {
-      beadedMat.dispose()
-    }
-  }, [beadedMat])
-
-  const meshRef = useRef(null)
-  useEffect(() => {
-    if (meshRef.current) {
-      meshRef.current.matrixAutoUpdate = false
-      meshRef.current.updateMatrix()
-    }
-  }, [])
-
-  if (!beadedStreamsGeo) return null
+  if (!beadedStreamsGeo || !beadedMat) return null
 
   return (
     <points
-      ref={meshRef}
+      dispose={null}
       geometry={beadedStreamsGeo}
       material={beadedMat}
       matrixAutoUpdate={false}

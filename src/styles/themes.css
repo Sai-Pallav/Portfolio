@@ -88,6 +88,12 @@
   initial-value: #3B82F6;
 }
 
+@property --accent-secondary {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #6366f1;
+}
+
 @property --accent-contrast {
   syntax: '<color>';
   inherits: true;
@@ -118,34 +124,10 @@
   initial-value: rgba(59, 130, 246, 0.08);
 }
 
-@property --hover-color-projects {
-  syntax: '<color>';
-  inherits: true;
-  initial-value: rgba(37, 99, 235, 0.10);
-}
-
 @property --hover-color-contact {
   syntax: '<color>';
   inherits: true;
   initial-value: rgba(239, 68, 68, 0.06);
-}
-
-@property --hero-img-opacity {
-  syntax: '<number>';
-  inherits: true;
-  initial-value: 0.7;
-}
-
-@property --hero-noise-opacity {
-  syntax: '<number>';
-  inherits: true;
-  initial-value: 0.08;
-}
-
-@property --hero-shadow-opacity {
-  syntax: '<number>';
-  inherits: true;
-  initial-value: 0.8;
 }
 
 :root,
@@ -180,7 +162,7 @@
   /* Typography - Professional Design System */
   --font-heading: 'Space Grotesk', 'Inter', sans-serif;
   --font-body: 'DM Sans', 'Inter', sans-serif;
-  --font-mono: 'JetBrains Mono', monospace;
+  --font-mono: 'JetBrains Mono', 'JetBrains Mono Fallback', monospace;
 
   /* Spacing System */
   --space-xs: 0.25rem;
@@ -207,20 +189,11 @@
   /* Hover Gradient Colors & Formulas */
   --hover-color-about: rgba(37, 99, 235, 0.08);
   --hover-color-skills: rgba(59, 130, 246, 0.08);
-  --hover-color-projects: rgba(37, 99, 235, 0.10);
   --hover-color-contact: rgba(239, 68, 68, 0.06);
 
   --bg-hover-about: radial-gradient(ellipse at 30% 60%, var(--hover-color-about) 0%, transparent 70%);
   --bg-hover-skills: radial-gradient(ellipse at 70% 40%, var(--hover-color-skills) 0%, transparent 70%);
-  --bg-hover-projects: radial-gradient(ellipse at 50% 70%, var(--hover-color-projects) 0%, transparent 65%);
   --bg-hover-contact: radial-gradient(ellipse at 40% 50%, var(--hover-color-contact) 0%, transparent 70%);
-
-  /* Hero Redesign Variables */
-  --hero-img-blend: luminosity;
-  --hero-img-opacity: 0.7;
-  --hero-noise-opacity: 0.08;
-  --hero-shadow-opacity: 0.8;
-  --hero-ambient-glow: radial-gradient(circle at 60% 50%, var(--accent-dim) 0%, transparent 70%);
 
   /* ========================================
      UNIFIED GRADIENT SYSTEM - CONTACT SECTION
@@ -274,20 +247,11 @@
 
   --hover-color-about: rgba(37, 99, 235, 0.06);
   --hover-color-skills: rgba(59, 130, 246, 0.06);
-  --hover-color-projects: rgba(37, 99, 235, 0.08);
   --hover-color-contact: rgba(239, 68, 68, 0.05);
 
   --bg-hover-about: radial-gradient(ellipse at 30% 60%, var(--hover-color-about) 0%, transparent 70%);
   --bg-hover-skills: radial-gradient(ellipse at 70% 40%, var(--hover-color-skills) 0%, transparent 70%);
-  --bg-hover-projects: radial-gradient(ellipse at 50% 70%, var(--hover-color-projects) 0%, transparent 65%);
   --bg-hover-contact: radial-gradient(ellipse at 40% 50%, var(--hover-color-contact) 0%, transparent 70%);
-
-  /* Hero Redesign Variables */
-  --hero-img-blend: luminosity;
-  --hero-img-opacity: 0.65;
-  --hero-noise-opacity: 0.06;
-  --hero-shadow-opacity: 0.9;
-  --hero-ambient-glow: radial-gradient(circle at 60% 50%, var(--accent-dim) 0%, transparent 65%);
 
   /* ========================================
      UNIFIED GRADIENT SYSTEM - CONTACT SECTION
@@ -339,20 +303,11 @@
 
   --hover-color-about: rgba(167, 139, 250, 0.05);
   --hover-color-skills: rgba(196, 181, 253, 0.04);
-  --hover-color-projects: rgba(167, 139, 250, 0.07);
   --hover-color-contact: rgba(248, 113, 113, 0.04);
 
   --bg-hover-about: radial-gradient(ellipse at 30% 60%, var(--hover-color-about) 0%, transparent 70%);
   --bg-hover-skills: radial-gradient(ellipse at 70% 40%, var(--hover-color-skills) 0%, transparent 70%);
-  --bg-hover-projects: radial-gradient(ellipse at 50% 70%, var(--hover-color-projects) 0%, transparent 65%);
   --bg-hover-contact: radial-gradient(ellipse at 40% 50%, var(--hover-color-contact) 0%, transparent 70%);
-
-  /* Hero Redesign Variables */
-  --hero-img-blend: luminosity;
-  --hero-img-opacity: 0.75;
-  --hero-noise-opacity: 0.08;
-  --hero-shadow-opacity: 0.85;
-  --hero-ambient-glow: radial-gradient(circle at 60% 50%, var(--accent-dim) 0%, transparent 70%);
 
   /* ========================================
      UNIFIED GRADIENT SYSTEM - CONTACT SECTION
@@ -399,20 +354,11 @@
 
   --hover-color-about: rgba(16, 185, 129, 0.05);
   --hover-color-skills: rgba(52, 211, 153, 0.04);
-  --hover-color-projects: rgba(16, 185, 129, 0.07);
   --hover-color-contact: rgba(248, 113, 113, 0.04);
 
   --bg-hover-about: radial-gradient(ellipse at 30% 60%, var(--hover-color-about) 0%, transparent 70%);
   --bg-hover-skills: radial-gradient(ellipse at 70% 40%, var(--hover-color-skills) 0%, transparent 70%);
-  --bg-hover-projects: radial-gradient(ellipse at 50% 70%, var(--hover-color-projects) 0%, transparent 65%);
   --bg-hover-contact: radial-gradient(ellipse at 40% 50%, var(--hover-color-contact) 0%, transparent 70%);
-
-  /* Hero Redesign Variables */
-  --hero-img-blend: luminosity;
-  --hero-img-opacity: 0.7;
-  --hero-noise-opacity: 0.07;
-  --hero-shadow-opacity: 0.9;
-  --hero-ambient-glow: radial-gradient(circle at 60% 50%, var(--accent-dim) 0%, transparent 70%);
 
   /* ========================================
      UNIFIED GRADIENT SYSTEM - CONTACT SECTION
@@ -459,20 +405,11 @@
 
   --hover-color-about: rgba(156, 163, 175, 0.04);
   --hover-color-skills: rgba(209, 213, 219, 0.03);
-  --hover-color-projects: rgba(156, 163, 175, 0.05);
   --hover-color-contact: rgba(248, 113, 113, 0.04);
 
   --bg-hover-about: radial-gradient(ellipse at 30% 60%, var(--hover-color-about) 0%, transparent 70%);
   --bg-hover-skills: radial-gradient(ellipse at 70% 40%, var(--hover-color-skills) 0%, transparent 70%);
-  --bg-hover-projects: radial-gradient(ellipse at 50% 70%, var(--hover-color-projects) 0%, transparent 65%);
   --bg-hover-contact: radial-gradient(ellipse at 40% 50%, var(--hover-color-contact) 0%, transparent 70%);
-
-  /* Hero Redesign Variables */
-  --hero-img-blend: luminosity;
-  --hero-img-opacity: 0.75;
-  --hero-noise-opacity: 0.1;
-  --hero-shadow-opacity: 0.85;
-  --hero-ambient-glow: radial-gradient(circle at 60% 50%, var(--accent-dim) 0%, transparent 70%);
 
   /* ========================================
      UNIFIED GRADIENT SYSTEM - CONTACT SECTION
@@ -519,20 +456,11 @@
 
   --hover-color-about: rgba(59, 130, 246, 0.06);
   --hover-color-skills: rgba(96, 165, 250, 0.05);
-  --hover-color-projects: rgba(59, 130, 246, 0.08);
   --hover-color-contact: rgba(239, 68, 68, 0.04);
 
   --bg-hover-about: radial-gradient(ellipse at 30% 60%, var(--hover-color-about) 0%, transparent 70%);
   --bg-hover-skills: radial-gradient(ellipse at 70% 40%, var(--hover-color-skills) 0%, transparent 70%);
-  --bg-hover-projects: radial-gradient(ellipse at 50% 70%, var(--hover-color-projects) 0%, transparent 65%);
   --bg-hover-contact: radial-gradient(ellipse at 40% 50%, var(--hover-color-contact) 0%, transparent 70%);
-
-  /* Hero Redesign Variables */
-  --hero-img-blend: luminosity;
-  --hero-img-opacity: 0.7;
-  --hero-noise-opacity: 0.07;
-  --hero-shadow-opacity: 0.85;
-  --hero-ambient-glow: radial-gradient(circle at 60% 50%, var(--accent-dim) 0%, transparent 70%);
 
   /* ========================================
      UNIFIED GRADIENT SYSTEM - CONTACT SECTION
@@ -579,20 +507,11 @@
 
   --hover-color-about: rgba(0, 229, 255, 0.04);
   --hover-color-skills: rgba(56, 189, 248, 0.04);
-  --hover-color-projects: rgba(0, 229, 255, 0.04);
   --hover-color-contact: rgba(239, 68, 68, 0.04);
 
   --bg-hover-about: radial-gradient(ellipse at 30% 60%, var(--hover-color-about) 0%, transparent 70%);
   --bg-hover-skills: radial-gradient(ellipse at 70% 40%, var(--hover-color-skills) 0%, transparent 70%);
-  --bg-hover-projects: radial-gradient(ellipse at 50% 70%, var(--hover-color-projects) 0%, transparent 65%);
   --bg-hover-contact: radial-gradient(ellipse at 40% 50%, var(--hover-color-contact) 0%, transparent 70%);
-
-  /* Hero Redesign Variables */
-  --hero-img-blend: luminosity;
-  --hero-img-opacity: 0.7;
-  --hero-noise-opacity: 0.07;
-  --hero-shadow-opacity: 0.85;
-  --hero-ambient-glow: radial-gradient(circle at 60% 50%, var(--accent-dim) 0%, transparent 70%);
 
   /* ========================================
      UNIFIED GRADIENT SYSTEM - CONTACT SECTION
@@ -608,6 +527,22 @@
 
   /* Ambient Intensity Multiplier - COOL HUE */
   --ambient-intensity: 1.0;
+}
+
+:root,
+[data-theme="professional"],
+[data-theme="obsidian"] {
+  --nav-active-text: #60A5FA;
+  --focus-ring: #60A5FA;
+}
+
+[data-theme="midnight-violet"],
+[data-theme="emerald-noir"],
+[data-theme="graphite"],
+[data-theme="nordic-frost"],
+[data-theme="electric-blue"] {
+  --nav-active-text: var(--accent);
+  --focus-ring: var(--accent);
 }
 
 /* ========================================================
@@ -632,16 +567,13 @@ html {
     --accent-glow 0.5s cubic-bezier(0.22, 1, 0.36, 1),
     --accent-glow-strong 0.5s cubic-bezier(0.22, 1, 0.36, 1),
     --accent-hover 0.5s cubic-bezier(0.22, 1, 0.36, 1),
+    --accent-secondary 0.5s cubic-bezier(0.22, 1, 0.36, 1),
     --accent-contrast 0.5s cubic-bezier(0.22, 1, 0.36, 1),
     --nav-bg 0.5s cubic-bezier(0.22, 1, 0.36, 1),
     --shadow-color 0.5s cubic-bezier(0.22, 1, 0.36, 1),
     --hover-color-about 0.5s cubic-bezier(0.22, 1, 0.36, 1),
     --hover-color-skills 0.5s cubic-bezier(0.22, 1, 0.36, 1),
-    --hover-color-projects 0.5s cubic-bezier(0.22, 1, 0.36, 1),
-    --hover-color-contact 0.5s cubic-bezier(0.22, 1, 0.36, 1),
-    --hero-img-opacity 0.5s cubic-bezier(0.22, 1, 0.36, 1),
-    --hero-noise-opacity 0.5s cubic-bezier(0.22, 1, 0.36, 1),
-    --hero-shadow-opacity 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+    --hover-color-contact 0.5s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .theme-transitioning,
@@ -677,9 +609,6 @@ html {
 }
 
 /* Transitions Exclusions */
-.hero-background-env,
-.hero-noise-overlay,
-.hero-portrait-img,
 canvas {
   transition: none !important;
 }
@@ -694,6 +623,14 @@ canvas {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+
+  /* Match the important theme-switch shorthands, including shadow transitions. */
+  html.theme-transitioning,
+  .theme-transitioning :is(body, main, section, nav, footer, header, h1, h2, h3, h4, h5, h6, p, a, input, textarea, label),
+  .theme-transitioning button,
+  .theme-transitioning [class*="shadow-"] {
+    transition-duration: 0.01ms !important;
   }
 
   .animate-ping,

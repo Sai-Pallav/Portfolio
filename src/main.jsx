@@ -1,27 +1,33 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import './styles/fonts.css'
 import './index.css'
 import './styles/themes.css'
 import './styles/animations.css'
 import App from './App.jsx'
 import { ThemeProvider } from '@/context/ThemeContext'
 
-// Filter out upstream deprecation warnings (e.g. Three.js r183+ Clock deprecation from @react-three/fiber)
-if (typeof window !== 'undefined') {
+// Filter only the upstream development warning, including across hot reloads.
+if (import.meta.env.DEV) {
+  const filterKey = Symbol.for('portfolio.clockWarningFilter')
   const originalWarn = console.warn
-  console.warn = (...args) => {
-    if (
-      typeof args[0] === 'string' &&
-      (args[0].includes('THREE.Clock: This module has been deprecated') ||
-       args[0].includes('Clock: This module has been deprecated'))
-    ) {
-      return
+  if (!originalWarn[filterKey]) {
+    const warn = (...args) => {
+      if (typeof args[0] === 'string' && args[0].includes('Clock: This module has been deprecated')) return
+      originalWarn.apply(console, args)
     }
-    originalWarn.apply(console, args)
+    warn[filterKey] = true
+    console.warn = warn
+    import.meta.hot?.dispose(() => {
+      if (console.warn === warn) console.warn = originalWarn
+    })
   }
 }
 
-createRoot(document.getElementById('root')).render(
+const root = document.getElementById('root')
+if (!root) throw new Error('Missing #root element')
+
+createRoot(root).render(
   <StrictMode>
     <ThemeProvider>
       <App />

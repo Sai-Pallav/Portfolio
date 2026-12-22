@@ -1,4 +1,17 @@
-import { createContext, useContext, useState, useEffect, useCallback, useMemo, startTransition } from 'react'
+import { createContext, useContext, useState, useRef, useEffect, useCallback, useMemo } from 'react'
+import { GeometryInputContext, useGeometryInputScheduler } from './controller/useGeometryInputScheduler'
+import { setWaveAnimationPaused, setNeuralAnimationPaused } from './animationContract'
+import { connectWireClock, createWireClockStore } from './wireClockStore'
+import {
+  clampParamValue,
+  clearStoredWireConfig,
+  commitWireMigration,
+  exportWireConfig,
+  getActiveWirePreset,
+  parseWireConfig,
+  readInitialStoredWireConfig,
+  saveWireConfig,
+} from './wireConfigStorage'
 
 // eslint-disable-next-line react-refresh/only-export-components
 export const DEFAULT_SIDE_CONFIG = {
@@ -18,7 +31,7 @@ export const DEFAULT_SIDE_CONFIG = {
   outerFade: 0.13,           // Soft feather fade distance at outer tips
 
   // ── Waves & Amplitude ──
-  amplitude: 1.7,            // Wave oscillation amplitude multiplier
+  amplitude: 1.8,            // Wave oscillation amplitude multiplier
   frequency: 0.85,           // Wave frequency / cycles multiplier
   zAmplitude: 1.5,           // Z-depth wave oscillation multiplier
   wingSweep: 0,              // Wing sweep curvature (outer parabolic lift)
@@ -69,9 +82,61 @@ export const DEFAULT_SIDE_CONFIG = {
 }
 
 // eslint-disable-next-line react-refresh/only-export-components
+export const PARAM_BOUNDS = {
+  lengthMultiplier: { min: 0.2, max: 3.0 },
+  breadthMultiplier: { min: 0.2, max: 3.5 },
+  depthMultiplier: { min: 0.1, max: 3.0 },
+  strandSpread: { min: 0.1, max: 3.0 },
+  stringCount: { min: 2, max: 30, integer: true },
+  stringWidth: { min: 0.2, max: 4.0 },
+  innerExtension: { min: -2.0, max: 3.0 },
+  outerExtension: { min: -2.0, max: 12.0 },
+  outerFlexibility: { min: 0.0, max: 3.0 },
+  outerFlare: { min: 0.0, max: 3.0 },
+  outerFade: { min: 0.0, max: 0.45 },
+  amplitude: { min: 0.0, max: 3.0 },
+  frequency: { min: 0.2, max: 5.0 },
+  zAmplitude: { min: 0.0, max: 3.0 },
+  wingSweep: { min: -0.8, max: 1.5 },
+  ribbon1Amp: { min: 0.0, max: 3.0 },
+  ribbon2Amp: { min: 0.0, max: 3.0 },
+  ribbon3Amp: { min: 0.0, max: 3.0 },
+  ribbon4Amp: { min: 0.0, max: 3.0 },
+  ribbon1YOffset: { min: -1.5, max: 1.5 },
+  ribbon2YOffset: { min: -1.5, max: 1.5 },
+  ribbon3YOffset: { min: -1.5, max: 1.5 },
+  ribbon4YOffset: { min: -1.5, max: 1.5 },
+  ribbon1Freq: { min: 0.2, max: 3.0 },
+  ribbon2Freq: { min: 0.2, max: 3.0 },
+  ribbon3Freq: { min: 0.2, max: 3.0 },
+  ribbon4Freq: { min: 0.2, max: 3.0 },
+  distRibbon01: { min: -0.8, max: 1.5 },
+  distRibbon12: { min: -0.8, max: 1.5 },
+  distRibbon23: { min: -0.8, max: 1.5 },
+  ribbonSpacingOuter: { min: 0.0, max: 3.0 },
+  ribbonSpacingInner: { min: 0.0, max: 2.0 },
+  innerGap: { min: -1.0, max: 1.0 },
+  innerYOffset: { min: -2.0, max: 2.0 },
+  innerFade: { min: 0.01, max: 0.80 },
+  outerXOffset: { min: -2.0, max: 2.0 },
+  outerYOffset: { min: -4.0, max: 4.0 },
+  outerZOffset: { min: -3.0, max: 3.0 },
+  yOffset: { min: -2.5, max: 2.5 },
+  xOffset: { min: -2.0, max: 2.0 },
+  zOffset: { min: -3.0, max: 3.0 },
+  tiltZ: { min: -60, max: 60 },
+  pitchX: { min: -60, max: 60 },
+  yawY: { min: -60, max: 60 },
+  wireOpacity: { min: 0.0, max: 2.0 },
+  glowIntensity: { min: 0.0, max: 3.0 },
+  nodeScale: { min: 0.0, max: 3.0 },
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
 export const DEFAULT_ANIMATION_SPEEDS = {
   waveSpeed: 1,
   neuralSpeed: 1,
+  nodeWanderSpeed: 1.5,
 }
 
 // eslint-disable-next-line react-refresh/only-export-components
@@ -86,13 +151,13 @@ export const PRESETS = {
     description: 'Longer ribbons extending gracefully across the wide screen',
     config: {
       ...DEFAULT_SIDE_CONFIG,
-      lengthMultiplier: 1.25,
-      innerExtension: 0.45,
+      lengthMultiplier: 1.35,
+      innerExtension: 0.65,
       outerExtension: 1.6,
-      outerYOffset: 0.45,
-      wingSweep: 0.38,
-      amplitude: 1.15,
-      breadthMultiplier: 1.1,
+      outerYOffset: 0.35,
+      wingSweep: 0.28,
+      amplitude: 1.6,
+      breadthMultiplier: 1.55,
     },
   },
   highAmplitude: {
@@ -100,12 +165,12 @@ export const PRESETS = {
     description: 'Pronounced wave crests, wider vertical oscillation and rich depth',
     config: {
       ...DEFAULT_SIDE_CONFIG,
-      amplitude: 1.65,
-      breadthMultiplier: 1.35,
-      zAmplitude: 1.5,
-      strandSpread: 1.3,
-      wingSweep: 0.34,
-      glowIntensity: 1.25,
+      amplitude: 2.35,
+      breadthMultiplier: 2.15,
+      zAmplitude: 2.1,
+      strandSpread: 1.95,
+      wingSweep: 0.22,
+      glowIntensity: 1.45,
     },
   },
   thickRibbonBand: {
@@ -113,12 +178,14 @@ export const PRESETS = {
     description: 'Dense, luminous silk volume forming prominent energy bands',
     config: {
       ...DEFAULT_SIDE_CONFIG,
-      breadthMultiplier: 1.75,
-      strandSpread: 1.6,
-      depthMultiplier: 1.3,
-      wireOpacity: 1.15,
-      glowIntensity: 1.2,
-      amplitude: 0.95,
+      breadthMultiplier: 2.1,
+      strandSpread: 2.4,
+      stringCount: 20,
+      stringWidth: 1.35,
+      depthMultiplier: 0.85,
+      wireOpacity: 1.25,
+      glowIntensity: 1.45,
+      amplitude: 1.5,
     },
   },
   closeGlobeHugger: {
@@ -126,12 +193,12 @@ export const PRESETS = {
     description: 'Wires start close to the central globe with extended inner length',
     config: {
       ...DEFAULT_SIDE_CONFIG,
-      innerExtension: 1.1,
-      innerGap: -0.2,
-      innerFade: 0.12,
-      lengthMultiplier: 1.15,
-      amplitude: 1.1,
-      glowIntensity: 1.15,
+      innerExtension: 1.25,
+      innerGap: -0.25,
+      innerFade: 0.14,
+      lengthMultiplier: 1.12,
+      amplitude: 1.65,
+      glowIntensity: 1.35,
     },
   },
   sleekStreamline: {
@@ -139,181 +206,63 @@ export const PRESETS = {
     description: 'Minimal, flatter trajectory with subtle refined motion',
     config: {
       ...DEFAULT_SIDE_CONFIG,
-      amplitude: 0.65,
-      breadthMultiplier: 0.75,
-      wingSweep: 0.18,
-      strandSpread: 0.75,
+      amplitude: 1.0,
+      breadthMultiplier: 1.1,
+      wingSweep: 0.15,
+      strandSpread: 1.0,
+      stringWidth: 0.75,
       wireOpacity: 0.85,
+      glowIntensity: 1.0,
     },
   },
 }
 
-const STORAGE_KEY = 'portfolio_wireframe_ribbon_config_v32'
-const LEGACY_STORAGE_KEY = 'portfolio_wireframe_ribbon_config_v31'
-const CONFIG_SCHEMA_VERSION = 32
-
-function isPlainObject(val) {
-  return Boolean(val) && typeof val === 'object' && !Array.isArray(val)
-}
-
-function approxEqual(a, b, eps = 1e-4) {
-  return typeof a === 'number' && Math.abs(a - b) <= eps
-}
-
-function sanitizeSideConfig(raw, { migrateLegacy = false } = {}) {
-  const next = { ...DEFAULT_SIDE_CONFIG }
-  if (!isPlainObject(raw)) return { config: next, matchedCount: 0 }
-  let matchedCount = 0
-  for (const key of Object.keys(DEFAULT_SIDE_CONFIG)) {
-    if (!(key in raw)) continue
-    const val = raw[key]
-    if (val === null || val === '' || typeof val === 'boolean') continue
-    const num = Number(val)
-    if (Number.isFinite(num)) {
-      next[key] = num
-      matchedCount++
-    }
-  }
-  // Recover pre-controller configs whose dead placeholder frequencies (1, 1.05, 1.1, 0.9)
-  // and legacy -0.1 vertical offset now drive active per-ribbon wave geometry.
-  if (migrateLegacy) {
-    if (
-      approxEqual(next.ribbon1Freq, 1.0) &&
-      approxEqual(next.ribbon2Freq, 1.05) &&
-      approxEqual(next.ribbon3Freq, 1.1) &&
-      approxEqual(next.ribbon4Freq, 0.9)
-    ) {
-      next.ribbon2Freq = 1
-      next.ribbon3Freq = 1
-      next.ribbon4Freq = 1
-    }
-    if (approxEqual(next.ribbon3YOffset, -0.1)) {
-      next.ribbon3YOffset = DEFAULT_SIDE_CONFIG.ribbon3YOffset
-    }
-  }
-  return { config: next, matchedCount }
-}
-
-function sanitizeAnimationSpeeds(raw) {
-  const next = { ...DEFAULT_ANIMATION_SPEEDS }
-  if (!isPlainObject(raw)) return { speeds: next, matchedCount: 0 }
-  let matchedCount = 0
-  for (const key of Object.keys(DEFAULT_ANIMATION_SPEEDS)) {
-    if (!(key in raw)) continue
-    const val = raw[key]
-    if (val === null || val === '' || typeof val === 'boolean') continue
-    const num = Number(val)
-    if (Number.isFinite(num)) {
-      next[key] = Math.max(0, Math.min(4, num))
-      matchedCount++
-    }
-  }
-  return { speeds: next, matchedCount }
-}
-
-function parseSidePayload(parsed, { migrateLegacy = false } = {}) {
-  if (!isPlainObject(parsed)) return null
-  const speedSource = isPlainObject(parsed.animationSpeeds) ? parsed.animationSpeeds : parsed
-  const speedRes = sanitizeAnimationSpeeds(speedSource)
-
-  if ('left' in parsed || 'right' in parsed) {
-    if ('left' in parsed && !isPlainObject(parsed.left)) return null
-    if ('right' in parsed && !isPlainObject(parsed.right)) return null
-    const leftRes = sanitizeSideConfig(parsed.left, { migrateLegacy })
-    const rightRes = sanitizeSideConfig(parsed.right, { migrateLegacy })
-    if (leftRes.matchedCount === 0 && rightRes.matchedCount === 0 && speedRes.matchedCount === 0) {
-      return null
-    }
-    const hasBoth = 'left' in parsed && 'right' in parsed
-    const linkSides = typeof parsed.linkSides === 'boolean' ? parsed.linkSides : !hasBoth
-    const left = leftRes.matchedCount > 0 ? leftRes.config : rightRes.config
-    const right = linkSides ? { ...left } : (rightRes.matchedCount > 0 ? rightRes.config : { ...left })
-    return {
-      linkSides,
-      activeSideTab: linkSides ? 'both' : 'left',
-      left,
-      right,
-      animationSpeeds: speedRes.speeds,
-      hasSideChanges: leftRes.matchedCount > 0 || rightRes.matchedCount > 0,
-    }
-  }
-  const { config, matchedCount } = sanitizeSideConfig(parsed, { migrateLegacy })
-  if (matchedCount === 0 && speedRes.matchedCount === 0) return null
-  return {
-    linkSides: true,
-    activeSideTab: 'both',
-    left: config,
-    right: { ...config },
-    animationSpeeds: speedRes.speeds,
-    hasSideChanges: matchedCount > 0,
-  }
-}
-
-function configsMatch(a, b) {
-  for (const key of Object.keys(DEFAULT_SIDE_CONFIG)) {
-    if (Math.abs((a[key] ?? DEFAULT_SIDE_CONFIG[key]) - (b[key] ?? DEFAULT_SIDE_CONFIG[key])) > 0.001) {
-      return false
-    }
-  }
-  return true
-}
-
-function loadInitialStoredState() {
-  const fallback = {
-    linkSides: true,
-    activeSideTab: 'both',
-    left: { ...DEFAULT_SIDE_CONFIG },
-    right: { ...DEFAULT_SIDE_CONFIG },
-    animationSpeeds: { ...DEFAULT_ANIMATION_SPEEDS },
-  }
-  if (typeof window === 'undefined') return fallback
-  try {
-    const savedV32 = localStorage.getItem(STORAGE_KEY)
-    if (savedV32) {
-      const parsed = JSON.parse(savedV32)
-      const version = Number(parsed?._version ?? 0)
-      const result = parseSidePayload(parsed, { migrateLegacy: version < CONFIG_SCHEMA_VERSION })
-      if (result) return result
-    }
-
-    const legacyV31 = localStorage.getItem(LEGACY_STORAGE_KEY)
-    if (legacyV31) {
-      const parsedLegacy = JSON.parse(legacyV31)
-      const migrated = parseSidePayload(parsedLegacy, { migrateLegacy: true })
-      if (migrated) {
-        try {
-          localStorage.setItem(
-            STORAGE_KEY,
-            JSON.stringify({
-              _version: CONFIG_SCHEMA_VERSION,
-              linkSides: migrated.linkSides,
-              left: migrated.left,
-              right: migrated.right,
-              animationSpeeds: migrated.animationSpeeds,
-            })
-          )
-          localStorage.removeItem(LEGACY_STORAGE_KEY)
-        } catch {
-          // ignore storage quota errors during migration
-        }
-        return migrated
-      }
-    }
-  } catch (err) {
-    console.warn('Failed to load wireframe config from localStorage', err)
-  }
-  return fallback
+const schema = {
+  defaultSideConfig: DEFAULT_SIDE_CONFIG,
+  paramBounds: PARAM_BOUNDS,
+  defaultAnimationSpeeds: DEFAULT_ANIMATION_SPEEDS,
+  presets: PRESETS,
 }
 
 const WireframeConfigContext = createContext(null)
 
 export function WireframeConfigProvider({ children }) {
-  const [initialState] = useState(() => loadInitialStoredState())
-  const [linkSides, setLinkSides] = useState(initialState.linkSides)
-  const [activeSideTab, setActiveSideTab] = useState(initialState.activeSideTab) // 'both' | 'left' | 'right'
-  const [leftConfig, setLeftConfig] = useState(initialState.left)
-  const [rightConfig, setRightConfig] = useState(initialState.right)
+  const [initialState] = useState(() => readInitialStoredWireConfig(schema))
+  const [linkSides, setLinkSides] = useState(initialState.isLinked)
+  const [activeSideTab, setActiveSideTab] = useState(initialState.isLinked ? 'both' : 'left')
+  const [leftConfig, setLeftConfig] = useState(initialState.config.left)
+  const [rightConfig, setRightConfig] = useState(initialState.config.right)
   const [animationSpeeds, setAnimationSpeeds] = useState(initialState.animationSpeeds)
+  const [clockStore] = useState(createWireClockStore)
+  const target = linkSides ? 'both' : activeSideTab
+
+  const applyPatch = useCallback((patch, side = target) => {
+    if (side === 'both' || side === 'left') setLeftConfig(prev => ({ ...prev, ...patch }))
+    if (side === 'both' || side === 'right') setRightConfig(prev => ({ ...prev, ...patch }))
+  }, [target])
+  const scheduler = useGeometryInputScheduler(applyPatch, DEFAULT_SIDE_CONFIG)
+  const { keys: geometryKeys, flush } = scheduler
+
+  // Save, copy, import and relink can run in the same event as the flush.
+  const readCurrentConfig = useCallback(() => {
+    const patch = flush()
+    return {
+      linkSides,
+      left: patch && target !== 'right' ? { ...leftConfig, ...patch } : leftConfig,
+      right: patch && target !== 'left' ? { ...rightConfig, ...patch } : rightConfig,
+      animationSpeeds,
+    }
+  }, [flush, linkSides, target, leftConfig, rightConfig, animationSpeeds])
+
+  const migrationAttempted = useRef(false)
+
+  useEffect(() => {
+    if (!initialState.pendingMigration || migrationAttempted.current) return
+    migrationAttempted.current = true
+    commitWireMigration(initialState.pendingMigration)
+  }, [initialState.pendingMigration])
+
+  useEffect(() => connectWireClock(clockStore), [clockStore])
 
   // ── Exactly 2 Ribbons (1 Left, 1 Right) directly derived from configs ──
   const leftRibbon = useMemo(
@@ -328,99 +277,67 @@ export function WireframeConfigProvider({ children }) {
 
   // Global window reference for inspection & automated evaluation
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      window.__WIREFRAME_CONFIG__ = {
-        linkSides,
-        left: leftConfig,
-        right: rightConfig,
-        ribbons,
-        animationSpeeds,
-      }
+    if (typeof window === 'undefined') return
+    const config = { linkSides, left: leftConfig, right: rightConfig, ribbons, animationSpeeds }
+    window.__WIREFRAME_CONFIG__ = config
+    return () => {
+      if (window.__WIREFRAME_CONFIG__ === config) delete window.__WIREFRAME_CONFIG__
     }
   }, [linkSides, leftConfig, rightConfig, ribbons, animationSpeeds])
 
   /**
    * Switch cleanly between mirrored ('both') and independent ('left' | 'right') side editing.
-   * When returning to 'both', mirrors the active side onto both wings so symmetry stays true.
+   * When returning to 'both', mirrors the active side onto both wings synchronously so symmetry stays true.
    */
   const setSideMode = useCallback((mode) => {
+    const { left, right } = readCurrentConfig()
     if (mode === 'both') {
-      const source = activeSideTab === 'right' ? rightConfig : leftConfig
+      const source = activeSideTab === 'right' ? right : left
+      const mirrored = { ...source }
       setLinkSides(true)
       setActiveSideTab('both')
-      startTransition(() => {
-        setLeftConfig({ ...source })
-        setRightConfig({ ...source })
-      })
+      setLeftConfig(mirrored)
+      setRightConfig(mirrored)
     } else if (mode === 'left' || mode === 'right') {
       setLinkSides(false)
       setActiveSideTab(mode)
     }
-  }, [activeSideTab, leftConfig, rightConfig])
+  }, [activeSideTab, readCurrentConfig])
 
   /**
    * Update a parameter on both sides, or specifically left / right
    */
   const updateParam = useCallback((key, value, targetSide = null) => {
     if (typeof value !== 'number' || !Number.isFinite(value)) return
-    const side = targetSide || (linkSides ? 'both' : (activeSideTab === 'right' ? 'right' : 'left'))
+    const clamped = clampParamValue(key, value, PARAM_BOUNDS)
+    if (geometryKeys.has(key)) flush()
+    applyPatch({ [key]: clamped }, targetSide || target)
+  }, [applyPatch, flush, geometryKeys, target])
 
-    startTransition(() => {
-      if (side === 'both') {
-        setLeftConfig((prev) => ({ ...prev, [key]: value }))
-        setRightConfig((prev) => ({ ...prev, [key]: value }))
-      } else if (side === 'left') {
-        setLeftConfig((prev) => ({ ...prev, [key]: value }))
-      } else if (side === 'right') {
-        setRightConfig((prev) => ({ ...prev, [key]: value }))
-      }
-    })
-  }, [linkSides, activeSideTab])
-
-  /**
-   * Update a parameter specifically for an individual ribbon (by side or id)
-   */
   const updateRibbonParam = useCallback((sideOrId, key, value) => {
-    if (typeof value !== 'number' || !Number.isFinite(value)) return
-    startTransition(() => {
-      if (sideOrId === 'left' || sideOrId === 0) {
-        setLeftConfig((prev) => ({ ...prev, [key]: value }))
-      } else if (sideOrId === 'right' || sideOrId === 1) {
-        setRightConfig((prev) => ({ ...prev, [key]: value }))
-      }
-    })
-  }, [])
+    if (sideOrId === 'left' || sideOrId === 0) updateParam(key, value, 'left')
+    if (sideOrId === 'right' || sideOrId === 1) updateParam(key, value, 'right')
+  }, [updateParam])
 
-  /**
-   * Reset a subset of parameter keys back to defaults for the active target side(s)
-   */
   const resetParams = useCallback((keys) => {
     if (!Array.isArray(keys) || keys.length === 0) return
-    const side = linkSides ? 'both' : (activeSideTab === 'right' ? 'right' : 'left')
+    flush()
     const patch = {}
     for (const k of keys) {
-      if (k in DEFAULT_SIDE_CONFIG) {
-        patch[k] = DEFAULT_SIDE_CONFIG[k]
-      }
+      if (k in DEFAULT_SIDE_CONFIG) patch[k] = DEFAULT_SIDE_CONFIG[k]
     }
-    startTransition(() => {
-      if (side === 'both' || side === 'left') {
-        setLeftConfig((prev) => ({ ...prev, ...patch }))
-      }
-      if (side === 'both' || side === 'right') {
-        setRightConfig((prev) => ({ ...prev, ...patch }))
-      }
-    })
-  }, [linkSides, activeSideTab])
+    applyPatch(patch)
+  }, [applyPatch, flush])
 
   const applyPreset = useCallback((presetKey) => {
     const preset = PRESETS[presetKey]
     if (!preset) return
+    flush()
     setLinkSides(true)
     setActiveSideTab('both')
     setLeftConfig({ ...preset.config })
     setRightConfig({ ...preset.config })
-  }, [])
+  }, [flush])
 
   const updateAnimationSpeed = useCallback((key, value) => {
     if (!(key in DEFAULT_ANIMATION_SPEEDS)) return
@@ -447,49 +364,23 @@ export function WireframeConfigProvider({ children }) {
   }, [])
 
   const resetToDefaults = useCallback(() => {
+    flush()
     setLinkSides(true)
     setActiveSideTab('both')
     setLeftConfig({ ...DEFAULT_SIDE_CONFIG })
     setRightConfig({ ...DEFAULT_SIDE_CONFIG })
     setAnimationSpeeds({ ...DEFAULT_ANIMATION_SPEEDS })
-    if (typeof window !== 'undefined') {
-      try {
-        localStorage.removeItem(STORAGE_KEY)
-        localStorage.removeItem(LEGACY_STORAGE_KEY)
-      } catch {
-        // ignore
-      }
-    }
-  }, [])
+    setWaveAnimationPaused(false)
+    setNeuralAnimationPaused(false)
+    clearStoredWireConfig()
+  }, [flush])
 
   const saveToLocalStorage = useCallback(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        localStorage.setItem(
-          STORAGE_KEY,
-          JSON.stringify({
-            _version: CONFIG_SCHEMA_VERSION,
-            linkSides,
-            left: leftConfig,
-            right: rightConfig,
-            animationSpeeds,
-          })
-        )
-        localStorage.removeItem(LEGACY_STORAGE_KEY)
-        return true
-      } catch (e) {
-        console.error('Failed to save to localStorage', e)
-        return false
-      }
-    }
-    return false
-  }, [linkSides, leftConfig, rightConfig, animationSpeeds])
+    return saveWireConfig(readCurrentConfig())
+  }, [readCurrentConfig])
 
   const copyConfigJson = useCallback(async () => {
-    const payload = linkSides
-      ? { _version: CONFIG_SCHEMA_VERSION, ...leftConfig, animationSpeeds }
-      : { _version: CONFIG_SCHEMA_VERSION, left: leftConfig, right: rightConfig, animationSpeeds }
-    const jsonStr = JSON.stringify(payload, null, 2)
+    const jsonStr = exportWireConfig(readCurrentConfig())
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
       try {
         await navigator.clipboard.writeText(jsonStr)
@@ -516,54 +407,50 @@ export function WireframeConfigProvider({ children }) {
       }
     }
     return false
-  }, [linkSides, leftConfig, rightConfig, animationSpeeds])
+  }, [readCurrentConfig])
 
   const loadCustomJson = useCallback((jsonInput) => {
-    try {
-      const parsed = typeof jsonInput === 'string' ? JSON.parse(jsonInput) : jsonInput
-      const version = Number(parsed?._version ?? 0)
-      const result = parseSidePayload(parsed, { migrateLegacy: version < CONFIG_SCHEMA_VERSION })
-      if (!result) return false
-      if (result.hasSideChanges) {
-        setLeftConfig(result.left)
-        setRightConfig(result.right)
-        setLinkSides(result.linkSides)
-        setActiveSideTab(result.activeSideTab)
-      }
-      if (
-        isPlainObject(parsed.animationSpeeds) ||
-        'waveSpeed' in parsed ||
-        'neuralSpeed' in parsed ||
-        result.hasSideChanges
-      ) {
-        setAnimationSpeeds(result.animationSpeeds)
-      }
-      return true
-    } catch (err) {
-      console.error('Failed to parse JSON config', err)
-      return false
+    const result = parseWireConfig(jsonInput, schema, readCurrentConfig())
+    if (!result) return false
+    if (result.hasSideChanges) {
+      setLeftConfig(result.left)
+      setRightConfig(result.right)
+      setLinkSides(result.linkSides)
+      setActiveSideTab(result.linkSides ? 'both' : 'left')
     }
-  }, [])
+    setAnimationSpeeds(result.animationSpeeds)
+    return true
+  }, [readCurrentConfig])
 
-  const activePresetKey = useMemo(() => {
-    if (!linkSides) return null
-    for (const [key, item] of Object.entries(PRESETS)) {
-      if (configsMatch(leftConfig, item.config)) return key
+  const activePresetKey = useMemo(
+    () => getActiveWirePreset(leftConfig, linkSides, schema),
+    [linkSides, leftConfig]
+  )
+
+  // The public setters can replace a side or change the editing target without
+  // going through setSideMode. Apply any earlier draft before the replacement.
+  const setters = useMemo(() => {
+    const afterDraft = set => next => {
+      flush()
+      set(next)
     }
-    return null
-  }, [linkSides, leftConfig])
+    return {
+      setLeftConfig: afterDraft(setLeftConfig),
+      setRightConfig: afterDraft(setRightConfig),
+      setLinkSides: afterDraft(setLinkSides),
+      setActiveSideTab: afterDraft(setActiveSideTab),
+    }
+  }, [flush])
 
   const value = useMemo(() => ({
+    clockStore,
     ribbons,
     leftConfig,
     rightConfig,
     animationSpeeds,
-    setLeftConfig,
-    setRightConfig,
+    ...setters,
     linkSides,
-    setLinkSides,
     activeSideTab,
-    setActiveSideTab,
     setSideMode,
     activePresetKey,
     updateParam,
@@ -578,8 +465,11 @@ export function WireframeConfigProvider({ children }) {
     loadCustomJson,
     DEFAULT_SIDE_CONFIG,
     DEFAULT_ANIMATION_SPEEDS,
+    PARAM_BOUNDS,
     PRESETS,
   }), [
+    setters,
+    clockStore,
     ribbons,
     leftConfig,
     rightConfig,
@@ -600,9 +490,13 @@ export function WireframeConfigProvider({ children }) {
     loadCustomJson,
   ])
 
+  const inputs = useMemo(() => ({ scheduler, config: value }), [scheduler, value])
+
   return (
     <WireframeConfigContext.Provider value={value}>
-      {children}
+      <GeometryInputContext.Provider value={inputs}>
+        {children}
+      </GeometryInputContext.Provider>
     </WireframeConfigContext.Provider>
   )
 }
@@ -610,8 +504,10 @@ export function WireframeConfigProvider({ children }) {
 // eslint-disable-next-line react-refresh/only-export-components
 export function useWireframeConfig() {
   const ctx = useContext(WireframeConfigContext)
+  const clockStore = useMemo(() => ctx?.clockStore ?? createWireClockStore(), [ctx?.clockStore])
   if (!ctx) {
     return {
+      clockStore,
       ribbons: [
         { ...DEFAULT_SIDE_CONFIG, id: 0, label: 'Left Ribbon', side: 'left' },
         { ...DEFAULT_SIDE_CONFIG, id: 1, label: 'Right Ribbon', side: 'right' },
@@ -619,26 +515,27 @@ export function useWireframeConfig() {
       leftConfig: DEFAULT_SIDE_CONFIG,
       rightConfig: DEFAULT_SIDE_CONFIG,
       animationSpeeds: DEFAULT_ANIMATION_SPEEDS,
-      setLeftConfig: () => {},
-      setRightConfig: () => {},
+      setLeftConfig: () => { },
+      setRightConfig: () => { },
       linkSides: true,
-      setLinkSides: () => {},
+      setLinkSides: () => { },
       activeSideTab: 'both',
-      setActiveSideTab: () => {},
-      setSideMode: () => {},
+      setActiveSideTab: () => { },
+      setSideMode: () => { },
       activePresetKey: 'default',
-      updateParam: () => {},
-      updateRibbonParam: () => {},
-      updateAnimationSpeed: () => {},
-      resetAnimationSpeeds: () => {},
-      resetParams: () => {},
-      applyPreset: () => {},
-      resetToDefaults: () => {},
+      updateParam: () => { },
+      updateRibbonParam: () => { },
+      updateAnimationSpeed: () => { },
+      resetAnimationSpeeds: () => { },
+      resetParams: () => { },
+      applyPreset: () => { },
+      resetToDefaults: () => { },
       saveToLocalStorage: () => false,
       copyConfigJson: async () => false,
       loadCustomJson: () => false,
       DEFAULT_SIDE_CONFIG,
       DEFAULT_ANIMATION_SPEEDS,
+      PARAM_BOUNDS,
       PRESETS,
     }
   }

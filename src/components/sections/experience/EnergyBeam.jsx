@@ -1,49 +1,95 @@
-import { motion } from 'framer-motion'
-import { memo, useId } from 'react'
+import { motion, useReducedMotion } from 'framer-motion'
+import { memo, useId, useRef, useEffect } from 'react'
 
 /**
  * Energy Beam - Animated laser connection from core to the experience node.
- * Uses a straight path and scales dynamically via SVG.
- * 
- * @param {{
+ * Uses userSpaceOnUse feathered Gaussian blur glow filters, smooth origin/socket
+ * alpha tapers, and unclipped radial traveling pulses.
+ *
  * @param {{
  *   startX: number,
  *   startY: number,
  *   endX: number,
  *   endY: number,
  *   width: number,
- *   height: number
+ *   height: number,
+ *   isViewportActive?: boolean
  * }} props
  */
-const EnergyBeam = memo(function EnergyBeam({ startX, startY, endX, endY, width, height }) {
+const EnergyBeam = memo(function EnergyBeam({ startX, startY, endX, endY, width, height, isViewportActive = true }) {
   const idSuffix = useId().replace(/:/g, '')
   const uid = `energy-beam-${idSuffix}`
+  const prefersReducedMotion = Boolean(useReducedMotion())
+  const isMotionPaused = prefersReducedMotion || !isViewportActive
+  const svgRef = useRef(null)
+
+  useEffect(() => {
+    if (!svgRef.current) return
+    if (isMotionPaused) {
+      svgRef.current.pauseAnimations()
+    } else {
+      svgRef.current.unpauseAnimations()
+    }
+  }, [isMotionPaused])
 
   const centerX = startX
   const centerY = startY
   const targetX = endX
   const targetY = endY
 
-  // Straight path: starts at center, ends at the node
+  // Straight path: starts at center, ends at the node socket
   const beamPath = `M ${centerX} ${centerY} L ${targetX} ${targetY}`
+
+  // Generous userSpaceOnUse filter bounds so diagonal/vertical/horizontal strokes
+  // and Gaussian blur tails never clip against a tight bounding box.
+  const filterPad = 80
+  const filterX = -filterPad
+  const filterY = -filterPad
+  const filterW = Math.max(width, 1) + filterPad * 2
+  const filterH = Math.max(height, 1) + filterPad * 2
 
   return (
     <motion.svg
+      ref={svgRef}
       className="absolute inset-0 pointer-events-none"
       viewBox={`0 0 ${width} ${height}`}
       style={{
         width: '100%',
         height: '100%',
-        zIndex: 35,
+        zIndex: 20,
         overflow: 'visible'
       }}
       aria-hidden="true"
-      initial={{ opacity: 0 }}
+      initial={prefersReducedMotion ? false : { opacity: 0 }}
       animate={{ opacity: 1 }}
-      transition={{ duration: 0.3, ease: "easeOut" }}
+      transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.3, ease: "easeOut" }}
     >
       <defs>
-        {/* Beam gradient - stronger at core, fading at node */}
+        {/* Wide feathered glow filter (eliminates hard parallel ribbon edges) */}
+        <filter
+          id={`beamGlowWide-${uid}`}
+          filterUnits="userSpaceOnUse"
+          x={filterX}
+          y={filterY}
+          width={filterW}
+          height={filterH}
+        >
+          <feGaussianBlur in="SourceGraphic" stdDeviation="6" />
+        </filter>
+
+        {/* Mid soft plasma sheath filter */}
+        <filter
+          id={`beamGlowMid-${uid}`}
+          filterUnits="userSpaceOnUse"
+          x={filterX}
+          y={filterY}
+          width={filterW}
+          height={filterH}
+        >
+          <feGaussianBlur in="SourceGraphic" stdDeviation="2.4" />
+        </filter>
+
+        {/* Beam core sheath gradient - fades smoothly out of the orb's outer rim & into socket */}
         <linearGradient
           id={`beamGradient-${uid}`}
           gradientUnits="userSpaceOnUse"
@@ -52,79 +98,123 @@ const EnergyBeam = memo(function EnergyBeam({ startX, startY, endX, endY, width,
           x2={targetX}
           y2={targetY}
         >
-          <stop offset="0%" stopColor="var(--accent)" stopOpacity="1" />
-          <stop offset="40%" stopColor="var(--accent)" stopOpacity="0.9" />
-          <stop offset="100%" stopColor="var(--accent)" stopOpacity="0.3" />
+          <stop offset="0%" stopColor="var(--accent)" stopOpacity="0" />
+          <stop offset="28%" stopColor="var(--accent)" stopOpacity="0" />
+          <stop offset="44%" stopColor="var(--accent)" stopOpacity="0.88" />
+          <stop offset="80%" stopColor="var(--accent)" stopOpacity="0.78" />
+          <stop offset="94%" stopColor="var(--accent)" stopOpacity="0.32" />
+          <stop offset="100%" stopColor="var(--accent)" stopOpacity="0" />
         </linearGradient>
 
-        {/* Glow filter */}
-        <filter id={`beamGlow-${uid}`} filterUnits="userSpaceOnUse">
-          <feGaussianBlur stdDeviation="3" result="blur" />
-          <feMerge>
-            <feMergeNode in="blur" />
-            <feMergeNode in="SourceGraphic" />
-          </feMerge>
-        </filter>
+        {/* Inner hot laser core gradient - zero seam inside the translucent core orb rim */}
+        <linearGradient
+          id={`beamHotCore-${uid}`}
+          gradientUnits="userSpaceOnUse"
+          x1={centerX}
+          y1={centerY}
+          x2={targetX}
+          y2={targetY}
+        >
+          <stop offset="0%" stopColor="#ffffff" stopOpacity="0" />
+          <stop offset="32%" stopColor="#ffffff" stopOpacity="0" />
+          <stop offset="46%" stopColor="#ffffff" stopOpacity="0.92" />
+          <stop offset="84%" stopColor="#ffffff" stopOpacity="0.86" />
+          <stop offset="95%" stopColor="#ffffff" stopOpacity="0.35" />
+          <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
+        </linearGradient>
 
-        {/* Pulse gradient */}
-        <radialGradient id={`pulseGradient-${uid}`}>
-          <stop offset="0%" stopColor="var(--accent)" stopOpacity="1" />
+        {/* Wide bloom gradient - soft feathered aura tapering cleanly at origin & socket */}
+        <linearGradient
+          id={`beamBloom-${uid}`}
+          gradientUnits="userSpaceOnUse"
+          x1={centerX}
+          y1={centerY}
+          x2={targetX}
+          y2={targetY}
+        >
+          <stop offset="0%" stopColor="var(--accent-hover)" stopOpacity="0" />
+          <stop offset="26%" stopColor="var(--accent-hover)" stopOpacity="0" />
+          <stop offset="44%" stopColor="var(--accent-hover)" stopOpacity="0.32" />
+          <stop offset="66%" stopColor="var(--accent)" stopOpacity="0.22" />
+          <stop offset="90%" stopColor="var(--accent)" stopOpacity="0.08" />
+          <stop offset="100%" stopColor="var(--accent)" stopOpacity="0" />
+        </linearGradient>
+
+        {/* Pulse radial gradient - smooth uninterrupted circular aura to 0% alpha */}
+        <radialGradient id={`pulseGradient-${uid}`} cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor="#ffffff" stopOpacity="1" />
+          <stop offset="22%" stopColor="var(--accent-hover)" stopOpacity="0.85" />
+          <stop offset="52%" stopColor="var(--accent)" stopOpacity="0.35" />
+          <stop offset="80%" stopColor="var(--accent)" stopOpacity="0.08" />
+          <stop offset="100%" stopColor="var(--accent)" stopOpacity="0" />
+        </radialGradient>
+
+        {/* Secondary pulse radial gradient */}
+        <radialGradient id={`pulseSecondaryGradient-${uid}`} cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor="var(--accent-hover)" stopOpacity="0.9" />
+          <stop offset="36%" stopColor="var(--accent)" stopOpacity="0.42" />
+          <stop offset="72%" stopColor="var(--accent)" stopOpacity="0.1" />
+          <stop offset="100%" stopColor="var(--accent)" stopOpacity="0" />
+        </radialGradient>
+
+        {/* Soft halo around target socket */}
+        <radialGradient id={`dotGlow-${uid}`} cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor="var(--accent-hover)" stopOpacity="0.72" />
+          <stop offset="45%" stopColor="var(--accent)" stopOpacity="0.26" />
           <stop offset="100%" stopColor="var(--accent)" stopOpacity="0" />
         </radialGradient>
       </defs>
 
-      {/* Outer glow layer (diffuse blur) */}
+      {/* Wide feathered outer bloom (softly dissipates to 0% opacity, no hard ribbon edges) */}
       <motion.path
         d={beamPath}
-        stroke="var(--accent)"
-        strokeWidth="7"
-        strokeOpacity="0.15"
+        stroke={`url(#beamBloom-${uid})`}
+        strokeWidth="8"
         fill="none"
         strokeLinecap="round"
-        initial={{ pathLength: 0 }}
+        filter={`url(#beamGlowWide-${uid})`}
+        initial={prefersReducedMotion ? false : { pathLength: 0 }}
         animate={{ pathLength: 1 }}
-        transition={{ duration: 0.42, ease: "easeOut" }}
-        filter={`url(#beamGlow-${uid})`}
+        transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.42, ease: "easeOut" }}
       />
 
-      {/* Mid glow layer (ambient laser color) */}
+      {/* Mid soft atmospheric glow */}
       <motion.path
         d={beamPath}
         stroke={`url(#beamGradient-${uid})`}
-        strokeWidth="3.5"
+        strokeWidth="3.2"
         strokeOpacity="0.65"
         fill="none"
         strokeLinecap="round"
-        initial={{ pathLength: 0 }}
+        filter={`url(#beamGlowMid-${uid})`}
+        initial={prefersReducedMotion ? false : { pathLength: 0 }}
         animate={{ pathLength: 1 }}
-        transition={{ duration: 0.36, ease: "easeOut", delay: 0.02 }}
+        transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.36, ease: "easeOut", delay: 0.02 }}
       />
 
-      {/* Inner hot core (high intensity laser center) */}
+      {/* Inner hot core (crisp laser center, softly masked inside orb) */}
       <motion.path
         d={beamPath}
-        stroke="#ffffff"
-        strokeWidth="1.2"
-        strokeOpacity="0.95"
+        stroke={`url(#beamHotCore-${uid})`}
+        strokeWidth="1.25"
         fill="none"
         strokeLinecap="round"
-        initial={{ pathLength: 0 }}
+        initial={prefersReducedMotion ? false : { pathLength: 0 }}
         animate={{ pathLength: 1 }}
-        transition={{ duration: 0.32, ease: "easeOut", delay: 0.04 }}
+        transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.32, ease: "easeOut", delay: 0.04 }}
       />
 
-      {/* Energy pulse 1 traveling along beam */}
+      {/* Energy pulse 1 traveling along beam (unclipped smooth circular aura) */}
       <motion.circle
-        r="3"
-        fill="#ffffff"
-        initial={{ opacity: 0 }}
-        animate={{ opacity: [0, 1, 1, 0] }}
-        transition={{
+        r="11"
+        fill={`url(#pulseGradient-${uid})`}
+        initial={prefersReducedMotion ? false : { opacity: 0 }}
+        animate={isMotionPaused ? { opacity: 0 } : { opacity: [0, 1, 1, 0] }}
+        transition={isMotionPaused ? { duration: 0 } : {
           duration: 1.8,
           repeat: Infinity,
           ease: "linear"
         }}
-        filter={`url(#beamGlow-${uid})`}
       >
         <animateMotion
           dur="1.8s"
@@ -135,11 +225,11 @@ const EnergyBeam = memo(function EnergyBeam({ startX, startY, endX, endY, width,
 
       {/* Energy pulse 2 (staggered delay) */}
       <motion.circle
-        r="2.5"
-        fill="var(--accent)"
-        initial={{ opacity: 0 }}
-        animate={{ opacity: [0, 0.8, 0.8, 0] }}
-        transition={{
+        r="8.5"
+        fill={`url(#pulseSecondaryGradient-${uid})`}
+        initial={prefersReducedMotion ? false : { opacity: 0 }}
+        animate={isMotionPaused ? { opacity: 0 } : { opacity: [0, 0.85, 0.85, 0] }}
+        transition={isMotionPaused ? { duration: 0 } : {
           duration: 1.8,
           repeat: Infinity,
           ease: "linear"
@@ -152,105 +242,6 @@ const EnergyBeam = memo(function EnergyBeam({ startX, startY, endX, endY, width,
           path={beamPath}
         />
       </motion.circle>
-
-      {/* Node endpoint - reticle group centered at targetX, targetY */}
-      <g transform={`translate(${targetX}, ${targetY})`}>
-        {/* Rotating tech reticle */}
-        <motion.circle
-          cx={0}
-          cy={0}
-          r="9"
-          stroke="var(--accent)"
-          strokeWidth="1"
-          strokeDasharray="4 2"
-          strokeOpacity="0.8"
-          fill="none"
-          initial={{ scale: 0, opacity: 0 }}
-          animate={{ scale: 1, opacity: 1, rotate: 360 }}
-          transition={{
-            scale: { duration: 0.3 },
-            opacity: { duration: 0.3 },
-            rotate: { duration: 8, repeat: Infinity, ease: "linear" }
-          }}
-        />
-
-        {/* Counter-rotating inner circular reticle (anti-clockwise) */}
-        <motion.circle
-          cx={0}
-          cy={0}
-          r="5.5"
-          stroke="var(--accent-hover)"
-          strokeWidth="0.8"
-          strokeDasharray="3 2"
-          strokeOpacity="0.75"
-          fill="none"
-          initial={{ scale: 0, opacity: 0 }}
-          animate={{ scale: 1, opacity: [0.4, 0.85, 0.4], rotate: -360 }}
-          transition={{
-            scale: { duration: 0.3 },
-            opacity: { duration: 2.5, repeat: Infinity, ease: "easeInOut" },
-            rotate: { duration: 6, repeat: Infinity, ease: "linear" }
-          }}
-        />
-
-        {/* Center micro target dot */}
-        <motion.circle
-          cx={0}
-          cy={0}
-          r="3"
-          fill="#ffffff"
-          stroke="var(--accent)"
-          strokeWidth="1.2"
-          initial={{ scale: 0 }}
-          animate={{ scale: [1, 1.25, 1] }}
-          transition={{
-            scale: { duration: 2, repeat: Infinity, ease: "easeInOut" }
-          }}
-          filter={`url(#beamGlow-${uid})`}
-        />
-      </g>
-
-      {/* Core emission group centered at centerX, centerY */}
-      <g transform={`translate(${centerX}, ${centerY})`}>
-        {/* Outer energy ring */}
-        <motion.circle
-          cx={0}
-          cy={0}
-          r="12"
-          stroke="var(--accent)"
-          strokeWidth="1"
-          strokeOpacity="0.4"
-          fill="none"
-          animate={{
-            scale: [1, 1.35, 1],
-            opacity: [0.1, 0.5, 0.1]
-          }}
-          transition={{
-            duration: 2.2,
-            repeat: Infinity,
-            ease: "easeInOut"
-          }}
-        />
-
-        {/* Center pulsing dot */}
-        <motion.circle
-          cx={0}
-          cy={0}
-          r="5"
-          fill="#ffffff"
-          stroke="var(--accent)"
-          strokeWidth="1.8"
-          animate={{
-            scale: [1, 1.2, 1]
-          }}
-          transition={{
-            duration: 2,
-            repeat: Infinity,
-            ease: "easeInOut"
-          }}
-          filter={`url(#beamGlow-${uid})`}
-        />
-      </g>
     </motion.svg>
   )
 })

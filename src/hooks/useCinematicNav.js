@@ -1,200 +1,184 @@
-import { useCallback, useRef, useEffect } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
+import { SECTION_IDS, SECTION_ID_SET } from '@/data/navigation'
+import { useShellReducedMotion } from '@/hooks/useShellReducedMotion'
+import {
+  getLenisInstance,
+  isModifiedClick,
+  parseHashTargetId,
+  resolveElementById,
+} from '@/utils/navigation'
 
 gsap.registerPlugin(ScrollTrigger)
 
-/* ── Animation tuning ────────────────────────────────────────────── */
+const ADJACENT_DURATION = 1.2
+const EXIT_DURATION = 0.3
+const ENTER_DURATION = 0.45
+const SLIDE_OFFSET = 20
+const BLUR_MAX = 12
 
-const ADJACENT_DURATION = 1.2       // Lenis scroll time for ±1 sections
-const EXIT_DURATION     = 0.3       // Phase 1: blur-fade-out
-const ENTER_DURATION    = 0.45      // Phase 4: rack-focus-in
-const SLIDE_OFFSET      = 20        // directional slide distance (px)
-const BLUR_MAX          = 12        // peak blur radius (px)
-
-
-/**
- * Smooth cubic ease-in-out for Lenis adjacent scrolling.
- * cubic-bezier(0.65, 0, 0.35, 1)
- */
 const cubicInOut = (t) =>
   t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
 
-/* ── Geometry helpers ────────────────────────────────────────────── */
-
-/** Absolute scroll-Y of an element (call BEFORE any GSAP transforms). */
+/** Measure before applying the cinematic transforms. */
 function getAbsoluteTop(el) {
   return el.getBoundingClientRect().top + window.scrollY
 }
 
-/** Current section index based on viewport center vs section tops. */
-function getCurrentSectionIndex(navItems) {
+/** Where the browser would stop for this element: its top, adjusted by its scroll margin. */
+function getScrollTarget(el) {
+  return getAbsoluteTop(el) - (parseFloat(getComputedStyle(el).scrollMarginTop) || 0)
+}
+
+function getCurrentSectionIndex(sectionIds) {
   const center = window.scrollY + window.innerHeight / 2
   let best = 0
-  for (let i = 0; i < navItems.length; i++) {
-    const el = document.querySelector(navItems[i].href)
-    if (!el) continue
-    if (getAbsoluteTop(el) <= center) best = i
-  }
+  sectionIds.forEach((id, index) => {
+    const el = resolveElementById(id)
+    if (el && getAbsoluteTop(el) <= center) best = index
+  })
   return best
 }
 
+function jumpTo(target, targetTop) {
+  const lenis = getLenisInstance()
+  if (lenis) lenis.scrollTo(targetTop ?? target, { immediate: true })
+  else window.scrollTo({ top: targetTop ?? getScrollTarget(target), behavior: 'auto' })
+}
 
+/** @param {readonly import('@/data/navigation').SectionId[]} sectionIds */
+export function useCinematicNav(sectionIds = SECTION_IDS) {
+  const prefersReducedMotion = useShellReducedMotion()
+  const isAnimatingRef = useRef(false)
+  const transactionRef = useRef(null)
+  const generationRef = useRef(0)
 
-/* ── Accessibility ───────────────────────────────────────────────── */
+  const cleanupTransaction = useCallback((tx, { restoreLenis = true } = {}) => {
+    if (!tx || tx.settled) return
+    // Mark settled first because killing a tween can synchronously fire onInterrupt.
+    tx.settled = true
+    if (tx.rafId !== null) cancelAnimationFrame(tx.rafId)
+    tx.tween?.kill()
+    Object.assign(tx.mainEl.style, tx.prevStyles)
 
-const prefersReducedMotion = () =>
-  window.matchMedia('(prefers-reduced-motion: reduce)').matches
-
-/* ── Hook ────────────────────────────────────────────────────────── */
-
-/**
- * Premium cinematic navigation hook.
- *
- * • Adjacent (±1): Lenis smooth scroll with weighted cubic easing.
- * • Non-adjacent (≥2): 5-phase cinematic warp — directional blur
- *   rack-focus with accent progress bar.
- *
- * Integrates with global `window.lenis` from SmoothScroll.jsx.
- * Respects `prefers-reduced-motion`.
- */
-export function useCinematicNav(navItems) {
-  const isAnimatingRef      = useRef(false)
-  const activeTweenRef      = useRef(null)
-
-  /* cleanup on unmount */
-  useEffect(() => {
-    return () => {
-      activeTweenRef.current?.kill()
-      activeTweenRef.current = null
-
-      const mainEl = document.getElementById('main-content')
-      if (mainEl) {
-        gsap.set(mainEl, { clearProps: 'all' })
-        mainEl.style.filter = ''
-      }
-
-
-
+    if (restoreLenis && tx.didStopLenis && tx.lenis && getLenisInstance() === tx.lenis) {
+      tx.lenis.start()
+    }
+    if (transactionRef.current === tx) {
       isAnimatingRef.current = false
+      transactionRef.current = null
     }
   }, [])
 
-  const handleNavClick = useCallback(
-    (e, href) => {
-      e.preventDefault()
-      if (isAnimatingRef.current) return
+  useEffect(() => {
+    return () => cleanupTransaction(transactionRef.current)
+  }, [cleanupTransaction])
 
-      const target = document.querySelector(href)
-      if (!target) return
+  useEffect(() => {
+    const tx = transactionRef.current
+    if (!prefersReducedMotion || !tx) return
+    cleanupTransaction(tx, { restoreLenis: true })
+    const target = resolveElementById(tx.targetId)
+    // The browser can still report the outgoing transform during this style update.
+    if (target) jumpTo(target, tx.targetScrollY)
+  }, [prefersReducedMotion, cleanupTransaction])
 
-      const lenis = window.lenis
+  return useCallback((event, href) => {
+    if (isModifiedClick(event)) return
+    const targetId = parseHashTargetId(href)
+    if (!SECTION_ID_SET.has(targetId)) return
 
-      /* ── Reduced motion → instant jump ── */
-      if (prefersReducedMotion()) {
-        if (lenis) lenis.scrollTo(target, { immediate: true })
-        else target.scrollIntoView({ behavior: 'auto' })
-        return
-      }
+    // In Contact preview the other section links have no mounted destination.
+    event.preventDefault()
+    if (isAnimatingRef.current) return
+    const target = resolveElementById(targetId)
+    const targetIndex = sectionIds.indexOf(targetId)
+    if (!target || targetIndex === -1) return
+    if (prefersReducedMotion) {
+      jumpTo(target)
+      return
+    }
 
-      /* ── Adjacency check ── */
-      const currentIdx  = getCurrentSectionIndex(navItems)
-      const targetIdx   = navItems.findIndex((n) => n.href === href)
-      if (targetIdx === -1) return
-      const distance = Math.abs(targetIdx - currentIdx)
+    const lenis = getLenisInstance()
+    const distance = Math.abs(targetIndex - getCurrentSectionIndex(sectionIds))
+    if (distance <= 1) {
+      if (lenis) lenis.scrollTo(target, { duration: ADJACENT_DURATION, easing: cubicInOut })
+      else target.scrollIntoView({ behavior: 'smooth' })
+      return
+    }
 
-      /* ── MODE A: Adjacent (±1) — Lenis smooth scroll ── */
-      if (distance <= 1) {
-        if (lenis) {
-          lenis.scrollTo(target, {
-            duration: ADJACENT_DURATION,
-            easing:   cubicInOut,
-          })
-        } else {
-          target.scrollIntoView({ behavior: 'smooth' })
-        }
-        return
-      }
+    const mainEl = resolveElementById('main-content')
+    if (!mainEl) {
+      jumpTo(target)
+      return
+    }
 
-      /* ── MODE B: Non-adjacent — cinematic warp ── */
-      const mainEl = document.getElementById('main-content')
-      if (!mainEl) {
-        if (lenis) lenis.scrollTo(target, { immediate: true })
-        else target.scrollIntoView({ behavior: 'auto' })
-        return
-      }
+    const targetScrollY = getScrollTarget(target)
+    const exitY = targetScrollY > window.scrollY ? -SLIDE_OFFSET : SLIDE_OFFSET
+    const { opacity, filter, transform, willChange } = mainEl.style
+    const tx = {
+      id: ++generationRef.current,
+      mainEl,
+      lenis,
+      didStopLenis: false,
+      tween: null,
+      rafId: null,
+      prevStyles: { opacity, filter, transform, willChange },
+      targetId,
+      targetScrollY,
+      settled: false,
+    }
+    transactionRef.current = tx
+    isAnimatingRef.current = true
+    if (lenis && !lenis.isStopped) {
+      tx.didStopLenis = true
+      lenis.stop()
+    }
 
-      // Lock
-      isAnimatingRef.current = true
-
-      // Direction from geometry (BEFORE transforms)
-      const targetScrollY = getAbsoluteTop(target)
-      const isGoingDown   = targetScrollY > window.scrollY
-      const exitY  = isGoingDown ? -SLIDE_OFFSET : SLIDE_OFFSET
-      const enterY = isGoingDown ?  SLIDE_OFFSET : -SLIDE_OFFSET
-
-      // Kill previous
-      activeTweenRef.current?.kill()
-
-      // Pause Lenis
-      if (lenis) lenis.stop()
-
-
-
-      /* ── Phase 1: Blur & Fade Exit ── */
-      activeTweenRef.current = gsap.to(mainEl, {
-        y:        exitY,
-        opacity:  0,
-        duration: EXIT_DURATION,
-        ease:     'power2.inOut',
-        force3D:  true,
+    function enter() {
+      if (tx.settled || transactionRef.current !== tx) return
+      tx.rafId = null
+      tx.tween = gsap.to(mainEl, {
+        y: 0,
+        opacity: 1,
+        duration: ENTER_DURATION,
+        ease: 'power2.out',
+        force3D: true,
         onUpdate() {
-          const p = this.progress()
-          mainEl.style.filter = `blur(${p * BLUR_MAX}px)`
+          if (tx.settled || transactionRef.current !== tx) return
+          mainEl.style.filter = `blur(${BLUR_MAX * (1 - this.progress())}px)`
         },
+        onInterrupt: () => cleanupTransaction(tx),
         onComplete() {
-          /* ── Phase 2: Teleport ── */
-          gsap.set(mainEl, { clearProps: 'transform,y' })
-          mainEl.style.filter = `blur(${BLUR_MAX}px)`
-          window.scrollTo(0, targetScrollY)
-
-          /* ── Phase 3: Entry setup ── */
-          gsap.set(mainEl, {
-            y:       enterY,
-            opacity: 0,
-            force3D: true,
-          })
-
-          requestAnimationFrame(() => {
-            /* ── Phase 4: Rack-Focus Entry ── */
-            activeTweenRef.current = gsap.to(mainEl, {
-              y:        0,
-              opacity:  1,
-              duration: ENTER_DURATION,
-              ease:     'power2.out',
-              force3D:  true,
-              onUpdate() {
-                const p = this.progress()
-                mainEl.style.filter = `blur(${BLUR_MAX * (1 - p)}px)`
-              },
-              onComplete() {
-                /* ── Phase 5: Cleanup ── */
-                gsap.set(mainEl, { clearProps: 'all' })
-                mainEl.style.filter = ''
-
-                if (lenis) lenis.start()
-                ScrollTrigger.refresh()
-
-                isAnimatingRef.current  = false
-                activeTweenRef.current  = null
-              },
-            })
-          })
+          if (tx.settled || transactionRef.current !== tx) return
+          cleanupTransaction(tx)
+          ScrollTrigger.refresh()
         },
       })
-    },
-    [navItems],
-  )
+    }
 
-  return handleNavClick
+    tx.tween = gsap.to(mainEl, {
+      y: exitY,
+      opacity: 0,
+      duration: EXIT_DURATION,
+      ease: 'power2.inOut',
+      force3D: true,
+      // Read the restored inline transform even after a previously interrupted tween.
+      parseTransform: true,
+      onUpdate() {
+        if (tx.settled || transactionRef.current !== tx) return
+        mainEl.style.filter = `blur(${this.progress() * BLUR_MAX}px)`
+      },
+      onInterrupt: () => cleanupTransaction(tx),
+      onComplete() {
+        if (tx.settled || transactionRef.current !== tx) return
+        mainEl.style.transform = ''
+        mainEl.style.filter = `blur(${BLUR_MAX}px)`
+        window.scrollTo(0, targetScrollY)
+        gsap.set(mainEl, { y: -exitY, opacity: 0, force3D: true, parseTransform: true })
+        tx.rafId = requestAnimationFrame(enter)
+      },
+    })
+  }, [sectionIds, prefersReducedMotion, cleanupTransaction])
 }

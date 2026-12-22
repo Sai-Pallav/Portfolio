@@ -1,136 +1,68 @@
 import { useRef, useCallback } from 'react'
 
-const CURSOR_CONFIG = {
-  sizes: {
-    default: 16,
-    text: 80,
-    interactive: 48,
-    portal: 180,
-  },
-  lerp: {
-    pos: 0.18,
-    size: 0.14,
-    opacity: 0.22,
-  },
-  thresholds: {
-    pos: 0.05,
-    size: 0.05,
-    opacity: 0.005,
-  }
-}
+export const CURSOR_TEXT_DIAMETER = 80
+const FOLLOW_SPEED = 26
+const REFERENCE_FRAME = 1 / 60
+const MAX_FRAME_DELTA = 0.05
+const SETTLE_DISTANCE_SQUARED = 0.05 ** 2
 
 export function useCursorAnimation() {
   const state = useRef({
-    tx: -200,
-    ty: -200,
+    targetX: -200,
+    targetY: -200,
     x: -200,
     y: -200,
-    size: CURSOR_CONFIG.sizes.default,
-    targetSize: CURSOR_CONFIG.sizes.default,
-    opacity: 0,
-    targetOpacity: 0,
     snapped: false,
-    keyboardMode: false,
-    portalMode: false,
-    portalImg: null,
-    portalRect: null,
+    lastFrameTime: null,
+    frameInterval: REFERENCE_FRAME,
+    isIdle: true,
   })
 
-  const updateCursorPosition = useCallback((e) => {
-    if (state.current.keyboardMode) return
-
-    state.current.tx = e.clientX
-    state.current.ty = e.clientY
-    state.current.targetOpacity = 1
-
-    if (!state.current.snapped) {
-      state.current.x = e.clientX
-      state.current.y = e.clientY
-      state.current.snapped = true
+  const subscribeCursorPosition = useCallback(() => {
+    const eventName = 'onpointerrawupdate' in window ? 'pointerrawupdate' : 'pointermove'
+    const updateTarget = (e) => {
+      if (e.pointerType !== 'mouse') return
+      state.current.targetX = e.clientX
+      state.current.targetY = e.clientY
     }
+    window.addEventListener(eventName, updateTarget, { passive: true })
+    return () => window.removeEventListener(eventName, updateTarget)
   }, [])
 
-  const updateCursorState = useCallback((isText, isInteractive, portalData = null) => {
+  const resetCursor = useCallback(() => {
     const s = state.current
-    if (portalData) {
-      s.portalMode = true
-      s.portalImg = portalData.img
-      s.portalRect = portalData.rect
-      s.targetSize = CURSOR_CONFIG.sizes.portal
-    } else {
-      s.portalMode = false
-      s.portalImg = null
-      s.portalRect = null
-      if (isText) {
-        s.targetSize = CURSOR_CONFIG.sizes.text
-      } else if (isInteractive) {
-        s.targetSize = CURSOR_CONFIG.sizes.interactive
-      } else {
-        s.targetSize = CURSOR_CONFIG.sizes.default
-      }
-    }
+    s.snapped = false
+    s.lastFrameTime = null
   }, [])
 
-  const setKeyboardMode = useCallback((enabled) => {
-    state.current.keyboardMode = enabled
-    state.current.targetOpacity = enabled ? 0 : 1
-  }, [])
-
-  const setOpacity = useCallback((opacity) => {
-    state.current.targetOpacity = opacity
-    if (opacity === 0) {
-      state.current.snapped = false
-    }
-  }, [])
-
-  const animate = useCallback((reducedMotion) => {
+  const animate = useCallback((timestamp) => {
     const s = state.current
-    const posLerp = reducedMotion ? 1 : CURSOR_CONFIG.lerp.pos
-    const sizeLerp = reducedMotion ? 1 : CURSOR_CONFIG.lerp.size
+    const elapsed = s.lastFrameTime === null ? s.frameInterval : (timestamp - s.lastFrameTime) / 1000
+    const dt = Math.min(MAX_FRAME_DELTA, Math.max(0, elapsed))
+    if (elapsed > 0 && elapsed <= MAX_FRAME_DELTA) s.frameInterval = elapsed
+    s.lastFrameTime = timestamp
 
-    const dx = s.tx - s.x
-    const dy = s.ty - s.y
-    const ds = s.targetSize - s.size
-    const do_ = s.targetOpacity - s.opacity
-
-    // Check if the values have virtually settled (sub-pixel thresholds)
-    const isIdle =
-      Math.abs(dx) < CURSOR_CONFIG.thresholds.pos &&
-      Math.abs(dy) < CURSOR_CONFIG.thresholds.pos &&
-      Math.abs(ds) < CURSOR_CONFIG.thresholds.size &&
-      Math.abs(do_) < CURSOR_CONFIG.thresholds.opacity
-
-    if (isIdle) {
-      s.x = s.tx
-      s.y = s.ty
-      s.size = s.targetSize
-      s.opacity = s.targetOpacity
-    } else {
-      s.x += dx * posLerp
-      s.y += dy * posLerp
-      s.size += ds * sizeLerp
-      s.opacity += do_ * CURSOR_CONFIG.lerp.opacity
+    if (s.snapped) {
+      const follow = 1 - Math.exp(-FOLLOW_SPEED * dt)
+      s.x += (s.targetX - s.x) * follow
+      s.y += (s.targetY - s.y) * follow
     }
 
-    return {
-      x: s.x,
-      y: s.y,
-      width: s.size,
-      height: s.size,
-      opacity: s.opacity,
-      borderRadius: '50%',
-      portalMode: s.portalMode,
-      portalImg: s.portalImg,
-      portalRect: s.portalRect,
-      isIdle,
+    const dx = s.targetX - s.x
+    const dy = s.targetY - s.y
+    s.isIdle = !s.snapped || dx * dx + dy * dy <= SETTLE_DISTANCE_SQUARED
+    if (s.isIdle) {
+      s.x = s.targetX
+      s.y = s.targetY
+      s.snapped = true
+      s.lastFrameTime = null
     }
+    return s
   }, [])
 
   return {
-    updateCursorPosition,
-    updateCursorState,
-    setKeyboardMode,
-    setOpacity,
+    subscribeCursorPosition,
+    resetCursor,
     animate,
   }
 }

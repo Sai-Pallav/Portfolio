@@ -1,3 +1,22 @@
+/**
+ * @typedef {Object} ExperienceProject
+ * @property {string} name
+ * @property {string} impact
+ */
+
+/**
+ * @typedef {Object} ExperienceItem
+ * @property {number} id
+ * @property {string} role
+ * @property {string} company
+ * @property {string} duration
+ * @property {string} icon
+ * @property {string[]} bullets
+ * @property {string[]} tech
+ * @property {ExperienceProject[]} projects
+ */
+
+/** @type {ExperienceItem[]} */
 export const experience = [
   {
     id:          1,
