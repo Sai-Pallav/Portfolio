@@ -1,4 +1,9 @@
-import linuxIconUrl from '../../../assets/icons/linux.webp'
+import dbmsIconUrl from '../../../assets/icons/dbms.svg'
+import networkingIconUrl from '../../../assets/icons/networking.svg'
+import pandasIconUrl from '../../../assets/icons/pandas.svg'
+import xgboostIconUrl from '../../../assets/icons/xgboost.svg'
+import ragFaissIconUrl from '../../../assets/icons/rag-faiss.svg'
+import restApisIconUrl from '../../../assets/icons/rest-apis.svg'
 
 /**
  * Base URL for Devicon v2.17.0 SVG assets on jsDelivr.
@@ -6,24 +11,34 @@ import linuxIconUrl from '../../../assets/icons/linux.webp'
 const DEVICON_CDN_BASE = 'https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons'
 
 /**
+ * Local SVG icon overrides for conceptual/non-Devicon skills and dark-surface contrast fixes.
+ * @type {Readonly<Record<string, string>>}
+ */
+const LOCAL_SKILL_ICONS = Object.freeze({
+  dbms: dbmsIconUrl,
+  networking: networkingIconUrl,
+  pandas: pandasIconUrl,
+  xgboost: xgboostIconUrl,
+  'rag-faiss': ragFaissIconUrl,
+  'rest-apis': restApisIconUrl,
+})
+
+/**
  * Icon slugs requiring CSS `invert(1)` on dark glass surfaces.
  * @type {readonly string[]}
  */
-export const DARK_SKILL_ICONS = Object.freeze(['express', 'nextjs'])
+export const DARK_SKILL_ICONS = Object.freeze(['express', 'flask', 'github'])
 
 /**
- * Build the Devicon SVG URL for a given skill icon slug.
+ * Build the icon URL (local SVG override or Devicon SVG) for a given skill icon slug.
  *
  * @param {string} icon
  * @returns {string}
  */
 export function getDeviconUrl(icon) {
   if (!icon || typeof icon !== 'string') return ''
-  if (icon === 'linux') {
-    return linuxIconUrl
-  }
-  if (icon === 'framer') {
-    return `${DEVICON_CDN_BASE}/framermotion/framermotion-original.svg`
+  if (LOCAL_SKILL_ICONS[icon]) {
+    return LOCAL_SKILL_ICONS[icon]
   }
   return `${DEVICON_CDN_BASE}/${icon}/${icon}-original.svg`
 }
