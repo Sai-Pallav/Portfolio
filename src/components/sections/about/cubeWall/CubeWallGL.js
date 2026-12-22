@@ -18,7 +18,8 @@ import {
   Vector4,
   WebGLRenderer,
 } from 'three'
-import { END_YAW } from './cubeMotion'
+import { cameraDistance } from './camera'
+import { CLOSED_DEPTH, END_YAW } from './cubeMotion'
 
 /** Face ids shared with the fragment shader. */
 const FRONT = 0
@@ -29,117 +30,82 @@ const TOP = 4
 const BOTTOM = 5
 const BEVEL = 6
 
-/** Chamfer width as a fraction of the unit cube edge. */
-const BEVEL_SIZE = 0.03
+/** Edge rounding radius as a fraction of the unit cube edge, and its steps per 45 degrees. */
+const BEVEL_SIZE = 0.045
+const BEVEL_SEGMENTS = 2
+/** Edges are drawn at this pixel ratio or better on desktop: the thin highlights need it. */
+const MIN_DESKTOP_DPR = 1.5
 /** Bottom feather start matching CSS mask-image on the DOM portrait. */
-const FEATHER_START = 0.90
+const FEATHER_START = 0.76
+
+/**
+ * Cube material: metallic obsidian, graded by the theme accent (see TINT_FLOOR). Colours are linear RGB.
+ * BASE is #0a0b0f. Such a dark metal is seen by what it reflects, so the lights below are studio
+ * panels in the reflection as well as a key.
+ */
+const OBSIDIAN = { base: [0.003, 0.0033, 0.0048], metalness: 0.82, roughness: 0.32, ambient: 0.03 }
+/** Top-front-right key, on the same side as the key in the portrait. Neutral cool white. */
+const KEY_DIRECTION = [0.42, 0.55, 0.72]
+/**
+ * Lowest channel of the metal's tint relative to its highest. Every accent is softened to this
+ * saturation, so vivid accents grade the cubes as gently as violet does; grey ones stay grey.
+ */
+const TINT_FLOOR = 0.61
 
 const DEG_TO_RAD = Math.PI / 180
-/** Floats of cached pose per cube: yaw, lift, pitch, roll, tiltY, tiltX, tone, rest, seal, offsetX, offsetY, scaleMul. */
-const STATE_STRIDE = 12
+/** Floats of cached pose per cube: yaw, lift, pitch, roll, tiltY, tiltX, tone, rest, seal, offsetX, offsetY, scaleMul, shearX, shearY, depth. */
+const STATE_STRIDE = 15
 const RGB_REGEX = /^rgba?\(\s*([\d.]+)[ ,]+([\d.]+)[ ,]+([\d.]+)/
 const SRGB_REGEX = /^color\(\s*srgb\s+([\d.-]+)\s+([\d.-]+)\s+([\d.-]+)/
 
 /**
- * Watertight 1:1:1 unit cube (edge 1, centered on origin) with 45-deg chamfered edges and
- * triangular corner bevels, outward CCW winding, per-vertex normals, face ids, and UVs.
+ * Watertight 1:1:1 unit cube (edge 1, centred on the origin) with rounded edges and corners, smooth
+ * normals, face ids and UVs. Each side is a grid: its middle cell is the flat face, the rest is the
+ * rounding up to the 45-degree line shared with the neighbouring side.
  */
-function buildBeveledCube() {
-  const b = BEVEL_SIZE
-  const inner = 0.5 - b
+function buildRoundedCube() {
+  const inner = 0.5 - BEVEL_SIZE
   const positions = /** @type {number[]} */ ([])
   const normals = /** @type {number[]} */ ([])
   const faces = /** @type {number[]} */ ([])
   const uvs = /** @type {number[]} */ ([])
 
-  /** @param {number[][]} pts @param {number[]} n @param {number} face @param {number[][]} uv */
-  function polygon(pts, n, face, uv) {
-    const [a, c, d] = pts
-    const e1 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]]
-    const e2 = [d[0] - a[0], d[1] - a[1], d[2] - a[2]]
-    const cross = [
-      e1[1] * e2[2] - e1[2] * e2[1],
-      e1[2] * e2[0] - e1[0] * e2[2],
-      e1[0] * e2[1] - e1[1] * e2[0],
-    ]
-    const flip = cross[0] * n[0] + cross[1] * n[1] + cross[2] * n[2] < 0
-    const order = pts.length === 4 ? [0, 1, 2, 0, 2, 3] : [0, 1, 2]
-    const tri = flip ? [...order].reverse() : order
-    for (const i of tri) {
-      positions.push(...pts[i])
-      normals.push(...n)
-      faces.push(face)
-      uvs.push(...uv[i])
-    }
-  }
+  // Grid lines, spaced so that the rounding is divided into equal angles.
+  const outer = Array.from({ length: BEVEL_SEGMENTS + 1 }, (_, i) => (
+    inner + BEVEL_SIZE * Math.tan((i / BEVEL_SEGMENTS) * Math.PI / 4)
+  ))
+  const lines = [...outer.map((v) => -v).reverse(), ...outer]
+  const clampInner = (/** @type {number} */ v) => Math.max(-inner, Math.min(inner, v))
+  const faceIds = [[LEFT, RIGHT], [BOTTOM, TOP], [BACK, FRONT]]
 
-  const faceIds = {
-    '2+': FRONT, '2-': BACK, '0+': RIGHT, '0-': LEFT, '1+': TOP, '1-': BOTTOM,
-  }
-  const signs = [-1, 1]
-
-  // Six inset faces.
   for (let axis = 0; axis < 3; axis += 1) {
-    for (const sign of signs) {
-      const u = (axis + 1) % 3
-      const v = (axis + 2) % 3
-      const pts = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([cu, cv]) => {
-        const p = [0, 0, 0]
-        p[axis] = sign * 0.5
-        p[u] = cu * inner
-        p[v] = cv * inner
-        return p
-      })
-      const n = [0, 0, 0]
-      n[axis] = sign
-      const uv = [[0, 0], [1, 0], [1, 1], [0, 1]]
-      polygon(pts, n, faceIds[`${axis}${sign > 0 ? '+' : '-'}`], uv)
-    }
-  }
-
-  // Twelve chamfer edge strips.
-  for (let i = 0; i < 3; i += 1) {
-    for (let j = i + 1; j < 3; j += 1) {
-      const k = 3 - i - j
-      for (const si of signs) {
-        for (const sj of signs) {
-          const mk = (/** @type {number} */ sk, /** @type {boolean} */ onI) => {
-            const p = [0, 0, 0]
-            p[i] = si * (onI ? 0.5 : inner)
-            p[j] = sj * (onI ? inner : 0.5)
-            p[k] = sk * inner
-            return p
-          }
-          const n = [0, 0, 0]
-          n[i] = si
-          n[j] = sj
-          const len = Math.hypot(n[0], n[1], n[2])
-          polygon(
-            [mk(-1, true), mk(1, true), mk(1, false), mk(-1, false)],
-            n.map((x) => x / len),
-            BEVEL,
-            [[0, 0], [0, 1], [1, 1], [1, 0]],
-          )
-        }
+    const u = (axis + 1) % 3
+    const v = (axis + 2) % 3
+    for (const sign of [-1, 1]) {
+      const vertex = (/** @type {number} */ a, /** @type {number} */ b) => {
+        const q = [0, 0, 0]
+        q[axis] = sign * 0.5
+        q[u] = lines[a]
+        q[v] = lines[b]
+        const core = q.map(clampInner)
+        const offset = q.map((value, k) => value - core[k])
+        const length = Math.hypot(...offset)
+        const normal = offset.map((value) => value / length)
+        return { position: core.map((value, k) => value + normal[k] * BEVEL_SIZE), normal, q }
       }
-    }
-  }
-
-  // Eight corner triangles.
-  for (const sx of signs) {
-    for (const sy of signs) {
-      for (const sz of signs) {
-        const n = [sx, sy, sz].map((x) => x / Math.sqrt(3))
-        polygon(
-          [
-            [sx * 0.5, sy * inner, sz * inner],
-            [sx * inner, sy * 0.5, sz * inner],
-            [sx * inner, sy * inner, sz * 0.5],
-          ],
-          n,
-          BEVEL,
-          [[0, 0], [1, 0], [0.5, 1]],
-        )
+      // Counter-clockwise from outside.
+      const corners = sign > 0 ? [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]] : [[0, 0], [1, 1], [1, 0], [0, 0], [0, 1], [1, 1]]
+      for (let a = 0; a < lines.length - 1; a += 1) {
+        for (let b = 0; b < lines.length - 1; b += 1) {
+          const flat = a === BEVEL_SEGMENTS && b === BEVEL_SEGMENTS
+          for (const [da, db] of corners) {
+            const { position, normal, q } = vertex(a + da, b + db)
+            positions.push(...position)
+            normals.push(...normal)
+            faces.push(flat ? faceIds[axis][sign > 0 ? 1 : 0] : BEVEL)
+            uvs.push((clampInner(q[u]) / inner + 1) / 2, (clampInner(q[v]) / inner + 1) / 2)
+          }
+        }
       }
     }
   }
@@ -158,21 +124,19 @@ const VERTEX = /* glsl */ `
   attribute vec2 aCenter;
   attribute float aPortrait;
   attribute float aAlpha;
-  attribute float aSeed;
   attribute float aSeal;
-  attribute float aDepthBias;
   attribute vec2 aTone;
   uniform float uSize;
   uniform float uLand;
   varying vec3 vN;
   varying vec3 vP;
+  varying vec3 vRel;
   varying float vFace;
   varying vec2 vUV;
   varying vec2 vCell;
   varying vec2 vLand;
   varying float vPortrait;
   varying float vAlpha;
-  varying float vSeed;
   varying vec2 vTone;
   varying float vFlatRest;
   varying float vSettledPortrait;
@@ -190,6 +154,15 @@ const VERTEX = /* glsl */ `
       }
     }
 
+    // Edge lengths of this instance. Closed tiles are flattened in depth, so normals need the
+    // inverse-transpose, and their side faces are dropped: the closed wall is strictly flat.
+    mat3 m3 = mat3(instanceMatrix);
+    vec3 edge2 = vec3(dot(m3[0], m3[0]), dot(m3[1], m3[1]), dot(m3[2], m3[2]));
+    if (aFace > 1.5 && aFace < 5.5 && edge2.z < edge2.y * ${((CLOSED_DEPTH * 1.01) ** 2).toFixed(8)}) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      return;
+    }
+
     vec3 localPos = position;
     if (aSeal > 0.001) {
       float bevelEdge = 0.5 - ${BEVEL_SIZE.toFixed(4)};
@@ -201,16 +174,14 @@ const VERTEX = /* glsl */ `
     }
 
     vec4 world = instanceMatrix * vec4(localPos, 1.0);
-    // Rigid rotation + uniform scale everywhere except settled flat portrait sealing (whose
-    // visible normal is strictly +Z, invariant to XY scaling).
-    mat3 m3 = mat3(instanceMatrix);
-    vN = normalize(m3 * normal);
+    vN = normalize(m3 * (normal / edge2));
     vP = world.xyz;
+    // Position on the cube, in cube edges: places the panels near the cube, so flat faces get gradients.
+    vRel = m3 * localPos / sqrt(edge2.x);
     vFace = aFace;
     vUV = aUV;
     vPortrait = aPortrait;
     vAlpha = aAlpha;
-    vSeed = aSeed;
     vTone = aTone;
 
     vec3 frontN = normalize(m3 * vec3(0.0, 0.0, 1.0));
@@ -227,12 +198,7 @@ const VERTEX = /* glsl */ `
     vec2 landed = (vLand - aCenter) / uSize + 0.5;
     vCell = abs(aFace - uLand) < 0.5 ? landed : front;
 
-    vec4 clipPos = projectionMatrix * viewMatrix * world;
-    if (aDepthBias > 0.001) {
-      vec4 biasedClip = projectionMatrix * viewMatrix * vec4(world.xy, world.z + aDepthBias * uSize, 1.0);
-      clipPos.z = biasedClip.z * (clipPos.w / biasedClip.w);
-    }
-    gl_Position = clipPos;
+    gl_Position = projectionMatrix * viewMatrix * world;
   }
 `
 
@@ -243,12 +209,9 @@ const FRAGMENT = /* glsl */ `
   uniform vec3 uAir;
   uniform vec2 uWall;
   uniform vec3 uHead;
-  uniform vec3 uSide;
-  uniform vec3 uTop;
-  uniform vec3 uBottom;
-  uniform vec3 uRim;
-  uniform vec3 uSpec;
-  uniform vec3 uLightDir;
+  uniform vec3 uSeam;
+  uniform vec3 uTint;
+  uniform vec3 uKeyDir;
   uniform sampler2D uPortrait;
   uniform vec4 uRect;
   uniform float uHasPortrait;
@@ -256,42 +219,93 @@ const FRAGMENT = /* glsl */ `
   uniform float uLand;
   varying vec3 vN;
   varying vec3 vP;
+  varying vec3 vRel;
   varying float vFace;
   varying vec2 vUV;
   varying vec2 vCell;
   varying vec2 vLand;
   varying float vPortrait;
   varying float vAlpha;
-  varying float vSeed;
   varying vec2 vTone;
   varying float vFlatRest;
   varying float vSettledPortrait;
 
-  // Matches CSS .about-scene__environment 1:1 (radial farthest-corner + top/bottom edge fade).
+  // Matches CSS --studio-field 1:1 (radial farthest-corner + eased top/bottom fade). Centred, so the
+  // copy side and the portrait side stand on the same floor.
   vec3 studio(vec2 p) {
-    vec2 c = uWall * vec2(0.54, 0.48);
+    vec2 c = uWall * vec2(0.5, 0.46);
     vec2 r = max(c, uWall - c) * 1.41421356;
     float t = length((p - c) / r);
-    vec3 mid = mix(uBase, uAir, 0.38);
-    vec3 col = mix(uAir, mid, clamp(t / 0.27, 0.0, 1.0));
-    col = mix(col, uBase, clamp((t - 0.27) / 0.25, 0.0, 1.0));
-    col = mix(col, uGround, clamp((t - 0.52) / 0.32, 0.0, 1.0));
+    vec3 col = mix(mix(uBase, uAir, 0.55), mix(uBase, uAir, 0.38), clamp(t / 0.22, 0.0, 1.0));
+    col = mix(col, mix(uBase, uAir, 0.16), clamp((t - 0.22) / 0.22, 0.0, 1.0));
+    col = mix(col, mix(uGround, uBase, 0.85), clamp((t - 0.44) / 0.22, 0.0, 1.0));
+    col = mix(col, uGround, clamp((t - 0.66) / 0.34, 0.0, 1.0));
     float ny = clamp(p.y / max(uWall.y, 1.0), 0.0, 1.0);
-    float topFade = 1.0 - clamp(ny / 0.22, 0.0, 1.0);
-    float botFade = clamp((ny - 0.78) / 0.22, 0.0, 1.0);
-    return mix(col, uGround, max(topFade, botFade));
+    float e = min(ny, 1.0 - ny);
+    float fade = mix(1.0, 0.62, clamp(e / 0.07, 0.0, 1.0));
+    fade = mix(fade, 0.2, clamp((e - 0.07) / 0.09, 0.0, 1.0));
+    fade = mix(fade, 0.0, clamp((e - 0.16) / 0.12, 0.0, 1.0));
+    return mix(col, uGround, fade);
   }
 
-  float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-  float noise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(
-      mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
-      mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x),
-      f.y
+  // Soft panel light seen in direction d. Roughness widens its edge.
+  float panel(vec3 r, vec3 d, float sharp) {
+    return exp(sharp * (dot(r, d) - 1.0));
+  }
+
+  // Soft-edged strip light: position x along the strip's width.
+  float strip(float x, float centre, float width) {
+    float d = (x - centre) / width;
+    return exp(-d * d * d * d);
+  }
+
+  // Metallic obsidian (metal/rough workflow, Schlick Fresnel, GGX key) in a studio, graded by uTint.
+  vec3 obsidian(vec3 N, vec3 V) {
+    const vec3 base = vec3(${OBSIDIAN.base.join(', ')});
+    const float metal = ${OBSIDIAN.metalness.toFixed(2)};
+    const float a = ${(OBSIDIAN.roughness ** 2).toFixed(4)};
+    float nv = max(dot(N, V), 0.02);
+    vec3 f0 = mix(vec3(0.04), base, metal);
+    vec3 F = f0 + (1.0 - f0) * pow(1.0 - nv, 5.0) * (1.0 - ${OBSIDIAN.roughness.toFixed(2)});
+
+    // What the surface reflects. Three gradings of one light, from grey to accent: graphite on the tops,
+    // a pale tint on the edges, the full accent on the sides.
+    vec3 accent = pow(uTint, vec3(2.6));
+    vec3 graphite = mix(vec3(1.0), accent, 0.55);
+    vec3 pale = mix(vec3(1.0), accent, 0.5);
+    vec3 r = normalize(reflect(-V, N) * 1.5 + vRel);
+    // Overhead panel.
+    vec3 env = graphite * (${OBSIDIAN.ambient.toFixed(2)} + 4.0 * panel(r, vec3(0.265, 0.927, -0.265), 6.0));
+    // Side panel, high on the right: the side faces run from pale at the top to deep accent below.
+    env += mix(accent, pale, 0.3) * 10.0 * panel(r, vec3(0.66, 0.56, -0.50), 7.0);
+    env += accent * 1.4 * panel(r, vec3(0.80, -0.30, -0.52), 3.0);
+    // Strip lights: one soft-edged diagonal sheen across each visible face, as on polished stone.
+    env += graphite * 2.6 * smoothstep(0.45, 0.85, r.y) * strip(dot(r, vec3(0.66, 0.0, -0.75)), 0.02, 0.10);
+    env += mix(accent, pale, 0.5) * 4.5 * smoothstep(0.35, 0.70, r.x) * strip(dot(r, vec3(0.0, 0.83, 0.56)), -0.22, 0.09);
+    env += accent * 0.55 * smoothstep(0.45, 0.85, -r.y) * strip(dot(r, vec3(0.86, 0.0, 0.51)), 0.02, 0.13);
+    // Lamps that catch the rounded edges at rest: front-top, front-right, top-right, front-left,
+    // front-bottom, and the front corner where the first three meet.
+    env += pale * (
+      34.0 * panel(r, vec3(-0.478, 0.114, 0.871), 11.0)
+      + 44.0 * panel(r, vec3(0.720, -0.643, 0.261), 12.0)
+      + 50.0 * panel(r, vec3(0.708, 0.699, 0.107), 13.0)
+      + 6.0 * panel(r, vec3(-0.727, -0.405, -0.555), 9.0)
+      + 6.0 * panel(r, vec3(-0.120, -0.800, -0.590), 9.0)
+      + 22.0 * panel(r, vec3(0.501, 0.091, 0.861), 14.0)
     );
+    // Floor light, strongest along the lower front edge, so each cube is closed at the bottom.
+    env += accent * 1.0 * panel(r, vec3(-0.226, -0.973, 0.048), 20.0);
+
+    // Direct key.
+    float nl = max(dot(N, uKeyDir), 0.0);
+    float nh = max(dot(N, normalize(uKeyDir + V)), 0.0);
+    float d = nh * nh * (a * a - 1.0) + 1.0;
+    float ggx = a * a / (3.14159 * d * d);
+    vec3 col = F * env + graphite * nl * (base * (1.0 - metal) * 3.0 + F * ggx * 0.5);
+
+    // Highlights roll off well below white without losing their hue; then linear to sRGB.
+    col /= 1.0 + max(col.r, max(col.g, col.b)) / 0.38;
+    return pow(col, vec3(1.0 / 2.2));
   }
 
   void main() {
@@ -300,92 +314,47 @@ const FRAGMENT = /* glsl */ `
     bool isLand = abs(vFace - uLand) < 0.5;
     bool facing = vFace < 0.5 || isLand;
 
-    vec3 V = normalize(cameraPosition - vP);
-    vec3 L = normalize(uLightDir);
-    float rest = facing ? smoothstep(0.9965, 1.0, abs(N.z)) : 0.0;
+    bool isBevel = vFace > 5.5;
+    float key = max(dot(N, uKeyDir), 0.0);
 
-    // Albedo per face: deep matte obsidian Front, dark charcoal Top, low-key metallic Side/Bevel.
+    // Closed wall: matte front with a dark seam. A closed, camera-facing tile is neutral exposure.
     float g = clamp(vCell.x * 0.412 + vCell.y * 0.588, 0.0, 1.0);
     vec3 metal = mix(mix(uHead, uBase, clamp(g / 0.58, 0.0, 1.0)), uGround, clamp((g - 0.58) / 0.42, 0.0, 1.0));
-    vec3 albedo = metal;
-    bool portrait = false;
-    bool isSide = vFace > 1.5 && vFace < 3.5;
-    bool isTop = vFace > 3.5 && vFace < 4.5;
-    bool isBevel = vFace > 5.5;
+    float shade = mix((0.5 + 0.85 * key) / (0.5 + 0.85 * uKeyDir.z), 1.0,
+      facing ? smoothstep(0.9965, 1.0, abs(N.z)) : 0.0);
 
     vec3 portraitAlbedo = metal;
     if ((isLand || isBevel) && vPortrait > 0.5 && uHasPortrait > 0.5) {
       vec2 uvp = (vLand - uRect.xy) / uRect.zw;
       vec4 tex = texture2D(uPortrait, vec2(uvp.x, 1.0 - uvp.y));
       float inside = step(0.0, uvp.x) * step(uvp.x, 1.0) * step(0.0, uvp.y) * step(uvp.y, 1.0);
-      float feather = 1.0 - clamp((uvp.y - uFeather) / (1.0 - uFeather), 0.0, 1.0);
+      // Same eased curve as --portrait-fade in about-scene.css.
+      float feather = 1.0 - smoothstep(uFeather, 1.0, uvp.y);
       float mask = feather * inside;
       portraitAlbedo = studio(vLand) * (1.0 - tex.a * mask) + tex.rgb * mask;
     }
 
-    if (facing) {
-      if (isLand && vPortrait > 0.5 && uHasPortrait > 0.5) {
-        albedo = portraitAlbedo;
-        portrait = true;
-      }
-    } else if (isSide) {
-      albedo = mix(uSide * 1.14, uSide * 0.9, vUV.x);
-    } else if (isTop) {
-      albedo = mix(uTop * 1.08, uTop * 0.9, vUV.y);
-    } else if (vFace < 5.5) {
-      albedo = uBottom;
+    vec3 col;
+    if (isLand && vPortrait > 0.5 && uHasPortrait > 0.5) {
+      col = portraitAlbedo * mix(1.0, shade, 0.16);
     } else {
-      // Closed wall bevel stays dark obsidian/slate; active/resting bevel picks up crisp metallic catchlight.
-      vec3 restBevel = mix(uHead, uTop, 0.45);
-      vec3 litBevel = mix(uSide, uSpec, 0.32);
-      albedo = mix(litBevel, restBevel, vFlatRest);
-    }
+      vec3 closed = (isBevel ? uSeam : metal) * shade;
 
-    // Directional key + balanced fill so matte obsidian Front stays deep while Top/Side/Bevels catch crisp light.
-    float ndl = max(dot(N, L), 0.0);
-    float lit = 0.64 + 0.66 * ndl;
-    float litRest = 0.64 + 0.66 * max(L.z, 0.0);
-    float shade = mix(lit / litRest, 1.0, rest);
-    if (portrait) shade = mix(1.0, shade, 0.16);
-    vec3 col = albedo * shade;
-
-    // Subtle inner-edge AO on non-portrait flat faces.
-    if (!portrait && vFace < 5.5) {
-      float edge = min(min(vUV.x, 1.0 - vUV.x), min(vUV.y, 1.0 - vUV.y));
-      col *= mix(0.8, 1.0, smoothstep(0.0, mix(0.12, 0.04, rest), edge));
-    }
-
-    // Brushed-metallic catchlight and crisp bevel specular on active/resting cubes only.
-    if (!portrait) {
-      float activeK = 1.0 - vFlatRest;
-      vec2 gs = facing ? vec2(360.0) : vec2(520.0, 9.0);
-      float gr = noise(vUV * gs + vSeed * 40.0);
-      col *= 1.0 + (gr - 0.5) * 0.06 * activeK;
-
-      vec3 H = normalize(L + V);
-      float specExp = isBevel ? 20.0 : 34.0;
-      float spec = pow(max(dot(N, H), 0.0), specExp);
-      float fres = pow(1.0 - max(dot(N, V), 0.0), 2.6);
-      vec3 R = reflect(-V, N);
-      vec3 env = mix(uGround, uSpec, smoothstep(-0.3, 0.9, R.y));
-
-      float specWeight = isBevel ? 0.48 : (isSide ? 0.42 : (isTop ? 0.22 : 0.06));
-      float rimWeight = isBevel ? 0.42 : (isSide ? 0.55 : (isTop ? 0.26 : 0.10));
-      float envWeight = isSide ? 0.16 : (facing ? 0.02 : 0.08);
-
-      col += activeK * (
-        uSpec * spec * specWeight * (0.55 + 0.45 * gr) +
-        env * envWeight * (0.5 + fres) +
-        uRim * fres * rimWeight
-      );
-
-      if (isBevel) {
-        col += activeK * uSpec * 0.14 * (0.4 + 0.6 * ndl);
-        col = mix(col, portraitAlbedo, vSettledPortrait);
+      vec3 solid = obsidian(N, normalize(cameraPosition - vP));
+      if (!isBevel) {
+        float border = min(min(vUV.x, 1.0 - vUV.x), min(vUV.y, 1.0 - vUV.y));
+        closed *= mix(0.8, 1.0, smoothstep(0.0, 0.04, border));
       }
+      // Every face turns solid as soon as the cube turns; a flat front also while it travels to its slot.
+      col = mix(closed, solid, facing ? max(vTone.y, 1.0 - vFlatRest) : 1.0 - vFlatRest);
+      if (isBevel) col = mix(col, portraitAlbedo, vSettledPortrait);
     }
 
-    gl_FragColor = vec4(col * vTone.x * vAlpha, vAlpha);
+    // One value per cube: the whole object steps back behind copy, never part of a face.
+    col *= vTone.x;
+    // Sub-step noise: such dark gradients would band visibly in 8 bits.
+    col += (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0;
+    gl_FragColor = vec4(col * vAlpha, vAlpha);
   }
 `
 
@@ -456,7 +425,7 @@ export class CubeWallGL {
     this.renderer.autoClear = false
     this.scene = new Scene()
     this.camera = new PerspectiveCamera()
-    this.geometry = buildBeveledCube()
+    this.geometry = buildRoundedCube()
 
     this.uniforms = {
       uBase: { value: new Vector3() },
@@ -464,13 +433,9 @@ export class CubeWallGL {
       uAir: { value: new Vector3() },
       uWall: { value: new Vector2(1, 1) },
       uHead: { value: new Vector3() },
-      uSide: { value: new Vector3() },
-      uTop: { value: new Vector3() },
-      uBottom: { value: new Vector3() },
-      uRim: { value: new Vector3() },
-      uSpec: { value: new Vector3() },
-      // Key light from upper-right to illuminate top, right faces, and bevel ridges crisply.
-      uLightDir: { value: new Vector3(0.55, 0.62, 0.56).normalize() },
+      uSeam: { value: new Vector3() },
+      uTint: { value: new Vector3(1, 1, 1) },
+      uKeyDir: { value: new Vector3(...KEY_DIRECTION).normalize() },
       uPortrait: { value: null },
       uRect: { value: new Vector4() },
       uHasPortrait: { value: 0 },
@@ -489,11 +454,9 @@ export class CubeWallGL {
     this.texture = /** @type {Texture | null} */ (null)
     this.cubeAlphaAttr = /** @type {InstancedBufferAttribute | null} */ (null)
     this.cubeSealAttr = /** @type {InstancedBufferAttribute | null} */ (null)
-    this.cubeDepthBiasAttr = /** @type {InstancedBufferAttribute | null} */ (null)
     this.cubeToneAttr = /** @type {InstancedBufferAttribute | null} */ (null)
     this.cubePortraitAttr = /** @type {InstancedBufferAttribute | null} */ (null)
     this.cubeCenterAttr = /** @type {InstancedBufferAttribute | null} */ (null)
-    this.cubeSeedAttr = /** @type {InstancedBufferAttribute | null} */ (null)
 
     this.visible = true
     this.dirty = true
@@ -502,7 +465,6 @@ export class CubeWallGL {
     this.matrixDirty = false
     this.cubeAlphaDirty = false
     this.cubeSealDirty = false
-    this.cubeDepthBiasDirty = false
     this.cubeToneDirty = false
     this.portraitFade = 1
 
@@ -516,14 +478,14 @@ export class CubeWallGL {
     this.count = 0
     this.visibleCubeCount = 0
 
+    /** Wall cell -> instance. Resting cubes come first so dissolving tiles blend over them. */
+    this.instanceOf = new Int32Array(0)
     this.center = new Float32Array(0)
     this.centerX = new Float32Array(0)
     this.centerY = new Float32Array(0)
-    this.seed = new Float32Array(0)
     this.alpha = new Float32Array(0)
     this.rawAlpha = new Float32Array(0)
     this.sealAmount = new Float32Array(0)
-    this.depthBias = new Float32Array(0)
     this.holdPortrait = new Uint8Array(0)
     this.tone = new Float32Array(0)
     this.portraitFlag = new Float32Array(0)
@@ -545,7 +507,10 @@ export class CubeWallGL {
     this._tHeading = new Vector3()
     this._tGlint = new Vector3()
     this._tAccent = new Vector3()
+    this._tTint = new Vector3()
+    this._tWhite = new Vector3(1, 1, 1)
     this._tMixA = new Vector3()
+    this._tMixB = new Vector3()
 
     this.coarseMedia = typeof window !== 'undefined' && window.matchMedia
       ? window.matchMedia('(pointer: coarse)')
@@ -557,10 +522,8 @@ export class CubeWallGL {
       this.matrixDirty = true
       this.cubeAlphaDirty = true
       this.cubeSealDirty = true
-      this.cubeDepthBiasDirty = true
       this.cubeToneDirty = true
       if (this.cubeCenterAttr) this.cubeCenterAttr.needsUpdate = true
-      if (this.cubeSeedAttr) this.cubeSeedAttr.needsUpdate = true
       if (this.cubePortraitAttr) this.cubePortraitAttr.needsUpdate = true
       if (this.texture) this.texture.needsUpdate = true
       this.refreshTheme()
@@ -641,6 +604,7 @@ export class CubeWallGL {
     token('--text-heading', this._tHeading)
     token('--mosaic-glint', this._tGlint)
     token('--accent-hover', this._tAccent)
+    token('--accent', this._tTint)
     probe.remove()
 
     let changed = false
@@ -650,22 +614,14 @@ export class CubeWallGL {
     changed = assignVec3(this.uniforms.uGround.value, this._tGround) || changed
     changed = assignVec3(this.uniforms.uAir.value, this._tAir) || changed
 
-    // Brighter theme-tinted metallic right & left faces.
-    this._tMixA.copy(this._tBase).lerp(this._tHeading, 0.34).lerp(this._tGlint, 0.32)
-    changed = assignVec3(this.uniforms.uSide.value, this._tMixA) || changed
+    // Seams of the closed wall.
+    this._tMixA.copy(this._tBase).lerp(this._tHeading, 0.062).lerp(this._tGlint, 0.036).lerp(this._tAccent, 0.04)
+    changed = assignVec3(this.uniforms.uSeam.value, this._tMixA) || changed
 
-    // Medium-dark charcoal top face (clearly lighter than obsidian front, darker than right catchlight).
-    this._tMixA.copy(this._tBase).lerp(this._tHeading, 0.19).lerp(this._tGlint, 0.08)
-    changed = assignVec3(this.uniforms.uTop.value, this._tMixA) || changed
-
-    this._tMixA.copy(this._tBase).lerp(this._tGround, 0.5)
-    changed = assignVec3(this.uniforms.uBottom.value, this._tMixA) || changed
-
-    this._tMixA.copy(this._tAccent).lerp(this._tHeading, 0.25)
-    changed = assignVec3(this.uniforms.uRim.value, this._tMixA) || changed
-
-    this._tMixA.copy(this._tHeading).lerp(this._tGlint, 0.3)
-    changed = assignVec3(this.uniforms.uSpec.value, this._tMixA) || changed
+    this._tMixA.copy(this._tTint).divideScalar(Math.max(this._tTint.x, this._tTint.y, this._tTint.z, 0.001))
+    const lowest = Math.min(this._tMixA.x, this._tMixA.y, this._tMixA.z)
+    if (lowest < TINT_FLOOR) this._tMixA.lerp(this._tWhite, 1 - (1 - TINT_FLOOR) / (1 - lowest))
+    changed = assignVec3(this.uniforms.uTint.value, this._tMixA) || changed
 
     if (changed) this.dirty = true
     return changed
@@ -675,7 +631,7 @@ export class CubeWallGL {
    * @param {{ columns: number, rows: number, size: number, pitch: number, left?: number, top: number, width: number, height: number, gap: number, desktop?: boolean }} layout
    */
   setLayout(layout) {
-    const { columns, rows, size, pitch, left = 0, top, width, height, gap, desktop = true } = layout
+    const { columns, rows, size, width, height, gap, desktop = true } = layout
     this.layout = layout
     this.size = size
     this.gap = gap
@@ -683,7 +639,7 @@ export class CubeWallGL {
 
     const isTouchOrMobile = !desktop || Boolean(this.coarseMedia?.matches)
     const maxDpr = isTouchOrMobile ? 1.5 : 2
-    const dpr = Math.min(window.devicePixelRatio || 1, maxDpr)
+    const dpr = Math.min(Math.max(window.devicePixelRatio || 1, isTouchOrMobile ? 1 : MIN_DESKTOP_DPR), maxDpr)
     const dprChanged = dpr !== this.dpr
     if (dprChanged) {
       this.dpr = dpr
@@ -699,9 +655,8 @@ export class CubeWallGL {
       this.isCanvasClear = true
     }
 
-    // Strict head-on camera centered on the wall: z = 0 maps 1:1 to CSS pixels, and every
-    // top/side/bottom face is back-face culled at progress = 0 with zero exposed seams.
-    const d = Math.max(5200, width * 4)
+    // Strict head-on camera centered on the wall: z = 0 maps 1:1 to CSS pixels.
+    const d = cameraDistance(height)
     const cameraX = width * 0.5
     const cameraY = height * 0.5
     const near = d * 0.2
@@ -732,14 +687,13 @@ export class CubeWallGL {
       }
 
       this.count = count
+      this.instanceOf = Int32Array.from({ length: count }, (_, index) => index)
       this.center = new Float32Array(count * 2)
       this.centerX = new Float32Array(count)
       this.centerY = new Float32Array(count)
-      this.seed = new Float32Array(count)
       this.alpha = new Float32Array(count).fill(1)
       this.rawAlpha = new Float32Array(count).fill(1)
       this.sealAmount = new Float32Array(count)
-      this.depthBias = new Float32Array(count)
       this.holdPortrait = new Uint8Array(count)
       this.tone = new Float32Array(count * 2)
       for (let i = 0; i < count; i += 1) this.tone[i * 2] = 1
@@ -750,18 +704,14 @@ export class CubeWallGL {
       mesh.frustumCulled = false
 
       this.cubeCenterAttr = new InstancedBufferAttribute(this.center, 2)
-      this.cubeSeedAttr = new InstancedBufferAttribute(this.seed, 1)
       this.cubeAlphaAttr = new InstancedBufferAttribute(this.alpha, 1)
       this.cubeSealAttr = new InstancedBufferAttribute(this.sealAmount, 1)
-      this.cubeDepthBiasAttr = new InstancedBufferAttribute(this.depthBias, 1)
       this.cubeToneAttr = new InstancedBufferAttribute(this.tone, 2)
       this.cubePortraitAttr = new InstancedBufferAttribute(this.portraitFlag, 1)
 
       mesh.geometry.setAttribute('aCenter', this.cubeCenterAttr)
-      mesh.geometry.setAttribute('aSeed', this.cubeSeedAttr)
       mesh.geometry.setAttribute('aAlpha', this.cubeAlphaAttr)
       mesh.geometry.setAttribute('aSeal', this.cubeSealAttr)
-      mesh.geometry.setAttribute('aDepthBias', this.cubeDepthBiasAttr)
       mesh.geometry.setAttribute('aTone', this.cubeToneAttr)
       mesh.geometry.setAttribute('aPortrait', this.cubePortraitAttr)
 
@@ -771,7 +721,6 @@ export class CubeWallGL {
       this.alpha.fill(1)
       this.rawAlpha.fill(1)
       this.sealAmount.fill(0)
-      this.depthBias.fill(0)
       this.holdPortrait.fill(0)
       for (let i = 0; i < count; i += 1) {
         this.tone[i * 2] = 1
@@ -780,30 +729,55 @@ export class CubeWallGL {
       this.state.fill(Number.NaN)
       if (this.cubeAlphaAttr) this.cubeAlphaAttr.needsUpdate = true
       if (this.cubeSealAttr) this.cubeSealAttr.needsUpdate = true
-      if (this.cubeDepthBiasAttr) this.cubeDepthBiasAttr.needsUpdate = true
       if (this.cubeToneAttr) this.cubeToneAttr.needsUpdate = true
     }
 
-    const halfSize = size / 2
-    for (let index = 0; index < count; index += 1) {
-      const column = index % columns
-      const row = Math.floor(index / columns)
-      const cx = left + column * pitch + halfSize
-      const cy = top + row * pitch + halfSize
+    this.placeCells()
+
+    this.visibleCubeCount = count
+    this.applyPortraitFlags()
+    for (let cell = 0; cell < count; cell += 1) this.closeCube(cell)
+    this.dirty = true
+  }
+
+  /** Write each cell's centre to the instance that draws it. */
+  placeCells() {
+    const { columns, pitch, left = 0, top } = this.layout
+    for (let cell = 0; cell < this.count; cell += 1) {
+      const index = this.instanceOf[cell]
+      const cx = left + (cell % columns) * pitch + this.size / 2
+      const cy = top + Math.floor(cell / columns) * pitch + this.size / 2
       this.centerX[index] = cx
       this.centerY[index] = cy
       this.center[index * 2] = cx
       this.center[index * 2 + 1] = cy
-      if (!reuseBuffers) {
-        this.seed[index] = Math.abs(Math.sin(index * 12.9898 + 78.233) * 43758.5453) % 1
-      }
     }
     if (this.cubeCenterAttr) this.cubeCenterAttr.needsUpdate = true
+  }
 
-    this.visibleCubeCount = count
+  /**
+   * Draw the kept cells before all others. The caller must rewrite every cube afterwards.
+   * @param {Uint8Array} keep one flag per wall cell
+   */
+  setDrawFirst(keep) {
+    if (!this.mesh || keep.length !== this.count) return
+    let next = 0
+    for (let cell = 0; cell < this.count; cell += 1) if (keep[cell]) this.instanceOf[cell] = next++
+    for (let cell = 0; cell < this.count; cell += 1) if (!keep[cell]) this.instanceOf[cell] = next++
+    this.placeCells()
+    this.holdPortrait.fill(0)
+    this.state.fill(Number.NaN)
     this.applyPortraitFlags()
-    for (let index = 0; index < count; index += 1) this.setCube(index, 0, 0, 1)
-    this.dirty = true
+  }
+
+  /** Flat closed tile, flush with the wall plane. @param {number} cell */
+  closeCube(cell) {
+    this.setCube(cell, 0, 0, 1, 0, 0, 0, 0, 1, 0, false, 0, 0, 0, 1, 0, 0, CLOSED_DEPTH)
+  }
+
+  /** Flat turned tile: a sealed piece of the portrait, or gone elsewhere. @param {number} cell */
+  landCube(cell) {
+    this.setCube(cell, END_YAW, 0, 0, 0, 0, 0, 0, 1, 0, true, 1, 0, 0, 1, 0, 0, CLOSED_DEPTH)
   }
 
   /**
@@ -910,10 +884,10 @@ export class CubeWallGL {
         array.fill(0, o, o + 16)
         array[o] = -scaleXY
         array[o + 5] = scaleXY
-        array[o + 10] = -size
+        array[o + 10] = -size * CLOSED_DEPTH
         array[o + 12] = this.centerX[index]
         array[o + 13] = this.height - this.centerY[index]
-        array[o + 14] = -size / 2
+        array[o + 14] = -size * CLOSED_DEPTH / 2
         array[o + 15] = 1
         this.matrixDirty = true
       }
@@ -924,15 +898,18 @@ export class CubeWallGL {
   /**
    * Place one 1:1:1 cube with zero per-frame allocations.
    *
-   * @param {number} index @param {number} yaw @param {number} lift
+   * @param {number} cell @param {number} yaw @param {number} lift
    * @param {number} alpha cube opacity
    * @param {number} [pitch] @param {number} [roll]
    * @param {number} [tiltY] @param {number} [tiltX] @param {number} [tone]
    * @param {number} [rest] @param {boolean} [holdPortrait] @param {number} [seal]
    * @param {number} [offsetX] @param {number} [offsetY] @param {number} [scaleMul]
+   * @param {number} [shearX] @param {number} [shearY] world x/y shift per unit of depth
+   * @param {number} [depth] thickness as a share of the edge; the unlifted front face stays at z = 0
    */
-  setCube(index, yaw, lift, alpha, pitch = 0, roll = 0, tiltY = 0, tiltX = 0, tone = 1, rest = 0, holdPortrait = false, seal = 0, offsetX = 0, offsetY = 0, scaleMul = 1) {
+  setCube(cell, yaw, lift, alpha, pitch = 0, roll = 0, tiltY = 0, tiltX = 0, tone = 1, rest = 0, holdPortrait = false, seal = 0, offsetX = 0, offsetY = 0, scaleMul = 1, shearX = 0, shearY = 0, depth = CLOSED_DEPTH) {
     if (!this.mesh) return
+    const index = this.instanceOf[cell]
     this.rawAlpha[index] = alpha
     this.holdPortrait[index] = holdPortrait ? 1 : 0
     const isPortraitCube = this.portraitFlag[index] > 0.5
@@ -955,6 +932,9 @@ export class CubeWallGL {
       state[sIdx + 9] === offsetX &&
       state[sIdx + 10] === offsetY &&
       state[sIdx + 11] === scaleMul &&
+      state[sIdx + 12] === shearX &&
+      state[sIdx + 13] === shearY &&
+      state[sIdx + 14] === depth &&
       !(effectiveAlpha > 0.004 && this.mesh.instanceMatrix.array[index * 16 + 5] === 0)
     ) {
       return
@@ -971,18 +951,13 @@ export class CubeWallGL {
     state[sIdx + 9] = offsetX
     state[sIdx + 10] = offsetY
     state[sIdx + 11] = scaleMul
+    state[sIdx + 12] = shearX
+    state[sIdx + 13] = shearY
+    state[sIdx + 14] = depth
 
     if (this.sealAmount[index] !== effectiveSeal) {
       this.sealAmount[index] = effectiveSeal
       this.cubeSealDirty = true
-    }
-
-    const nextBias = (lift > 0 || pitch !== 0 || roll !== 0) && effectiveAlpha > 0.004
-      ? Math.min(1, Math.max(lift / (0.04 * this.size), Math.abs(pitch) / 4)) * 0.95
-      : 0
-    if (this.depthBias[index] !== nextBias) {
-      this.depthBias[index] = nextBias
-      this.cubeDepthBiasDirty = true
     }
 
     if (this.tone[index * 2] !== tone || this.tone[index * 2 + 1] !== rest) {
@@ -1002,11 +977,11 @@ export class CubeWallGL {
       const scaleXY = size + (this.gap + 0.6) * effectiveSeal
       const cx = this.centerX[index] + offsetX
       const cy = this.height - (this.centerY[index] + offsetY)
-      const cz = lift - size / 2
+      const cz = lift - size * depth / 2
 
       if (!tilted && pitch === 0 && roll === 0 && offsetX === 0 && offsetY === 0 && scaleMul === 1 && (yaw === 0 || yaw === END_YAW)) {
         const sx = yaw === 0 ? scaleXY : -scaleXY
-        const sz = yaw === 0 ? size : -size
+        const sz = (yaw === 0 ? size : -size) * depth
         array.fill(0, o, o + 16)
         array[o] = sx
         array[o + 5] = scaleXY
@@ -1024,9 +999,15 @@ export class CubeWallGL {
           this._quat.premultiply(this._restQuat)
         }
         this._pos.set(cx, cy, cz)
-        this._scale.set(scaleXY * scaleMul, scaleXY * scaleMul, size * scaleMul)
+        this._scale.set(scaleXY * scaleMul, scaleXY * scaleMul, size * scaleMul * depth)
         this._mat.compose(this._pos, this._quat, this._scale)
         this._mat.toArray(array, o)
+        if (shearX !== 0 || shearY !== 0) {
+          for (let column = o; column < o + 12; column += 4) {
+            array[column] += shearX * array[column + 2]
+            array[column + 1] += shearY * array[column + 2]
+          }
+        }
       }
     }
 
@@ -1069,10 +1050,6 @@ export class CubeWallGL {
       this.cubeSealAttr.needsUpdate = true
       this.cubeSealDirty = false
     }
-    if (this.cubeDepthBiasDirty && this.cubeDepthBiasAttr) {
-      this.cubeDepthBiasAttr.needsUpdate = true
-      this.cubeDepthBiasDirty = false
-    }
     if (this.cubeToneDirty && this.cubeToneAttr) {
       this.cubeToneAttr.needsUpdate = true
       this.cubeToneDirty = false
@@ -1100,11 +1077,9 @@ export class CubeWallGL {
     this.mesh = null
     this.cubeAlphaAttr = null
     this.cubeSealAttr = null
-    this.cubeDepthBiasAttr = null
     this.cubeToneAttr = null
     this.cubePortraitAttr = null
     this.cubeCenterAttr = null
-    this.cubeSeedAttr = null
     this.geometry.dispose()
     this.material.dispose()
     this.uniforms.uPortrait.value = null

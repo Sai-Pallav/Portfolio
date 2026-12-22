@@ -26,6 +26,11 @@ function getAbsoluteTop(el) {
   return el.getBoundingClientRect().top + window.scrollY
 }
 
+/** Where the browser would stop for this element: its top, adjusted by its scroll margin. */
+function getScrollTarget(el) {
+  return getAbsoluteTop(el) - (parseFloat(getComputedStyle(el).scrollMarginTop) || 0)
+}
+
 function getCurrentSectionIndex(sectionIds) {
   const center = window.scrollY + window.innerHeight / 2
   let best = 0
@@ -39,7 +44,7 @@ function getCurrentSectionIndex(sectionIds) {
 function jumpTo(target, targetTop) {
   const lenis = getLenisInstance()
   if (lenis) lenis.scrollTo(targetTop ?? target, { immediate: true })
-  else window.scrollTo({ top: targetTop ?? getAbsoluteTop(target), behavior: 'auto' })
+  else window.scrollTo({ top: targetTop ?? getScrollTarget(target), behavior: 'auto' })
 }
 
 /** @param {readonly import('@/data/navigation').SectionId[]} sectionIds */
@@ -109,7 +114,7 @@ export function useCinematicNav(sectionIds = SECTION_IDS) {
       return
     }
 
-    const targetScrollY = getAbsoluteTop(target)
+    const targetScrollY = getScrollTarget(target)
     const exitY = targetScrollY > window.scrollY ? -SLIDE_OFFSET : SLIDE_OFFSET
     const { opacity, filter, transform, willChange } = mainEl.style
     const tx = {

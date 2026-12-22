@@ -1,40 +1,41 @@
 // Pure motion model for one cube of the About wall. Every output is a deterministic function
 // of normalized turn time `t` (0 -> 1), so scrubbing forward or backward is strictly reversible.
 //
-// Two monotonic trajectories:
-//   1. Normal / portrait cubes (`isRestingCube = false`):
-//      - Smooth +Z lift-out capped at 24% of cubeSize (clears neighbors without perspective bloat)
-//      - Single monotonic 0 -> -180 deg Y-turn in Euler 'ZXY' order with restrained forward
-//        X-pitch (0 -> +28 deg -> 0) and zero Z-roll wobble
-//      - Retracts flush back to z = 0; non-portrait cubes dissolve, portrait cubes seal seams
-//   2. Resting diagonal cubes (`isRestingCube = true`):
-//      - Single continuous quintic curve directly from closed wall (0, 0, 0) @ z = 0 into their
-//        anchored 3-face resting pose with zero inward dip or pop-back-out bounce.
+// A closed tile is a CLOSED_DEPTH thick slab whose front face lies on the wall plane (z = 0), so no
+// side face can show. From there the two kinds of cube use separate depth lanes, which is what
+// makes collisions impossible rather than hidden:
+//   1. Turning tiles rise until even their bounding sphere is in front of the wall, turn 180 deg
+//      there, and land flush again. Portrait tiles then seal their seams, the others dissolve.
+//   2. Resting cubes move straight back behind the wall (`recede`, ease-out) and only then tilt and
+//      slide (`settle`, ease-in-out).
 
-/** Total turn in degrees for flipping cubes: Face 1 (front) -> Face 2 (back, -Math.PI rad). */
+/** Total turn in degrees for flipping cubes: face 1 (front) -> face 2 (back). */
 export const END_YAW = -180
 
-/** Restrained peak forward +Z lift as a multiple of cubeSize (within 18%–28%). */
-export const LIFT = 0.24
+/**
+ * Peak forward pitch in degrees, and edge length while turning. Diagonal neighbours turn at the same
+ * moment; they clear each other at every yaw as long as cos(PITCH_PEAK) * pitch / size > TURN_SCALE.
+ */
+const PITCH_PEAK = 26
+const TURN_SCALE = 0.9
+/** Centre height while turning, in tile edges: the bounding-sphere radius of the turning cube. */
+const TURN_HEIGHT = (TURN_SCALE * Math.sqrt(3)) / 2
 
-/** Peak forward pitch (rotation.x, degrees) tilting the dark charcoal top face toward camera. */
-export const PITCH_PEAK = 28
-
-/** Zero Z-roll wobble for a crisp, disciplined architectural flip. */
-export const ROLL_PEAK = 0
-
-const SPIN_START = 0.12
+/** Thickness of a closed tile as a fraction of its edge. */
+export const CLOSED_DEPTH = 0.04
+/** Turn time at which a tile has grown to full depth. Rotation and sliding start here. */
+const DEPTH_END = 0.18
 const SPIN_END = 0.74
-export const SETTLE_END = 0.88
+const LAND_END = 0.88
 const FADE_END = 0.99
 
-/**
- * Adjacent cubes along both grid axes wait by SEQUENCE_SPACING of a turn so lifted/rotating
- * cubes clear neighbors cleanly without interpenetration.
- */
+/** Tiles one step apart start this share of a turn apart, so one has landed before the next turns. */
 export const SEQUENCE_SPACING = 0.78
 /** Per-cube start jitter kept well inside the spacing margin. */
 export const START_JITTER = 0.02
+
+/** Resting cubes trail the wave front by this share of a turn, so the wall opens before they move. */
+export const REST_DELAY = 0.3
 
 /** @param {number} a @param {number} b @param {number} x */
 function smooth(a, b, x) {
@@ -42,60 +43,38 @@ function smooth(a, b, x) {
   return t * t * (3 - 2 * t)
 }
 
+export function createCubeState() {
+  return { yaw: 0, pitch: 0, lift: 0, scale: 1, depth: CLOSED_DEPTH, alpha: 1, seal: 0, recede: 0, shrink: 0, settle: 0, grow: 0 }
+}
+
 /**
  * @param {number} t normalized turn time (0 -> 1)
- * @param {number} _seed per-cube value in [0, 1)
- * @param {{ yaw: number, pitch: number, roll: number, lift: number, alpha: number, settle: number, seal: number }} out
- * @param {boolean} [isRestingCube]
+ * @param {ReturnType<typeof createCubeState>} out `lift` raises the tile, in edges; `scale` keeps its centre
  */
-export function cubeState(t, _seed, out, isRestingCube = false) {
-  if (t <= 0) {
-    out.yaw = 0
-    out.pitch = 0
-    out.roll = 0
-    out.lift = 0
-    out.alpha = 1
-    out.settle = 0
-    out.seal = 0
-    return out
-  }
-  if (t >= 1) {
-    out.yaw = isRestingCube ? 0 : END_YAW
-    out.pitch = 0
-    out.roll = 0
-    out.lift = 0
-    out.alpha = isRestingCube ? 1 : 0
-    out.settle = isRestingCube ? 1 : 0
-    out.seal = isRestingCube ? 0 : 1
-    return out
-  }
+export function turningState(t, out) {
+  const raised = smooth(0, DEPTH_END, t) * (1 - smooth(SPIN_END, LAND_END, t))
+  const turn = smooth(DEPTH_END, SPIN_END, t)
+  out.yaw = END_YAW * turn
+  out.pitch = PITCH_PEAK * Math.sin(Math.PI * turn)
+  out.scale = 1 + (TURN_SCALE - 1) * raised
+  out.depth = CLOSED_DEPTH + (1 - CLOSED_DEPTH) * raised
+  out.lift = (TURN_HEIGHT + 0.5) * raised
+  out.alpha = 1 - smooth(LAND_END + 0.01, FADE_END, t)
+  // Seams close shortly before t = 1, so the DOM portrait takes over from a watertight picture.
+  out.seal = smooth(LAND_END, 0.96, t)
+  return out
+}
 
-  if (isRestingCube) {
-    // Single continuous quintic ease from (0, 0, 0) @ z = 0 directly into resting pose.
-    const e = t * t * t * (t * (t * 6 - 15) + 10)
-    out.yaw = 0
-    out.pitch = 0
-    out.roll = 0
-    out.lift = 0
-    out.alpha = 1
-    out.settle = e
-    out.seal = 0
-    return out
-  }
-
-  out.lift = LIFT * smooth(0, 0.22, t) * (1 - smooth(0.66, SETTLE_END, t))
-
-  const r = Math.min(1, Math.max(0, (t - SPIN_START) / (SPIN_END - SPIN_START)))
-  const s = r * r * (3 - 2 * r)
-  const arch = Math.sin(Math.PI * s)
-  out.yaw = END_YAW * s
-  out.pitch = PITCH_PEAK * arch
-  out.roll = ROLL_PEAK * arch
-
-  out.alpha = 1 - smooth(SETTLE_END + 0.01, FADE_END, t)
-  out.settle = 0
-  // Finish sealing inter-tile gaps slightly before t = 1 so every portrait cube is 100%
-  // watertight before the DOM portrait hands off underneath.
-  out.seal = smooth(SETTLE_END, 0.96, t)
+/**
+ * @param {number} t normalized turn time (0 -> 1)
+ * @param {ReturnType<typeof createCubeState>} out
+ */
+export function restingState(t, out) {
+  out.depth = CLOSED_DEPTH + (1 - CLOSED_DEPTH) * smooth(0, DEPTH_END, t)
+  out.recede = 1 - (1 - t) ** 3
+  // A resting size below the tile size is reached early, a larger one once the cubes are apart.
+  out.shrink = smooth(0, DEPTH_END, t)
+  out.grow = smooth(0.5, 1, t)
+  out.settle = smooth(DEPTH_END, 1, t)
   return out
 }

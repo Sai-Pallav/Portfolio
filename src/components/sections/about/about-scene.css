@@ -4,13 +4,25 @@
   --mosaic-base: color-mix(in srgb, var(--bg-surface) 52%, var(--about-ground));
   --mosaic-air: color-mix(in srgb, var(--about-mist) 7%, var(--bg-surface));
   --mosaic-glint: color-mix(in srgb, var(--accent-hover) 58%, var(--text-heading));
+  /* One studio floor shared by copy, corridor and portrait: centred, so both halves match.
+     studio() in CubeWallGL.js must match. */
   --studio-field:
-    linear-gradient(180deg, var(--about-ground) 0%, transparent 22%, transparent 78%, var(--about-ground) 100%),
-    radial-gradient(ellipse farthest-corner at 54% 48%,
-      var(--mosaic-air) 0%,
-      color-mix(in srgb, var(--mosaic-air) 38%, var(--mosaic-base)) 27%,
-      var(--mosaic-base) 52%,
-      var(--about-ground) 84%);
+    linear-gradient(180deg,
+      var(--about-ground) 0%,
+      color-mix(in srgb, var(--about-ground) 62%, transparent) 7%,
+      color-mix(in srgb, var(--about-ground) 20%, transparent) 16%,
+      transparent 28%, transparent 72%,
+      color-mix(in srgb, var(--about-ground) 20%, transparent) 84%,
+      color-mix(in srgb, var(--about-ground) 62%, transparent) 93%,
+      var(--about-ground) 100%),
+    radial-gradient(ellipse farthest-corner at 50% 46%,
+      color-mix(in srgb, var(--mosaic-air) 55%, var(--mosaic-base)) 0%,
+      color-mix(in srgb, var(--mosaic-air) 38%, var(--mosaic-base)) 22%,
+      color-mix(in srgb, var(--mosaic-air) 16%, var(--mosaic-base)) 44%,
+      color-mix(in srgb, var(--mosaic-base) 85%, var(--about-ground)) 66%,
+      var(--about-ground) 100%);
+  /* Reading tone for thin copy: the secondary hue, lifted toward the heading tone. */
+  --about-reading: color-mix(in srgb, var(--text-heading) 58%, var(--text-secondary));
   --scene-top: max(clamp(2.5rem, 5svh, 3.5rem), env(safe-area-inset-top));
   --scene-bottom: max(clamp(2rem, 4svh, 3rem), env(safe-area-inset-bottom));
   --scene-height: calc(100svh - var(--scene-top) - var(--scene-bottom));
@@ -81,8 +93,20 @@
   height: 100%;
   object-fit: contain;
   object-position: center;
-  -webkit-mask-image: linear-gradient(#000 0 var(--portrait-feather, 90%), transparent);
-  mask-image: linear-gradient(#000 0 var(--portrait-feather, 90%), transparent);
+  /* A long eased fade, so the figure sinks into the dark instead of ending on a line. The shader
+     uses the same curve (smoothstep). */
+  --portrait-fade: linear-gradient(
+    rgb(0 0 0 / 100%) calc(var(--portrait-feather, 76%) + (100% - var(--portrait-feather, 76%)) * 0),
+    rgb(0 0 0 / 95.7%) calc(var(--portrait-feather, 76%) + (100% - var(--portrait-feather, 76%)) * 0.125),
+    rgb(0 0 0 / 84.4%) calc(var(--portrait-feather, 76%) + (100% - var(--portrait-feather, 76%)) * 0.25),
+    rgb(0 0 0 / 68.4%) calc(var(--portrait-feather, 76%) + (100% - var(--portrait-feather, 76%)) * 0.375),
+    rgb(0 0 0 / 50%) calc(var(--portrait-feather, 76%) + (100% - var(--portrait-feather, 76%)) * 0.5),
+    rgb(0 0 0 / 31.6%) calc(var(--portrait-feather, 76%) + (100% - var(--portrait-feather, 76%)) * 0.625),
+    rgb(0 0 0 / 15.6%) calc(var(--portrait-feather, 76%) + (100% - var(--portrait-feather, 76%)) * 0.75),
+    rgb(0 0 0 / 4.3%) calc(var(--portrait-feather, 76%) + (100% - var(--portrait-feather, 76%)) * 0.875),
+    rgb(0 0 0 / 0%) calc(var(--portrait-feather, 76%) + (100% - var(--portrait-feather, 76%)) * 1));
+  -webkit-mask-image: var(--portrait-fade);
+  mask-image: var(--portrait-fade);
 }
 
 .about-portrait__unavailable {
@@ -102,10 +126,15 @@
   zoom: var(--about-fit, 1);
 }
 
-.about-scene__details dt {
-  font-family: var(--font-mono);
-  font-weight: 500;
-  text-transform: uppercase;
+/* While the tile wall is scrubbed, the copy is masked along the wave's diagonal. AboutTileWall
+   writes the state and position each frame; hidden is the default until it does. */
+.about-scene[data-scrubbed='true'] .about-scene__intro:not([data-copy-mask='open']) {
+  -webkit-mask-image: linear-gradient(225deg, #000 var(--copy-mask-start, 0%), transparent var(--copy-mask-end, 0%));
+  mask-image: linear-gradient(225deg, #000 var(--copy-mask-start, 0%), transparent var(--copy-mask-end, 0%));
+}
+
+.about-scene[data-scrubbed='true'] .about-scene__intro:not([data-copy-mask='partial'], [data-copy-mask='open']) {
+  opacity: 0;
 }
 
 .about-scene__name {
@@ -130,8 +159,8 @@
 .about-scene__name-line--primary {
   background-image: linear-gradient(to right,
       var(--text-primary),
-      var(--accent),
-      var(--accent-hover));
+      color-mix(in srgb, var(--accent-hover) 66%, var(--text-primary)),
+      color-mix(in srgb, var(--accent-hover) 84%, var(--text-primary)));
 }
 
 .about-scene__identity {
@@ -145,10 +174,9 @@
 }
 
 .about-scene__role {
-  display: block;
-  min-block-size: 1.35em;
+  position: relative;
   margin-block-start: clamp(0.35rem, 0.9svh, 0.6rem);
-  color: color-mix(in srgb, var(--text-heading) 84%, var(--text-secondary));
+  color: var(--text-heading);
   font-family: var(--font-heading);
   font-size: clamp(1.1rem, 1.75vw, 1.4rem);
   font-weight: 400;
@@ -159,7 +187,25 @@
 .about-scene__role-accent {
   font-family: var(--font-heading);
   font-weight: 650;
-  color: var(--accent-hover);
+  color: color-mix(in srgb, var(--accent-hover) 78%, var(--text-heading));
+}
+
+.about-scene__typewriter {
+  display: grid;
+}
+
+.about-scene__role-text,
+.about-scene__role-sizer {
+  grid-area: 1 / 1;
+}
+
+.about-scene__role-sizer {
+  visibility: hidden;
+}
+
+.about-scene__typewriter[data-paused='true'] .about-scene__cursor,
+.about-scene__role-sizer .about-scene__cursor {
+  animation: none;
 }
 
 .about-scene__cursor {
@@ -188,7 +234,7 @@
 .about-scene__bio {
   max-inline-size: 54ch;
   margin-block-start: clamp(1.25rem, 2.8svh, 1.85rem);
-  color: var(--text-secondary);
+  color: var(--about-reading);
   font-size: clamp(0.95rem, 1.2vw, 1.08rem);
   line-height: 1.65;
   text-wrap: pretty;
@@ -197,10 +243,10 @@
 .about-scene__facts {
   margin-block-start: clamp(1.25rem, 3svh, 2rem);
   border-block-start: 1px solid color-mix(in srgb, var(--accent-hover) 24%, var(--border));
-  padding-block-start: 0;
 }
 
 .about-scene__impact dd {
+  color: var(--about-reading);
   display: grid;
   gap: 0.2rem;
 }
@@ -224,19 +270,11 @@
   gap: clamp(0.85rem, 2.2svh, 1.35rem) clamp(1.5rem, 4.5vw, 3.25rem);
 }
 
-.about-scene__details::before {
-  content: '';
-  position: absolute;
-  inset-block: 0;
-  inset-inline-start: 50%;
-  inline-size: 1px;
-  transform: translateX(-50%);
-  background: color-mix(in srgb, var(--accent-hover) 24%, var(--border));
-  pointer-events: none;
-}
-
 .about-scene__details dt {
-  color: color-mix(in srgb, var(--text-primary) 32%, var(--text-secondary));
+  font-family: var(--font-mono);
+  font-weight: 500;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--text-primary) 42%, var(--text-secondary));
   font-size: 0.75rem;
   letter-spacing: 0.095em;
 }
@@ -250,10 +288,6 @@
   text-wrap: pretty;
 }
 
-.about-scene__impact dd {
-  color: var(--text-secondary);
-}
-
 @media (max-width: 559px),
 (max-width: 767px) and (orientation: portrait) {
   .about-scene__identity {
@@ -261,13 +295,11 @@
   }
 
   .about-scene__role {
-    min-block-size: 2.7em;
     margin-block-start: 0.2rem;
   }
 
   .about-scene__facts {
     margin-block-start: 0.55rem;
-    padding-block-start: 0;
   }
 
   .about-scene__details {
@@ -329,23 +361,12 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .about-scene[data-revealed='false'] .about-scene__impact a {
-    pointer-events: none;
-  }
-
-  .about-scene[data-revealed='false'] [data-about-line],
   .about-scene[data-revealed='false'] .about-portrait__unavailable {
     opacity: 0;
-  }
-
-  .about-scene[data-revealed='false'] [data-about-line]:focus-within {
-    opacity: 1 !important;
-    transform: none !important;
   }
 }
 
 .about-scene[data-scrubbed='false'] .about-portrait,
-.about-scene[data-scrubbed='false'] [data-about-line],
 .about-scene[data-scrubbed='false'] .about-portrait__unavailable {
   opacity: 1 !important;
   transform: none !important;

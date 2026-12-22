@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   Check,
@@ -9,22 +9,22 @@ import {
   Image as ImageIcon,
   Layers,
   Minus,
-  Plus,
   RotateCcw,
   Sliders,
-  Trash2,
 } from 'lucide-react'
 import {
+  CHEVRON_LIMITS,
   clamp,
-  clearAboutConfigStorage,
   DEFAULT_ABOUT_CONFIG,
-  DEFAULT_AUTO_SETTINGS,
   DEFAULT_CUBE_STYLE,
-  DEFAULT_CUSTOM_CUBES,
   DEFAULT_IMAGE_CONFIG,
+  persistableConfig,
   sanitizeAboutConfig,
   saveAboutConfig,
 } from './aboutConfig'
+import { CHEVRON_COUNT, DEFAULT_CHEVRON } from './cubeWall/chevronLayout'
+
+const CHEVRON_KEYS = /** @type {(keyof typeof DEFAULT_CHEVRON)[]} */ (Object.keys(DEFAULT_CHEVRON))
 
 /**
  * @param {{
@@ -80,14 +80,13 @@ function SliderRow({ label, value, min, max, step, unit = '', onChange, onReset,
  *   sectionRef: import('react').RefObject<HTMLElement | null>,
  *   config: ReturnType<typeof sanitizeAboutConfig>,
  *   setConfig: import('react').Dispatch<import('react').SetStateAction<ReturnType<typeof sanitizeAboutConfig>>>,
- *   snapshot: { layout: any, portraitRect: { x: number, y: number, width: number, height: number }, autoCubes: any[] } | null,
+ *   snapshot: { layout: any, portraitRect: { x: number, y: number, width: number, height: number }, chevron: ReturnType<typeof import('./cubeWall/chevronLayout').computeChevron> | null } | null,
  * }} props
  */
 export default function AboutController({ sectionRef, config, setConfig, snapshot }) {
   const [isInView, setIsInView] = useState(false)
   const [isOpen, setIsOpen] = useState(false)
   const [activeTab, setActiveTab] = useState(/** @type {'cubes' | 'image' | 'json'} */ ('cubes'))
-  const [selectedCubeId, setSelectedCubeId] = useState(/** @type {string | null} */ (null))
   const [panelPos, setPanelPos] = useState(/** @type {{ x: number, y: number } | null} */ (null))
   const [panelWidth, setPanelWidth] = useState(372)
   const [isDraggingPanel, setIsDraggingPanel] = useState(false)
@@ -99,7 +98,6 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
 
   const panelRef = useRef(/** @type {HTMLDivElement | null} */ (null))
   const dragRef = useRef(/** @type {any} */ (null))
-  const uidCounter = useRef(1)
 
   useEffect(() => {
     const el = sectionRef.current
@@ -113,126 +111,9 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
     return () => observer.disconnect()
   }, [sectionRef])
 
-  const makeCubeId = useCallback(() => {
-    uidCounter.current += 1
-    return `custom-${Date.now().toString(36)}-${uidCounter.current}`
-  }, [])
-
-  const snapshotAutoIntoCustom = useCallback((/** @type {any[]} */ autoCubes) => {
-    return autoCubes.map((c, i) => ({
-      ...c,
-      id: `cube-${c.row}-${c.col}-${i}`,
-      offsetX: c.offsetX ?? 0,
-      offsetY: c.offsetY ?? 0,
-      scale: c.scale ?? 1,
-      toneMode: c.toneMode ?? 'auto',
-    }))
-  }, [])
-
-  const ensureCustomCubes = useCallback((/** @type {ReturnType<typeof sanitizeAboutConfig>} */ prev) => {
-    if (prev.cubeMode === 'custom') return prev.customCubes
-    const seeded = snapshotAutoIntoCustom(snapshot?.autoCubes ?? [])
-    return seeded
-  }, [snapshot?.autoCubes, snapshotAutoIntoCustom])
-
-  const switchMode = useCallback((/** @type {'auto' | 'custom'} */ mode) => {
-    setConfig((prev) => {
-      if (mode === 'auto') return { ...prev, cubeMode: 'auto' }
-      const customCubes = prev.customCubes.length > 0
-        ? prev.customCubes
-        : snapshotAutoIntoCustom(snapshot?.autoCubes ?? [])
-      return { ...prev, cubeMode: 'custom', customCubes }
-    })
-  }, [setConfig, snapshot?.autoCubes, snapshotAutoIntoCustom])
-
-  const syncFromAuto = useCallback(() => {
-    const autoList = snapshot?.autoCubes ?? []
-    setConfig((prev) => ({
-      ...prev,
-      cubeMode: 'custom',
-      customCubes: snapshotAutoIntoCustom(autoList),
-    }))
-    if (autoList.length > 0) setSelectedCubeId(`cube-${autoList[0].row}-${autoList[0].col}-0`)
-  }, [setConfig, snapshot?.autoCubes, snapshotAutoIntoCustom])
-
-  const addCubeAt = useCallback((row, col) => {
-    const id = makeCubeId()
-    setConfig((prev) => {
-      const base = ensureCustomCubes(prev)
-      const exists = base.find((c) => c.row === row && c.col === col)
-      if (exists) {
-        setSelectedCubeId(exists.id)
-        return { ...prev, cubeMode: 'custom', customCubes: base }
-      }
-      const nextCube = {
-        id,
-        row,
-        col,
-        offsetX: 0,
-        offsetY: 0,
-        pitch: prev.style.pitch,
-        yaw: prev.style.yaw,
-        recess: 0.1,
-        scale: 1,
-        toneMode: /** @type {'auto'} */ ('auto'),
-        tone: 1,
-      }
-      return { ...prev, cubeMode: 'custom', customCubes: [...base, nextCube] }
-    })
-    setSelectedCubeId(id)
-  }, [ensureCustomCubes, makeCubeId, setConfig])
-
-  const addCubeSmart = useCallback(() => {
-    const rows = snapshot?.layout?.rows ?? 10
-    const cols = snapshot?.layout?.columns ?? 12
-    const occupied = new Set(
-      (config.cubeMode === 'custom' ? config.customCubes : snapshot?.autoCubes ?? [])
-        .map((c) => `${c.row},${c.col}`),
-    )
-    for (let r = 0; r < rows; r += 1) {
-      for (let c = 0; c < Math.max(1, Math.floor(cols * 0.55)); c += 1) {
-        if (!occupied.has(`${r},${c}`)) {
-          addCubeAt(r, c)
-          return
-        }
-      }
-    }
-    addCubeAt(0, 0)
-  }, [addCubeAt, config.cubeMode, config.customCubes, snapshot?.autoCubes, snapshot?.layout?.columns, snapshot?.layout?.rows])
-
-  const updateCube = useCallback((id, patch) => {
-    setConfig((prev) => {
-      const base = ensureCustomCubes(prev)
-      return {
-        ...prev,
-        cubeMode: 'custom',
-        customCubes: base.map((c) => (c.id === id ? { ...c, ...patch } : c)),
-      }
-    })
-  }, [ensureCustomCubes, setConfig])
-
-  const deleteCube = useCallback((id) => {
-    setConfig((prev) => {
-      const base = ensureCustomCubes(prev)
-      const next = base.filter((c) => c.id !== id)
-      return { ...prev, cubeMode: 'custom', customCubes: next }
-    })
-  }, [ensureCustomCubes, setConfig])
-
-  const clearAllCubes = useCallback(() => {
-    setConfig((prev) => ({ ...prev, cubeMode: 'custom', customCubes: [] }))
-    setSelectedCubeId(null)
+  const setChevron = useCallback((/** @type {Partial<typeof DEFAULT_CHEVRON>} */ patch) => {
+    setConfig((prev) => ({ ...prev, chevron: { ...prev.chevron, ...patch } }))
   }, [setConfig])
-
-  const activeCubes = useMemo(
-    () => (config.cubeMode === 'custom' ? config.customCubes : snapshot?.autoCubes ?? []),
-    [config.cubeMode, config.customCubes, snapshot?.autoCubes],
-  )
-
-  const selectedCube = useMemo(
-    () => activeCubes.find((c) => c.id === selectedCubeId) ?? activeCubes[0] ?? null,
-    [activeCubes, selectedCubeId],
-  )
 
   // Auto-save to localStorage when config updates.
   useEffect(() => {
@@ -273,13 +154,7 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
   }, [])
 
   const handleCopyJson = useCallback(async () => {
-    const payload = JSON.stringify({
-      cubeMode: config.cubeMode,
-      auto: config.auto,
-      style: config.style,
-      customCubes: config.customCubes,
-      image: config.image,
-    }, null, 2)
+    const payload = JSON.stringify(persistableConfig(config), null, 2)
     try {
       await navigator.clipboard.writeText(payload)
       setCopyStatus('copied')
@@ -312,53 +187,38 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
   }, [config.editOverlay, config.previewSettled, pasteInput, setConfig])
 
   const handleResetAll = useCallback(() => {
-    clearAboutConfigStorage()
     setConfig((prev) => ({
       ...DEFAULT_ABOUT_CONFIG,
-      auto: { ...DEFAULT_AUTO_SETTINGS },
       style: { ...DEFAULT_CUBE_STYLE },
-      customCubes: DEFAULT_CUSTOM_CUBES.map((c) => ({ ...c })),
+      chevron: { ...DEFAULT_CHEVRON },
       image: { ...DEFAULT_IMAGE_CONFIG },
       previewSettled: prev.previewSettled,
       editOverlay: prev.editOverlay,
     }))
-    setSelectedCubeId(null)
   }, [setConfig])
 
-  // Canvas overlay drag handlers for resting cubes and portrait image.
-  const startCubeDrag = useCallback((e, cube) => {
+  // Dragging any cube moves the whole formation, so spacing never changes.
+  const startChevronDrag = useCallback((e) => {
     e.stopPropagation()
     e.preventDefault()
-    const targetId = cube.id
-    let resolvedId = targetId
-    if (config.cubeMode !== 'custom') {
-      const seeded = snapshotAutoIntoCustom(snapshot?.autoCubes ?? [])
-      const match = seeded.find((c) => c.row === cube.row && c.col === cube.col)
-      resolvedId = match?.id ?? targetId
-      setConfig((prev) => ({ ...prev, cubeMode: 'custom', customCubes: seeded }))
-    }
-    setSelectedCubeId(resolvedId)
+    const chevron = snapshot?.chevron
+    if (!chevron) return
+    const unit = chevron.cubeSize / config.chevron.cubeScale
     const startX = e.clientX
     const startY = e.clientY
-    const origOffX = cube.offsetX ?? 0
-    const origOffY = cube.offsetY ?? 0
+    const { originX, originY } = config.chevron
 
-    const onMove = (ev) => {
-      const dx = Math.round(clamp(origOffX + (ev.clientX - startX), -400, 400))
-      const dy = Math.round(clamp(origOffY + (ev.clientY - startY), -400, 400))
-      setConfig((prev) => ({
-        ...prev,
-        cubeMode: 'custom',
-        customCubes: prev.customCubes.map((c) => (c.id === resolvedId ? { ...c, offsetX: dx, offsetY: dy } : c)),
-      }))
-    }
+    const onMove = (ev) => setChevron({
+      originX: clamp(originX + (ev.clientX - startX) / unit, CHEVRON_LIMITS.originX.min, CHEVRON_LIMITS.originX.max),
+      originY: clamp(originY + (ev.clientY - startY) / unit, CHEVRON_LIMITS.originY.min, CHEVRON_LIMITS.originY.max),
+    })
     const onUp = () => {
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
     }
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
-  }, [config.cubeMode, setConfig, snapshot?.autoCubes, snapshotAutoIntoCustom])
+  }, [config.chevron, setChevron, snapshot?.chevron])
 
   const startImageDrag = useCallback((e) => {
     e.stopPropagation()
@@ -412,30 +272,6 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
         className="absolute inset-0 z-[20] pointer-events-auto select-none"
         style={{ overflow: 'visible' }}
       >
-        {/* Grid cells for click-to-add */}
-        {Array.from({ length: snapshot.layout.rows * snapshot.layout.columns }, (_, idx) => {
-          const row = Math.floor(idx / snapshot.layout.columns)
-          const col = idx % snapshot.layout.columns
-          const x = snapshot.layout.left + col * snapshot.layout.pitch
-          const y = snapshot.layout.top + row * snapshot.layout.pitch
-          const size = snapshot.layout.size
-          const occupied = activeCubes.some((c) => c.row === row && c.col === col)
-          return (
-            <button
-              key={`cell-${row}-${col}`}
-              type="button"
-              onClick={() => addCubeAt(row, col)}
-              title={occupied ? `Cell (${row}, ${col})` : `Click to add cube at (${row}, ${col})`}
-              style={{ left: x, top: y, width: size, height: size }}
-              className="absolute border border-dashed border-white/[0.08] hover:border-[var(--accent-hover,#38bdf8)]/50 hover:bg-[var(--accent,#06b6d4)]/[0.06] transition-colors flex items-start justify-start p-1 cursor-crosshair"
-            >
-              <span className="text-[9px] font-mono text-white/25 pointer-events-none">
-                {row},{col}
-              </span>
-            </button>
-          )
-        })}
-
         {/* Portrait bounding box drag & scale handle */}
         {snapshot.portraitRect && (
           <div
@@ -465,41 +301,17 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
           </div>
         )}
 
-        {/* Active cube handles */}
-        {activeCubes.map((cube, i) => {
-          const size = snapshot.layout.size * (cube.scale ?? 1)
-          const baseCx = snapshot.layout.left + cube.col * snapshot.layout.pitch + snapshot.layout.size / 2
-          const baseCy = snapshot.layout.top + cube.row * snapshot.layout.pitch + snapshot.layout.size / 2
-          const x = baseCx + (cube.offsetX ?? 0) - size / 2
-          const y = baseCy + (cube.offsetY ?? 0) - size / 2
-          const isSelected = selectedCube?.id === cube.id
+        {/* Chevron handles */}
+        {snapshot.chevron && Array.from(snapshot.chevron.x, (x, i) => {
+          const { cubeSize, y } = snapshot.chevron
           return (
             <div
-              key={cube.id}
-              onPointerDown={(e) => startCubeDrag(e, cube)}
-              style={{ left: x, top: y, width: size, height: size }}
-              className={`absolute rounded-md border-2 cursor-grab active:cursor-grabbing z-[22] transition-colors ${isSelected
-                ? 'border-[var(--accent-hover,#22d3ee)] bg-[var(--accent,#06b6d4)]/15 shadow-[0_0_16px_rgba(34,211,238,0.28)]'
-                : 'border-white/45 bg-white/[0.04] hover:border-[var(--accent-hover,#22d3ee)]/80'
-                }`}
-              title={`Cube #${i + 1} (${cube.row}, ${cube.col}) — drag to arrange`}
-            >
-              <span className="absolute -top-2.5 -left-2 px-1.5 py-0.5 rounded bg-neutral-950/90 border border-white/25 text-[9px] font-mono text-white pointer-events-none">
-                #{i + 1}
-              </span>
-              <button
-                type="button"
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  deleteCube(cube.id)
-                }}
-                title={`Delete cube #${i + 1}`}
-                className="absolute -top-2.5 -right-2 w-5 h-5 rounded-full bg-red-500/90 hover:bg-red-400 text-white flex items-center justify-center text-[11px] shadow cursor-pointer"
-              >
-                ×
-              </button>
-            </div>
+              key={i}
+              onPointerDown={startChevronDrag}
+              style={{ left: x - cubeSize / 2, top: y[i] - cubeSize / 2, width: cubeSize, height: cubeSize }}
+              className="absolute rounded-md border-2 border-white/45 bg-white/[0.04] hover:border-[var(--accent-hover,#22d3ee)]/80 cursor-grab active:cursor-grabbing z-[22] transition-colors"
+              title="Drag to move the whole chevron"
+            />
           )
         })}
       </div>,
@@ -526,7 +338,7 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
                 <Sliders className="w-3.5 h-3.5 text-[var(--accent-hover,#22d3ee)]" />
                 <span>About Studio</span>
                 <span className="text-[10px] font-mono text-neutral-400">
-                  {activeCubes.length} · {config.cubeMode === 'custom' ? 'Custom' : 'Auto'}
+                  {snapshot?.chevron ? `${CHEVRON_COUNT} · Chevron` : 'Mobile'}
                 </span>
               </button>
               <button
@@ -543,7 +355,7 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
                   }`}
               >
                 <Grid className="w-3 h-3" />
-                <span>Edit Grid</span>
+                <span>Edit</span>
               </button>
               <button
                 type="button"
@@ -590,7 +402,7 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
                   About Scene Studio
                 </h3>
                 <p className="text-[10px] text-neutral-400 leading-none mt-0.5 truncate">
-                  {activeCubes.length} resting cubes · Image {config.image.scale.toFixed(2)}x
+                  {snapshot?.chevron ? `${CHEVRON_COUNT} resting cubes` : 'Mobile cascade'} · Image {config.image.scale.toFixed(2)}x
                 </p>
               </div>
             </div>
@@ -631,7 +443,7 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
                 }`}
             >
               <Grid className="w-3 h-3" />
-              <span>{config.editOverlay ? 'Hide Canvas Grid' : 'Edit on Canvas'}</span>
+              <span>{config.editOverlay ? 'Hide Canvas Handles' : 'Edit on Canvas'}</span>
             </button>
             <button
               type="button"
@@ -676,247 +488,47 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
           <div data-lenis-prevent className="flex-1 min-h-0 overflow-y-auto px-3 py-2.5 space-y-3 text-xs overscroll-contain">
             {activeTab === 'cubes' && (
               <>
-                {/* Mode & Actions */}
-                <div className="p-2 rounded-xl bg-white/[0.03] border border-white/10 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] uppercase tracking-wider text-neutral-400 font-semibold">
-                      Arrangement Mode
-                    </span>
-                    <div className="inline-flex rounded-md bg-black/50 p-0.5 border border-white/10">
-                      {['auto', 'custom'].map((mode) => (
-                        <button
-                          key={mode}
-                          type="button"
-                          onClick={() => switchMode(/** @type {'auto' | 'custom'} */ (mode))}
-                          className={`px-2.5 py-0.5 rounded text-[10px] font-medium capitalize cursor-pointer ${config.cubeMode === mode
-                            ? 'bg-[var(--accent,#06b6d4)]/25 text-[var(--accent-hover,#a5f3fc)] border border-[var(--accent-hover,#22d3ee)]/45'
-                            : 'text-neutral-400 hover:text-white border border-transparent'
-                            }`}
-                        >
-                          {mode}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    <button
-                      type="button"
-                      onClick={addCubeSmart}
-                      className="py-1.5 px-2 rounded-lg bg-[var(--accent,#06b6d4)]/20 hover:bg-[var(--accent,#06b6d4)]/30 border border-[var(--accent-hover,#22d3ee)]/45 text-[var(--accent-hover,#a5f3fc)] text-[10.5px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer"
-                    >
-                      <Plus className="w-3 h-3" />
-                      <span>Add Cube</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={syncFromAuto}
-                      className="py-1.5 px-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-neutral-200 text-[10.5px] font-medium cursor-pointer"
-                      title="Snapshot current Auto cascade into editable Custom cubes"
-                    >
-                      Load Auto
-                    </button>
-                    <button
-                      type="button"
-                      onClick={clearAllCubes}
-                      className="py-1.5 px-2 rounded-lg bg-red-500/10 hover:bg-red-500/20 border border-red-500/25 text-red-300 text-[10.5px] font-medium cursor-pointer"
-                    >
-                      Clear All
-                    </button>
-                  </div>
-                </div>
-
-                {/* Cube Selector Chips */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-neutral-400 font-semibold">
-                    <span>Cubes ({activeCubes.length})</span>
-                    {config.cubeMode === 'auto' && (
-                      <span className="text-[9.5px] normal-case text-neutral-500">
-                        Click any cube or Add to customize
-                      </span>
-                    )}
-                  </div>
-                  {activeCubes.length === 0 ? (
-                    <div className="p-3 rounded-xl border border-dashed border-white/15 text-center text-neutral-400 text-[11px]">
-                      No resting cubes. Click <strong>Add Cube</strong> or click any cell on <strong>Edit on Canvas</strong>.
-                    </div>
-                  ) : (
-                    <div className="flex flex-wrap gap-1.5">
-                      {activeCubes.map((cube, i) => {
-                        const selected = selectedCube?.id === cube.id
-                        return (
-                          <div
-                            key={cube.id}
-                            className={`inline-flex items-center rounded-lg border text-[10.5px] font-mono overflow-hidden ${selected
-                              ? 'bg-[var(--accent,#06b6d4)]/20 border-[var(--accent-hover,#22d3ee)]/60 text-[var(--accent-hover,#a5f3fc)]'
-                              : 'bg-white/5 border-white/10 text-neutral-300'
-                              }`}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => setSelectedCubeId(cube.id)}
-                              className="px-2 py-1 hover:bg-white/5 cursor-pointer"
-                            >
-                              #{i + 1} ({cube.row},{cube.col})
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => deleteCube(cube.id)}
-                              title={`Delete cube #${i + 1}`}
-                              className="px-1.5 py-1 border-l border-white/10 hover:bg-red-500/25 hover:text-red-300 cursor-pointer"
-                            >
-                              ×
-                            </button>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  )}
-                </div>
-
-                {/* Selected Cube Inspector */}
-                {selectedCube && (
-                  <div className="p-2.5 rounded-xl bg-white/[0.03] border border-white/10 space-y-1.5">
-                    <div className="flex items-center justify-between pb-1 border-b border-white/10">
-                      <span className="text-[11px] font-semibold text-white">
-                        Cube ({selectedCube.row}, {selectedCube.col})
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => updateCube(selectedCube.id, { offsetX: 0, offsetY: 0 })}
-                          className="text-[10px] px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-neutral-300 cursor-pointer"
-                          title="Reset X/Y pixel offset to grid cell center"
-                        >
-                          Snap Cell
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => deleteCube(selectedCube.id)}
-                          className="p-1 rounded bg-red-500/15 hover:bg-red-500/30 text-red-300 cursor-pointer"
-                          title="Delete selected cube"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-x-3">
-                      <SliderRow
-                        label="Row"
-                        value={selectedCube.row}
-                        min={0}
-                        max={Math.max(1, (snapshot?.layout?.rows ?? 12) - 1)}
-                        step={1}
-                        onChange={(v) => updateCube(selectedCube.id, { row: v })}
-                      />
-                      <SliderRow
-                        label="Column"
-                        value={selectedCube.col}
-                        min={0}
-                        max={Math.max(1, (snapshot?.layout?.columns ?? 16) - 1)}
-                        step={1}
-                        onChange={(v) => updateCube(selectedCube.id, { col: v })}
-                      />
-                    </div>
-                    <SliderRow
-                      label="Offset X"
-                      value={selectedCube.offsetX ?? 0}
-                      min={-300}
-                      max={300}
-                      step={1}
-                      unit="px"
-                      defaultValue={0}
-                      onChange={(v) => updateCube(selectedCube.id, { offsetX: v })}
-                      onReset={() => updateCube(selectedCube.id, { offsetX: 0 })}
-                    />
-                    <SliderRow
-                      label="Offset Y"
-                      value={selectedCube.offsetY ?? 0}
-                      min={-300}
-                      max={300}
-                      step={1}
-                      unit="px"
-                      defaultValue={0}
-                      onChange={(v) => updateCube(selectedCube.id, { offsetY: v })}
-                      onReset={() => updateCube(selectedCube.id, { offsetY: 0 })}
-                    />
-                    <SliderRow
-                      label="Scale"
-                      value={selectedCube.scale ?? 1}
-                      min={0.5}
-                      max={1.6}
-                      step={0.02}
-                      unit="x"
-                      defaultValue={1}
-                      onChange={(v) => updateCube(selectedCube.id, { scale: v })}
-                      onReset={() => updateCube(selectedCube.id, { scale: 1 })}
-                    />
-                    <SliderRow
-                      label="Pitch (Tilt X)"
-                      value={selectedCube.pitch}
-                      min={0}
-                      max={65}
-                      step={1}
-                      unit="°"
-                      defaultValue={config.style.pitch}
-                      onChange={(v) => updateCube(selectedCube.id, { pitch: v })}
-                      onReset={() => updateCube(selectedCube.id, { pitch: config.style.pitch })}
-                    />
-                    <SliderRow
-                      label="Yaw (Tilt Y)"
-                      value={selectedCube.yaw}
-                      min={-45}
-                      max={45}
-                      step={1}
-                      unit="°"
-                      defaultValue={config.style.yaw}
-                      onChange={(v) => updateCube(selectedCube.id, { yaw: v })}
-                      onReset={() => updateCube(selectedCube.id, { yaw: config.style.yaw })}
-                    />
-                    <SliderRow
-                      label="Depth Recess"
-                      value={selectedCube.recess}
-                      min={-0.3}
-                      max={0.5}
-                      step={0.01}
-                      defaultValue={0.1}
-                      onChange={(v) => updateCube(selectedCube.id, { recess: v })}
-                      onReset={() => updateCube(selectedCube.id, { recess: 0.1 })}
-                    />
-                    <div className="flex items-center justify-between pt-1">
-                      <span className="text-[11px] text-neutral-300">Brightness Tone</span>
-                      <div className="inline-flex rounded-md bg-black/50 p-0.5 border border-white/10">
-                        {[
-                          { id: 'auto', label: 'Auto' },
-                          { id: 'bright', label: 'Bright' },
-                          { id: 'dim', label: 'Dim' },
-                        ].map((opt) => (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => updateCube(selectedCube.id, { toneMode: opt.id })}
-                            className={`px-2 py-0.5 rounded text-[10px] font-medium cursor-pointer ${(selectedCube.toneMode ?? 'auto') === opt.id
-                              ? 'bg-[var(--accent,#06b6d4)]/25 text-[var(--accent-hover,#a5f3fc)]'
-                              : 'text-neutral-400 hover:text-white'
-                              }`}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* Global Style & Auto Cascade */}
+                {/* Shared chevron parameters: every slider moves all cubes together. */}
                 <div className="p-2.5 rounded-xl bg-white/[0.03] border border-white/10 space-y-1">
                   <div className="flex items-center justify-between pb-1 border-b border-white/10">
                     <span className="text-[10px] uppercase tracking-wider text-neutral-400 font-semibold">
-                      Global & Cascade Settings
+                      Chevron (× cube size)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setChevron(DEFAULT_CHEVRON)}
+                      className="text-[10px] px-2 py-0.5 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-neutral-300 cursor-pointer"
+                    >
+                      Reset Chevron
+                    </button>
+                  </div>
+                  {CHEVRON_KEYS.map((key) => {
+                    const { label, min, max, step, unit } = CHEVRON_LIMITS[key]
+                    return (
+                      <SliderRow
+                        key={key}
+                        label={label}
+                        value={config.chevron[key]}
+                        min={min}
+                        max={max}
+                        step={step}
+                        unit={unit}
+                        defaultValue={DEFAULT_CHEVRON[key]}
+                        onChange={(v) => setChevron({ [key]: v })}
+                        onReset={() => setChevron({ [key]: DEFAULT_CHEVRON[key] })}
+                      />
+                    )
+                  })}
+                </div>
+
+                <div className="p-2.5 rounded-xl bg-white/[0.03] border border-white/10 space-y-1">
+                  <div className="flex items-center justify-between pb-1 border-b border-white/10">
+                    <span className="text-[10px] uppercase tracking-wider text-neutral-400 font-semibold">
+                      Wall & Tone
                     </span>
                   </div>
                   <SliderRow
-                    label="Grid Cube Size (Desktop)"
+                    label="Wall Tile Size (Desktop)"
                     value={config.style.targetDesktop}
                     min={60}
                     max={140}
@@ -927,7 +539,7 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
                     onReset={() => setConfig((prev) => ({ ...prev, style: { ...prev.style, targetDesktop: DEFAULT_CUBE_STYLE.targetDesktop } }))}
                   />
                   <SliderRow
-                    label="Behind-Copy Dimming"
+                    label="Tone Behind Copy"
                     value={config.style.behindCopyTone}
                     min={0.15}
                     max={1}
@@ -936,62 +548,6 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
                     onChange={(v) => setConfig((prev) => ({ ...prev, style: { ...prev.style, behindCopyTone: v } }))}
                     onReset={() => setConfig((prev) => ({ ...prev, style: { ...prev.style, behindCopyTone: DEFAULT_CUBE_STYLE.behindCopyTone } }))}
                   />
-                  {config.cubeMode === 'auto' && (
-                    <>
-                      <SliderRow
-                        label="Auto Pitch"
-                        value={config.style.pitch}
-                        min={10}
-                        max={60}
-                        step={1}
-                        unit="°"
-                        defaultValue={DEFAULT_CUBE_STYLE.pitch}
-                        onChange={(v) => setConfig((prev) => ({ ...prev, style: { ...prev.style, pitch: v } }))}
-                        onReset={() => setConfig((prev) => ({ ...prev, style: { ...prev.style, pitch: DEFAULT_CUBE_STYLE.pitch } }))}
-                      />
-                      <SliderRow
-                        label="Auto Yaw"
-                        value={config.style.yaw}
-                        min={-40}
-                        max={40}
-                        step={1}
-                        unit="°"
-                        defaultValue={DEFAULT_CUBE_STYLE.yaw}
-                        onChange={(v) => setConfig((prev) => ({ ...prev, style: { ...prev.style, yaw: v } }))}
-                        onReset={() => setConfig((prev) => ({ ...prev, style: { ...prev.style, yaw: DEFAULT_CUBE_STYLE.yaw } }))}
-                      />
-                      <SliderRow
-                        label="Cascade Top X"
-                        value={config.auto.topX}
-                        min={0}
-                        max={0.45}
-                        step={0.01}
-                        defaultValue={DEFAULT_AUTO_SETTINGS.topX}
-                        onChange={(v) => setConfig((prev) => ({ ...prev, auto: { ...prev.auto, topX: v } }))}
-                        onReset={() => setConfig((prev) => ({ ...prev, auto: { ...prev.auto, topX: DEFAULT_AUTO_SETTINGS.topX } }))}
-                      />
-                      <SliderRow
-                        label="Cascade Bottom X"
-                        value={config.auto.bottomX}
-                        min={0.1}
-                        max={0.65}
-                        step={0.01}
-                        defaultValue={DEFAULT_AUTO_SETTINGS.bottomX}
-                        onChange={(v) => setConfig((prev) => ({ ...prev, auto: { ...prev.auto, bottomX: v } }))}
-                        onReset={() => setConfig((prev) => ({ ...prev, auto: { ...prev.auto, bottomX: DEFAULT_AUTO_SETTINGS.bottomX } }))}
-                      />
-                      <SliderRow
-                        label="Max Cubes (Desktop)"
-                        value={config.auto.maxCubesDesktop}
-                        min={0}
-                        max={22}
-                        step={1}
-                        defaultValue={DEFAULT_AUTO_SETTINGS.maxCubesDesktop}
-                        onChange={(v) => setConfig((prev) => ({ ...prev, auto: { ...prev.auto, maxCubesDesktop: v } }))}
-                        onReset={() => setConfig((prev) => ({ ...prev, auto: { ...prev.auto, maxCubesDesktop: DEFAULT_AUTO_SETTINGS.maxCubesDesktop } }))}
-                      />
-                    </>
-                  )}
                 </div>
               </>
             )}
@@ -1060,13 +616,7 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
             {activeTab === 'json' && (
               <div className="space-y-2.5">
                 <pre className="text-[10px] font-mono text-neutral-200 bg-black/60 p-2.5 rounded-xl border border-white/10 overflow-auto max-h-48 select-text">
-                  {JSON.stringify({
-                    cubeMode: config.cubeMode,
-                    auto: config.auto,
-                    style: config.style,
-                    customCubes: config.customCubes,
-                    image: config.image,
-                  }, null, 2)}
+                  {JSON.stringify(persistableConfig(config), null, 2)}
                 </pre>
                 <button
                   type="button"

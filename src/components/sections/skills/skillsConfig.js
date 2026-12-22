@@ -164,11 +164,15 @@ export const MARQUEE_PRELOAD_VIEWPORT = {
 }
 
 /**
- * Tooltip horizontal viewport clamping parameters (`3d-marquee.jsx`).
+ * Tooltip viewport bounds: horizontal clamping, card height, and the top zone
+ * reserved for the floating nav (`3d-marquee.jsx`).
  */
 export const MARQUEE_TOOLTIP_BOUNDS = {
   HALF_WIDTH: 140,
   EDGE_PADDING: 10,
+  HEIGHT: 116,
+  TOP_SAFE_AREA: 76,
+  TILE_GAP: 16,
 }
 
 /**

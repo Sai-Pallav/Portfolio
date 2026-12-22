@@ -42,7 +42,7 @@ export default function PhotoCard({ portraitRef, onReady, imageConfig }) {
       '--portrait-scale': String(imageConfig.scale ?? 1),
       '--portrait-x': `${imageConfig.x ?? 0}px`,
       '--portrait-y': `${imageConfig.y ?? 0}px`,
-      '--portrait-feather': `${Math.round((imageConfig.feather ?? 0.9) * 100)}%`,
+      '--portrait-feather': `${Math.round((imageConfig.feather ?? 0.76) * 100)}%`,
     })
     : undefined
 

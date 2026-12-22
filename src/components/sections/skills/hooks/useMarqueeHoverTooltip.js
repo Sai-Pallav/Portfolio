@@ -25,14 +25,19 @@ export function clampTooltipX(
 }
 
 /**
- * Clamp keyboard-focused tooltip Y position inside viewport bounds.
+ * Resolve tooltip Y. The card renders above its anchor (translateY -120%), and
+ * flips below the whole tile when it would run under the floating nav, so it
+ * never covers the tile's lit front edge.
  *
- * @param {number} y
+ * @param {number} anchorTop
+ * @param {number} [tileBottom=anchorTop]
  * @returns {number}
  */
-export function clampTooltipY(y) {
-  if (typeof window === 'undefined') return y
-  return Math.max(96, Math.min(window.innerHeight - 32, y))
+export function resolveTooltipY(anchorTop, tileBottom = anchorTop) {
+  const { HEIGHT, TOP_SAFE_AREA, TILE_GAP } = MARQUEE_TOOLTIP_BOUNDS
+  const riseAboveAnchor = HEIGHT * 1.2
+  if (anchorTop - riseAboveAnchor >= TOP_SAFE_AREA) return anchorTop
+  return Math.max(tileBottom + TILE_GAP, TOP_SAFE_AREA) + riseAboveAnchor
 }
 
 /**
@@ -54,6 +59,7 @@ export function useMarqueeHoverTooltip(prefersReducedMotion = false) {
   const tooltipId = useId()
   const [hoveredItem, setHoveredItem] = useState(null)
   const hoveredItemRef = useRef(null)
+  const hoveredTileRef = useRef(null)
   const viewportWidthRef = useRef(typeof window !== 'undefined' ? window.innerWidth : 1024)
   const pointerRafRef = useRef(0)
   const pendingPointerRef = useRef({ clientX: 0, clientY: 0 })
@@ -101,19 +107,25 @@ export function useMarqueeHoverTooltip(prefersReducedMotion = false) {
       pointerRafRef.current = 0
       if (!hoveredItemRef.current) return
       mouseX.set(clampTooltipX(pendingPointerRef.current.clientX, viewportWidthRef.current))
-      mouseY.set(pendingPointerRef.current.clientY)
+      mouseY.set(
+        resolveTooltipY(
+          pendingPointerRef.current.clientY,
+          hoveredTileRef.current?.getBoundingClientRect().bottom,
+        ),
+      )
     })
   }, [mouseX, mouseY])
 
   const handleItemHover = useCallback((item, source = 'mouse', e = null) => {
     if (item) {
+      hoveredTileRef.current = e?.currentTarget ?? null
       if (source === 'mouse' && e) {
         mouseX.set(clampTooltipX(e.clientX, viewportWidthRef.current))
-        mouseY.set(e.clientY)
+        mouseY.set(resolveTooltipY(e.clientY, e.currentTarget?.getBoundingClientRect().bottom))
       } else if (source === 'keyboard' && e?.currentTarget) {
         const rect = e.currentTarget.getBoundingClientRect()
         mouseX.set(clampTooltipX(rect.left + rect.width / 2, viewportWidthRef.current))
-        mouseY.set(clampTooltipY(rect.top))
+        mouseY.set(resolveTooltipY(rect.top, rect.bottom))
       }
       hoveredItemRef.current = item
       setHoveredItem(item)

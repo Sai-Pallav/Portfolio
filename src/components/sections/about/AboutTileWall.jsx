@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import { CubeWallGL } from './cubeWall/CubeWallGL'
-import { cubeState, END_YAW, SEQUENCE_SPACING, START_JITTER } from './cubeWall/cubeMotion'
+import { assignStartCells, cellStep, computeChevron, projectChevron, scheduleSlots } from './cubeWall/chevronLayout'
+import { createCubeState, REST_DELAY, restingState, SEQUENCE_SPACING, START_JITTER, turningState } from './cubeWall/cubeMotion'
 import './about-tile-wall.css'
 
 gsap.registerPlugin(ScrollTrigger)
@@ -10,19 +11,28 @@ gsap.registerPlugin(ScrollTrigger)
 const GAP = 3.5
 const MIN_COPY_FIT = 0.6
 const DESKTOP = '(min-width: 768px)'
-const LAST_TILE_END = 0.97
-const MIN_TILE_TURN = 0.04
 const MAX_TILE_TURN = 0.2
 const SETTLED_AT = 0.985
-const TEXT_AFTER_TURN = 0.95
-const TEXT_FADE = 0.05
+/**
+ * The copy mask trails the cleared tiles, in diagonal steps of the wave. A tile spans one step to
+ * either side of its own diagonal; the rest covers the swing of tiles still turning.
+ */
+const MASK_LAG = 2
+/** Lag needed behind a resting cube that waits: it only has to have left the wall plane, not landed. */
+const WAITING_LAG = 0.8
+/** Share of the copy width that text fills in the headline, bio and details blocks. */
+const COPY_REACH = [0.62, 0.95, 0.94]
+/** Distance from a cube's centre to the copy, in cubes, where its dimming is full and where it ends. */
+const COPY_NEAR = 0.3
+const COPY_FAR = 1
+/** Width of the mask's soft edge, in diagonal steps. */
+const MASK_FEATHER = 1
 
-const REST_RECESS = [0.05, 0.16]
-const BEHIND_COPY_RECESS = 0.1
+/** Stacked layout only; desktop uses the parametric chevron. */
+const MOBILE_CASCADE = { topX: 0.13, bottomX: 0.46, maxX: 0.64, halfCols: 1.4, maxCubes: 8, pitch: 41, yaw: -17, restZ: -1.3, scale: 0.92 }
 
 /** @typedef {{ x: number, y: number }} Point */
 /** @typedef {Point & { width: number, height: number }} Plane */
-/** @typedef {Plane} LineBox */
 /** @typedef {ReturnType<typeof measure>} WallLayout */
 /** @typedef {import('./PhotoCard').PortraitAsset} PortraitAsset */
 /** @typedef {ReturnType<typeof import('./aboutConfig').sanitizeAboutConfig>} AboutConfig */
@@ -123,19 +133,22 @@ function measure(section, content, figure, intro, desktop = false, scrubEnabled 
   }
   const portrait = box(figure)
   const copy = box(intro)
-  const heading = box(intro.querySelector('h2') ?? intro)
-  /** @type {LineBox[]} */
-  const lineBoxes = []
-  for (const line of intro.querySelectorAll('[data-about-line]')) {
-    const r = line.getBoundingClientRect()
-    lineBoxes.push({ x: r.left - bounds.left, y: r.top - bounds.top, width: r.width, height: r.height })
-  }
-  const key = [Number(desktop), Number(scrubEnabled), target, fit, width, height, left, top, ...Object.values(portrait), ...Object.values(copy)]
+  // Blocks the cubes dim behind. Each ends where its longest line can end (the role line is typed
+  // live), so cubes in the free space beside the text keep their light.
+  const copyBlocks = [...intro.children].map((node, i) => {
+    const block = box(/** @type {HTMLElement} */ (node))
+    return { ...block, width: block.width * (COPY_REACH[i] ?? 1) }
+  })
+  const viewportHeight = window.innerHeight
+  // Section links land with the section centred, so the overflow is shared by top and bottom.
+  if (scrubEnabled) section.style.scrollMarginTop = `${Math.min(0, (viewportHeight - height) / 2)}px`
+  else section.style.removeProperty('scroll-margin-top')
+  const key = [Number(desktop), Number(scrubEnabled), target, fit, width, height, desktop ? viewportHeight : 0, window.devicePixelRatio, left, top, ...Object.values(portrait), ...Object.values(copy)]
     .map((value) => value.toFixed(2)).join(':')
 
   return {
     width, height, columns, rows, size, pitch, left, top,
-    portrait, copy, heading, lineBoxes, desktop, appliedHeight, key,
+    portrait, copy, copyBlocks, viewportHeight, desktop, appliedHeight, key,
   }
 }
 
@@ -159,24 +172,26 @@ function hash(n) {
  *
  * @param {WallLayout} layout
  * @param {Plane} portraitRect
+ * @param {number} maskLag how far the copy mask trails the cleared tiles, in diagonal steps
  */
-function makeWaveSchedule(layout, portraitRect) {
-  const { columns, rows, left: gridLeft, top: gridTop, size, pitch } = layout
+function makeWaveSchedule(layout, portraitRect, maskLag) {
+  const { columns, rows, left: gridLeft, top: gridTop, size, pitch, copy } = layout
   const totalSteps = Math.max(0, rows - 1) + Math.max(0, columns - 1)
-  const tileTurn = gsap.utils.clamp(
-    MIN_TILE_TURN, MAX_TILE_TURN, LAST_TILE_END / (1 + totalSteps * SEQUENCE_SPACING + START_JITTER),
+
+  // Diagonal coordinate of the wave: a tile's centre sits at its own step number, and larger
+  // values open later. Everything (tiles, trailing resting cubes, copy mask) must be done by
+  // SETTLED_AT, so the turn length is solved from the longest of the three.
+  const diagonal = (/** @type {number} */ x, /** @type {number} */ y) => (
+    (y - gridTop - (x - gridLeft)) / pitch + columns - 1
   )
+  const maskSteps = diagonal(copy.x, copy.y + copy.height) + maskLag + MASK_FEATHER
+  const turns = Math.max(totalSteps * SEQUENCE_SPACING + REST_DELAY, maskSteps * SEQUENCE_SPACING) + 1 + START_JITTER
+  const tileTurn = Math.min(MAX_TILE_TURN, SETTLED_AT / turns)
   const step = SEQUENCE_SPACING * tileTurn
-  const startAt = (/** @type {number} */ column, /** @type {number} */ row) => (
-    (row + (columns - 1 - column)) * step
-  )
   const count = columns * rows
   const starts = new Float32Array(count)
-  const seeds = new Float32Array(count)
   for (let index = 0; index < count; index += 1) {
-    const seed = hash(index)
-    seeds[index] = seed
-    starts[index] = startAt(index % columns, Math.floor(index / columns)) + seed * START_JITTER * tileTurn
+    starts[index] = cellStep(index, columns) * step + hash(index) * START_JITTER * tileTurn
   }
 
   let portraitStart = Infinity
@@ -199,86 +214,148 @@ function makeWaveSchedule(layout, portraitRect) {
   }
   if (!Number.isFinite(portraitStart) || portraitEnd <= portraitStart) {
     portraitStart = 0
-    portraitEnd = LAST_TILE_END
+    portraitEnd = SETTLED_AT
   }
   // Reveal static DOM portrait only after the last portrait tile is 100% sealed (seal = 1 @ t >= 0.96).
   const portraitHandoffStart = Math.max(portraitStart, portraitEnd - Math.min(0.004, tileTurn * 0.03))
 
+  // The mask is a 225deg gradient on the copy box. Its position is a percentage along that axis,
+  // which stays correct under the copy's CSS zoom.
+  const maskSpan = (copy.width + copy.height) / pitch
+  const maskOrigin = diagonal(copy.x + copy.width, copy.y)
+  /** @param {number} progress @returns {number} end of the visible part of the copy, 0 -> 1 + feather */
+  const maskAt = (progress) => (
+    (progress / tileTurn - 1 - START_JITTER) / SEQUENCE_SPACING - maskLag - maskOrigin
+  ) / maskSpan
+  const maskFeather = MASK_FEATHER / maskSpan
+
   return {
-    tileTurn, starts, seeds, portraitHandoffStart, portraitHandoffEnd: portraitEnd,
+    tileTurn, step, starts, portraitHandoffStart, portraitHandoffEnd: portraitEnd, maskAt, maskFeather,
+  }
+}
+
+/** @param {number} luminance relative luminance @returns {number} factor for sRGB-encoded colour */
+function toneFactor(luminance) {
+  return luminance ** (1 / 2.2)
+}
+
+/**
+ * How far a cube stands behind the copy, from its centre: 1 behind text, 0 in the open. Each cube
+ * gets a single value, so its faces always stay evenly lit.
+ *
+ * @param {number} x
+ * @param {number} y
+ * @param {number} cubeSize
+ * @param {Plane[]} blocks
+ */
+function copyOverlap(x, y, cubeSize, blocks) {
+  let distance = Infinity
+  for (const block of blocks) {
+    const dx = Math.max(block.x - x, 0, x - block.x - block.width)
+    const dy = Math.max(block.y - y, 0, y - block.y - block.height)
+    distance = Math.min(distance, Math.hypot(dx, dy))
+  }
+  const t = Math.min(1, Math.max(0, (COPY_FAR - distance / cubeSize) / (COPY_FAR - COPY_NEAR)))
+  return t * t * (3 - 2 * t)
+}
+
+/** @param {number} count */
+function createRestBuffers(count) {
+  return {
+    keep: new Uint8Array(count),
+    start: new Float32Array(count),
+    tiltY: new Float32Array(count),
+    tiltX: new Float32Array(count),
+    roll: new Float32Array(count),
+    lift: new Float32Array(count),
+    tone: new Float32Array(count).fill(1),
+    offsetX: new Float32Array(count),
+    offsetY: new Float32Array(count),
+    scaleMul: new Float32Array(count).fill(1),
+    shearX: new Float32Array(count),
+    shearY: new Float32Array(count),
   }
 }
 
 /**
- * Compute resting cube buffers and resolved cube descriptors from either Auto Cascade or Custom layout.
+ * Which closed cell travels to which chevron slot, when, and how far the copy mask must trail so that
+ * it never uncovers text above a cube that is still waiting in the wall.
  *
  * @param {WallLayout} layout
  * @param {Plane} portraitRect
  * @param {AboutConfig} config
  */
-function computeRestCubes(layout, portraitRect, config) {
-  const { columns, rows, desktop, width, copy, left: gridLeft, top: gridTop, size, pitch } = layout
-  const count = columns * rows
-  const keep = new Uint8Array(count)
-  const tiltY = new Float32Array(count)
-  const tiltX = new Float32Array(count)
-  const recess = new Float32Array(count)
-  const tone = new Float32Array(count).fill(1)
-  const offsetX = new Float32Array(count)
-  const offsetY = new Float32Array(count)
-  const scaleMul = new Float32Array(count).fill(1)
-  /** @type {AboutConfig['customCubes']} */
-  const resolvedCubes = []
-  let hasLeftovers = false
-
-  const reach = size * 0.25
-  const behindCopyTone = config.style.behindCopyTone
-
-  if (config.cubeMode === 'custom' && desktop) {
-    for (const item of config.customCubes) {
-      const row = Math.max(0, Math.min(rows - 1, Math.round(item.row)))
-      const col = Math.max(0, Math.min(columns - 1, Math.round(item.col)))
-      const index = row * columns + col
-      const x = gridLeft + col * pitch + item.offsetX
-      const y = gridTop + row * pitch + item.offsetY
-      const behindCopy = x + size > copy.x - reach && x < copy.x + copy.width + reach &&
-        y + size > copy.y - reach && y < copy.y + copy.height + reach
-      const resolvedTone = item.toneMode === 'bright'
-        ? 1
-        : item.toneMode === 'dim'
-          ? behindCopyTone
-          : behindCopy
-            ? behindCopyTone
-            : 1
-
-      keep[index] = 1
-      tiltX[index] = item.pitch
-      tiltY[index] = item.yaw
-      recess[index] = item.recess
-      tone[index] = resolvedTone
-      offsetX[index] = item.offsetX
-      offsetY[index] = item.offsetY
-      scaleMul[index] = item.scale
-      hasLeftovers = true
-      resolvedCubes.push({
-        ...item,
-        row,
-        col,
-        tone: resolvedTone,
-      })
-    }
-    return { keep, tiltY, tiltX, recess, tone, offsetX, offsetY, scaleMul, hasLeftovers, resolvedCubes }
+function planChevron(layout, portraitRect, config) {
+  const chevron = computeChevron(layout, portraitRect, config.chevron)
+  const cells = assignStartCells(layout, portraitRect, chevron)
+  const world = projectChevron(layout, chevron, config.chevron)
+  const slotSteps = scheduleSlots(layout, world, cells)
+  const { columns, left, top, size, pitch, copy } = layout
+  let maskLag = MASK_LAG
+  for (let slot = 0; slot < cells.length; slot += 1) {
+    const cell = cells[slot]
+    if (cell < 0) continue
+    const x = left + (cell % columns) * pitch
+    const y = top + Math.floor(cell / columns) * pitch
+    const coversCopy = x < copy.x + copy.width && x + size > copy.x && y < copy.y + copy.height && y + size > copy.y
+    if (coversCopy) maskLag = Math.max(maskLag, slotSteps[slot] - cellStep(cell, columns) + WAITING_LAG)
   }
+  return { chevron, world, cells, slotSteps, maskLag }
+}
 
-  const halfCols = desktop ? config.auto.halfColsDesktop : config.auto.halfColsMobile
-  const half = halfCols * pitch / width
+/**
+ * Desktop resting pose: every kept wall cube travels from its closed cell to one slot of the
+ * parametric chevron. All cubes share the same size, depth and rotation.
+ *
+ * @param {WallLayout} layout
+ * @param {ReturnType<typeof planChevron>} plan
+ * @param {AboutConfig} config
+ * @param {ReturnType<typeof makeWaveSchedule>} wave
+ */
+function computeRestChevron(layout, plan, config, wave) {
+  const { columns, rows, left, top, size, pitch } = layout
+  const params = config.chevron
+  const rest = createRestBuffers(columns * rows)
+  const { chevron, world, cells, slotSteps } = plan
+
+  for (let slot = 0; slot < cells.length; slot += 1) {
+    const index = cells[slot]
+    if (index < 0) continue
+    rest.keep[index] = 1
+    rest.start[index] = slotSteps[slot] * wave.step + REST_DELAY * wave.tileTurn
+    rest.offsetX[index] = world.x[slot] - (left + (index % columns) * pitch + size / 2)
+    rest.offsetY[index] = world.y[slot] - (top + Math.floor(index / columns) * pitch + size / 2)
+    // setCube measures lift from the closed pose, whose centre sits half a cube behind z = 0.
+    rest.lift[index] = world.z + size / 2
+    rest.tiltX[index] = params.restRotX
+    rest.tiltY[index] = params.restRotY
+    rest.roll[index] = params.restRotZ
+    rest.scaleMul[index] = world.scale
+    rest.shearX[index] = world.shearX[slot]
+    rest.shearY[index] = world.shearY[slot]
+    const overlap = copyOverlap(chevron.x[slot], chevron.y[slot], chevron.cubeSize, layout.copyBlocks)
+    rest.tone[index] = toneFactor(1 + (config.style.behindCopyTone - 1) * overlap)
+  }
+  return { ...rest, chevron }
+}
+
+/**
+ * Stacked mobile resting pose: a sparse cascade of cubes that stay in their own wall cells.
+ *
+ * @param {WallLayout} layout
+ * @param {Plane} portraitRect
+ * @param {AboutConfig} config
+ * @param {ReturnType<typeof makeWaveSchedule>} wave
+ */
+function computeRestCascade(layout, portraitRect, config, wave) {
+  const { columns, rows, width, copy, left: gridLeft, top: gridTop, size, pitch } = layout
+  const rest = createRestBuffers(columns * rows)
+  const { keep, tiltY, tiltX, lift, tone } = rest
+  const reach = size * 0.25
+  const { behindCopyTone } = config.style
+
+  const half = MOBILE_CASCADE.halfCols * pitch / width
   const portraitPad = size * 0.1
-  const maxCubes = desktop ? config.auto.maxCubesDesktop : config.auto.maxCubesMobile
-  const restPitch = config.style.pitch
-  const restYaw = config.style.yaw
-  const ribbonTopX = config.auto.topX
-  const ribbonBottomX = desktop ? config.auto.bottomX : Math.max(config.auto.bottomX, 0.46)
-  const ribbonMaxX = desktop ? config.auto.maxX : Math.max(config.auto.maxX, 0.64)
 
   /** @type {{ index: number, row: number, column: number, weight: number, x: number, y: number }[][]} */
   const byRow = Array.from({ length: rows }, () => [])
@@ -286,12 +363,12 @@ function computeRestCubes(layout, portraitRect, config) {
   for (let row = 0; row < rows; row += 1) {
     const along = rows > 1 ? row / (rows - 1) : 0
     const wander = (hash(row * 7 + 3) - 0.5) * 0.5 * pitch / width
-    const centre = ribbonTopX + (ribbonBottomX - ribbonTopX) * along + wander
+    const centre = MOBILE_CASCADE.topX + (MOBILE_CASCADE.bottomX - MOBILE_CASCADE.topX) * along + wander
     for (let column = 0; column < columns; column += 1) {
       const x = gridLeft + column * pitch
       const y = gridTop + row * pitch
       const fx = (x + size / 2) / width
-      if (fx > ribbonMaxX) continue
+      if (fx > MOBILE_CASCADE.maxX) continue
       const underPortrait =
         x < portraitRect.x + portraitRect.width + portraitPad &&
         x + size > portraitRect.x - portraitPad &&
@@ -313,7 +390,7 @@ function computeRestCubes(layout, portraitRect, config) {
   }
 
   let keptCount = 0
-  for (let row = 0; row < rows && keptCount < maxCubes; row += 1) {
+  for (let row = 0; row < rows && keptCount < MOBILE_CASCADE.maxCubes; row += 1) {
     const rowCandidates = byRow[row]
     rowCandidates.sort((a, b) => b.weight - a.weight)
     for (const { index, column, weight, x, y } of rowCandidates) {
@@ -328,37 +405,18 @@ function computeRestCubes(layout, portraitRect, config) {
       const behindCopy = x + size > copy.x - reach && x < copy.x + copy.width + reach &&
         y + size > copy.y - reach && y < copy.y + copy.height + reach
       keep[index] = 1
-      const cPitch = restPitch * (0.93 + 0.14 * hash(index * 5 + 2))
-      const cYaw = restYaw * (0.88 + 0.24 * hash(index * 3 + 1))
-      const baseRecess = REST_RECESS[0] + (REST_RECESS[1] - REST_RECESS[0]) * hash(index * 7 + 4)
-      const safeTopRecess = row === 0 ? Math.max(baseRecess, 0.12) : baseRecess
-      const cRecess = safeTopRecess + (behindCopy ? BEHIND_COPY_RECESS : 0)
-      const cTone = behindCopy ? behindCopyTone : 1
-
-      tiltX[index] = cPitch
-      tiltY[index] = cYaw
-      recess[index] = cRecess
-      tone[index] = cTone
+      rest.scaleMul[index] = MOBILE_CASCADE.scale
+      rest.start[index] = wave.starts[index] + REST_DELAY * wave.tileTurn
+      tiltX[index] = MOBILE_CASCADE.pitch * (0.93 + 0.14 * hash(index * 5 + 2))
+      tiltY[index] = MOBILE_CASCADE.yaw * (0.88 + 0.24 * hash(index * 3 + 1))
+      lift[index] = (MOBILE_CASCADE.restZ + 0.5) * size
+      tone[index] = behindCopy ? toneFactor(behindCopyTone) : 1
       keptCount += 1
-      hasLeftovers = true
-      resolvedCubes.push({
-        id: `auto-${row}-${column}`,
-        row,
-        col: column,
-        offsetX: 0,
-        offsetY: 0,
-        pitch: Math.round(cPitch * 10) / 10,
-        yaw: Math.round(cYaw * 10) / 10,
-        recess: Math.round(cRecess * 1000) / 1000,
-        scale: 1,
-        toneMode: 'auto',
-        tone: cTone,
-      })
       break
     }
   }
 
-  return { keep, tiltY, tiltX, recess, tone, offsetX, offsetY, scaleMul, hasLeftovers, resolvedCubes }
+  return { ...rest, chevron: null }
 }
 
 /**
@@ -370,7 +428,7 @@ function computeRestCubes(layout, portraitRect, config) {
  *   portrait: PortraitAsset | null,
  *   scrubEnabled: boolean,
  *   config: AboutConfig,
- *   onWallSnapshot?: (snapshot: { layout: WallLayout, portraitRect: Plane, autoCubes: AboutConfig['customCubes'] }) => void,
+ *   onWallSnapshot?: (snapshot: { layout: WallLayout, portraitRect: Plane, chevron: ReturnType<typeof computeChevron> | null }) => void,
  *   onSettled: (settled: boolean) => void,
  *   onUnsupported: () => void
  * }} props
@@ -378,7 +436,6 @@ function computeRestCubes(layout, portraitRect, config) {
 export default function AboutTileWall({ sectionRef, contentRef, introRef, portraitRef, portrait, scrubEnabled, config, onWallSnapshot, onSettled, onUnsupported }) {
   const wallRef = useRef(/** @type {HTMLDivElement | null} */(null))
   const glRef = useRef(/** @type {CubeWallGL | null} */(null))
-  const canvasRef = useRef(/** @type {HTMLCanvasElement | null} */(null))
   const geometryKey = useRef(/** @type {string | null} */(null))
   const triggerRef = useRef(/** @type {ScrollTrigger | null} */(null))
   const resizeProgress = useRef(/** @type {number | null} */(null))
@@ -386,13 +443,23 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
   const [layout, setLayout] = useState(/** @type {WallLayout | null} */(null))
   const image = useMemo(() => (layout ? portraitBounds(layout.portrait, portrait) : null), [layout, portrait])
   const frame = image ?? layout?.portrait ?? null
+  const plan = useMemo(
+    () => (scrubEnabled && layout?.desktop && frame ? planChevron(layout, frame, config) : null),
+    [config, frame, layout, scrubEnabled],
+  )
+  const maskLag = plan?.maskLag ?? MASK_LAG
   const waveSchedule = useMemo(
-    () => (scrubEnabled && layout && frame ? makeWaveSchedule(layout, frame) : null),
-    [frame, layout, scrubEnabled],
+    () => (scrubEnabled && layout && frame ? makeWaveSchedule(layout, frame, maskLag) : null),
+    [frame, layout, maskLag, scrubEnabled],
   )
   const restData = useMemo(
-    () => (scrubEnabled && layout && frame ? computeRestCubes(layout, frame, config) : null),
-    [config, frame, layout, scrubEnabled],
+    () => {
+      if (!waveSchedule || !layout || !frame) return null
+      return plan
+        ? computeRestChevron(layout, plan, config, waveSchedule)
+        : computeRestCascade(layout, frame, config, waveSchedule)
+    },
+    [config, frame, layout, plan, waveSchedule],
   )
   const restDataRef = useRef(restData)
   const previewSettledRef = useRef(config.previewSettled)
@@ -459,6 +526,7 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
       media.revert()
       section.style.removeProperty('--about-section-height')
       section.style.removeProperty('--about-fit')
+      section.style.removeProperty('scroll-margin-top')
     }
   }, [contentRef, introRef, portraitRef, scrubEnabled, sectionRef])
 
@@ -473,94 +541,43 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
     onWallSnapshot({
       layout,
       portraitRect: frame,
-      autoCubes: restData.resolvedCubes,
+      chevron: restData.chevron,
     })
   }, [frame, layout, onWallSnapshot, restData])
 
-  // Keep WebGL context and IntersectionObserver warm across resizes and portrait decodes.
+  // One effect owns the renderer: it survives resizes and portrait decodes, and is released on
+  // unmount, StrictMode replay or when motion is turned off.
   useLayoutEffect(() => {
     const section = sectionRef.current
     const wall = wallRef.current
-    if (!scrubEnabled || !section || !wall) return
+    if (!hasSchedule || !section || !wall) return
 
-    let gl = glRef.current
-    if (!gl) {
-      const canvas = document.createElement('canvas')
-      canvas.className = 'about-wall__gl'
-      try {
-        wall.prepend(canvas)
-        gl = new CubeWallGL(canvas, wall)
-        glRef.current = gl
-        canvasRef.current = canvas
-      } catch {
-        canvas.remove()
-        onUnsupported()
-        return
-      }
+    const canvas = document.createElement('canvas')
+    canvas.className = 'about-wall__gl'
+    wall.append(canvas)
+    let gl = /** @type {CubeWallGL | null} */ (null)
+    try {
+      gl = new CubeWallGL(canvas, wall)
+    } catch {
+      canvas.remove()
+      onUnsupported()
+      return
     }
+    glRef.current = gl
 
     const visibility = new IntersectionObserver(
-      ([entry]) => glRef.current?.setVisible(entry.isIntersecting),
+      ([entry]) => gl.setVisible(entry.isIntersecting),
       { rootMargin: '200px 0px' },
     )
     visibility.observe(section)
 
     return () => {
       visibility.disconnect()
-    }
-  }, [hasSchedule, onUnsupported, scrubEnabled, sectionRef])
-
-  useEffect(() => {
-    if (scrubEnabled) return
-    const gl = glRef.current
-    if (gl) {
-      gl.dispose()
       glRef.current = null
+      gl.dispose()
+      canvas.remove()
     }
-    if (canvasRef.current) {
-      canvasRef.current.remove()
-      canvasRef.current = null
-    }
-  }, [scrubEnabled])
-
-  useEffect(() => {
-    return () => {
-      const gl = glRef.current
-      if (gl) {
-        gl.dispose()
-        glRef.current = null
-      }
-      if (canvasRef.current) {
-        canvasRef.current.remove()
-        canvasRef.current = null
-      }
-    }
-  }, [])
-
-  useEffect(() => {
-    const gl = glRef.current
-    if (!gl || !layout || !scrubEnabled) return
-    const imgRect = portraitBounds(layout.portrait, portrait)
-    if (!imgRect || !portrait?.src) return
-
-    const existingImg = portraitRef.current?.querySelector('img')
-    if (existingImg && existingImg.complete && existingImg.naturalWidth > 0) {
-      gl.setPortrait(existingImg, imgRect)
-      gl.render()
-      return
-    }
-
-    let cancelled = false
-    const textureImg = new Image()
-    textureImg.decoding = 'async'
-    textureImg.src = portrait.src
-    textureImg.decode().then(() => {
-      if (cancelled || gl.disposed) return
-      gl.setPortrait(textureImg, imgRect)
-      gl.render()
-    }).catch(() => { })
-    return () => { cancelled = true }
-  }, [layout, portrait, portraitRef, scrubEnabled])
+  }, [hasSchedule, onUnsupported, sectionRef])
 
   useLayoutEffect(() => {
     const gl = glRef.current
@@ -571,24 +588,17 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
     const portraitNode = portraitRef.current
     if (!section || !intro || !wall) return
 
-    const lines = intro.querySelectorAll('[data-about-line]')
-    const { desktop, size, pitch, left: gridLeft, top: gridTop, lineBoxes } = layout
-    const { tileTurn, starts, seeds, portraitHandoffStart, portraitHandoffEnd } = waveSchedule
-    const stacked = layout.copy.y >= layout.portrait.y + layout.portrait.height
+    const { desktop, size } = layout
+    const { tileTurn, starts, portraitHandoffStart, portraitHandoffEnd, maskAt, maskFeather } = waveSchedule
 
     gl.setLayout({ ...layout, gap: GAP, desktop })
     gl.setFeather(config.image.feather)
-    const imgRect = portraitBounds(layout.portrait, portrait)
-    if (imgRect && portrait?.src) {
-      const existingImg = portraitNode?.querySelector('img')
-      if (existingImg && existingImg.complete && existingImg.naturalWidth > 0) {
-        gl.setPortrait(existingImg, imgRect)
-      }
-    }
+    // `portrait` is set once the <img> has decoded, so the texture can share that element.
+    gl.setPortrait(portraitNode?.querySelector('img') ?? null, portraitBounds(layout.portrait, portrait))
 
     const count = starts.length
     const invTurn = 1 / tileTurn
-    const cube = { yaw: 0, pitch: 0, roll: 0, lift: 0, alpha: 1, settle: 0, seal: 0 }
+    const cube = createCubeState()
     // 1 = closed @ 0, 2 = active (0 < t < 1), 3 = settled @ 1
     const writtenPhase = new Uint8Array(count).fill(1)
 
@@ -596,27 +606,6 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
       const timeline = gsap.timeline({ paused: true })
       const wave = { progress: 0 }
       timeline.to(wave, { progress: 1, duration: 1, ease: 'none' }, 0)
-
-      let previousEntrance = 0
-      for (let i = 0; i < lines.length; i += 1) {
-        const line = lines[i]
-        const box = lineBoxes[i]
-        if (!box) continue
-        let lastCover = -1
-        for (let index = 0; index < count; index += 1) {
-          const x = gridLeft + (index % layout.columns) * pitch
-          const y = gridTop + Math.floor(index / layout.columns) * pitch
-          if (x + size > box.x && x < box.x + box.width && y + size > box.y && y < box.y + box.height) {
-            lastCover = Math.max(lastCover, starts[index])
-          }
-        }
-        const cleared = lastCover < 0 ? 0 : lastCover + tileTurn * TEXT_AFTER_TURN
-        const entrance = Math.min(SETTLED_AT - 0.02, Math.max(cleared, previousEntrance + 0.01))
-        timeline.fromTo(line, { opacity: 0, x: stacked ? 0 : 8, y: -6 }, {
-          opacity: 1, x: 0, y: 0, duration: Math.min(TEXT_FADE, SETTLED_AT - entrance), ease: 'sine.out', immediateRender: false,
-        }, entrance)
-        previousEntrance = entrance
-      }
 
       // Single uninterrupted DOM portrait <img> sits behind WebGL: hidden while closed, shown
       // beneath opaque sealed portrait tiles right before portraitHandoffEnd, then WebGL portrait
@@ -632,9 +621,9 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
       let ready = false
       let lastProgress = -1
 
-      /** @param {number} scrollProgress */
-      function syncSettled(scrollProgress) {
-        const settled = previewSettledRef.current || (scrollProgress >= SETTLED_AT && timeline.progress() >= SETTLED_AT)
+      /** @param {number} progress */
+      function syncSettled(progress) {
+        const settled = progress >= SETTLED_AT
         if (settled === lastSettled) return
         onSettled(settled)
         lastSettled = settled
@@ -645,36 +634,46 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
         return gsap.utils.clamp(0, 1, (scroll - trigger.start) / (trigger.end - trigger.start))
       }
 
+      let lastMask = ''
+      /**
+       * Reveal the copy strictly behind the wave. Written in the same call as the cubes, from the
+       * same progress, so copy and wall cannot disagree in either scroll direction.
+       * @param {number} progress
+       */
+      function syncMask(progress) {
+        const front = maskAt(progress)
+        const state = front <= 0 ? 'hidden' : front >= 1 + maskFeather ? 'open' : 'partial'
+        if (state !== lastMask) {
+          intro.dataset.copyMask = state
+          lastMask = state
+        }
+        if (state === 'partial') {
+          intro.style.setProperty('--copy-mask-end', `${(front * 100).toFixed(3)}%`)
+          intro.style.setProperty('--copy-mask-start', `${((front - maskFeather) * 100).toFixed(3)}%`)
+        }
+      }
+
       function update() {
         const rest = restDataRef.current
         if (!rest) return
-        const forced = previewSettledRef.current
-        const progress = forced ? 1 : timeline.time()
+        const progress = previewSettledRef.current ? 1 : timeline.time()
         if (ready && progress === lastProgress) return
         lastProgress = progress
 
-        const trigger = triggerRef.current
-        const scroll = trigger?.scroll() ?? window.scrollY
-        syncSettled(forced ? 1 : (trigger ? progressAtScroll(trigger, scroll) : progress))
-
-        if (!rest.hasLeftovers && progress >= LAST_TILE_END) {
-          const fade = Math.max(0, 1 - (progress - LAST_TILE_END) / Math.max(0.001, SETTLED_AT - LAST_TILE_END))
-          wall.style.opacity = String(fade)
-        } else {
-          wall.style.opacity = '1'
-        }
+        syncSettled(progress)
+        syncMask(progress)
 
         // Instant zero-flash cutover once the last portrait tile finishes flipping.
         gl.setPortraitFade(progress >= portraitHandoffEnd ? 0 : 1)
 
-        const { keep, tiltY, tiltX, recess, tone, offsetX, offsetY, scaleMul } = rest
+        const { keep, start, tiltY, tiltX, roll, lift, tone, offsetX, offsetY, scaleMul, shearX, shearY } = rest
 
         for (let index = 0; index < count; index += 1) {
-          const t = (progress - starts[index]) * invTurn
+          const t = (progress - (keep[index] ? start[index] : starts[index])) * invTurn
           if (t <= 0) {
             if (writtenPhase[index] === 1) continue
             writtenPhase[index] = 1
-            gl.setCube(index, 0, 0, 1)
+            gl.closeCube(index)
           } else if (t >= 1) {
             if (writtenPhase[index] === 3) continue
             writtenPhase[index] = 3
@@ -682,10 +681,10 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
               gl.setCube(
                 index,
                 0,
-                -recess[index] * size,
+                lift[index],
                 1,
                 0,
-                0,
+                roll[index],
                 tiltY[index],
                 tiltX[index],
                 tone[index],
@@ -695,52 +694,69 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
                 offsetX[index],
                 offsetY[index],
                 scaleMul[index],
+                shearX[index],
+                shearY[index],
+                1,
               )
             } else {
-              gl.setCube(index, END_YAW, 0, 0, 0, 0, 0, 0, 1, 0, true, 1)
+              gl.landCube(index)
             }
           } else {
             writtenPhase[index] = 2
             if (keep[index]) {
-              cubeState(t, seeds[index], cube, true)
-              const settle = cube.settle
+              restingState(t, cube)
+              const { recede, settle } = cube
               gl.setCube(
                 index,
                 0,
-                -recess[index] * size * settle,
+                lift[index] * recede,
                 1,
                 0,
-                0,
+                roll[index] * settle,
                 tiltY[index] * settle,
                 tiltX[index] * settle,
-                1 + (tone[index] - 1) * settle,
-                settle,
+                1 + (tone[index] - 1) * recede,
+                recede,
                 false,
                 0,
                 offsetX[index] * settle,
                 offsetY[index] * settle,
-                1 + (scaleMul[index] - 1) * settle,
+                1 + (scaleMul[index] - 1) * (scaleMul[index] < 1 ? cube.shrink : cube.grow),
+                shearX[index] * settle,
+                shearY[index] * settle,
+                cube.depth,
               )
             } else {
-              cubeState(t, seeds[index], cube)
+              turningState(t, cube)
               gl.setCube(
                 index,
                 cube.yaw,
                 cube.lift * size,
                 cube.alpha,
                 cube.pitch,
-                cube.roll,
+                0,
                 0,
                 0,
                 1,
                 0,
                 true,
                 cube.seal,
+                0,
+                0,
+                cube.scale,
+                0,
+                0,
+                cube.depth,
               )
             }
           }
         }
         gl.render()
+      }
+
+      function drawRestFirst() {
+        if (restDataRef.current) gl.setDrawFirst(restDataRef.current.keep)
+        writtenPhase.fill(0)
       }
 
       redrawRef.current = () => {
@@ -750,7 +766,7 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
         } else if (trigger) {
           timeline.totalProgress(progressAtScroll(trigger, trigger.scroll()), true)
         }
-        writtenPhase.fill(0)
+        drawRestFirst()
         lastProgress = -1
         update()
       }
@@ -772,10 +788,11 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
         animation: timeline,
         trigger: section,
         start: desktop ? 'top 80%' : 'top 85%',
-        end: desktop ? 'bottom 106%' : 'bottom 105%',
+        // Desktop finishes when the section fills the screen. Links land there or, once scroll-margin is
+        // set, a few pixels further with the section centred; a direct #about load is always complete.
+        end: desktop ? 'top top' : 'bottom 105%',
         scrub: 0.6,
         invalidateOnRefresh: true,
-        onUpdate: (self) => syncSettled(self.progress),
         onRefreshInit: () => {
           if (ready) refreshProgress = timeline.totalProgress()
         },

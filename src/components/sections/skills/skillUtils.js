@@ -1,5 +1,7 @@
 import dbmsIconUrl from '../../../assets/icons/dbms.svg'
 import networkingIconUrl from '../../../assets/icons/networking.svg'
+import flaskIconUrl from '../../../assets/icons/flask.svg'
+import scikitlearnIconUrl from '../../../assets/icons/scikitlearn.svg'
 import pandasIconUrl from '../../../assets/icons/pandas.svg'
 import xgboostIconUrl from '../../../assets/icons/xgboost.svg'
 import ragFaissIconUrl from '../../../assets/icons/rag-faiss.svg'
@@ -17,6 +19,8 @@ const DEVICON_CDN_BASE = 'https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/i
 const LOCAL_SKILL_ICONS = Object.freeze({
   dbms: dbmsIconUrl,
   networking: networkingIconUrl,
+  flask: flaskIconUrl,
+  scikitlearn: scikitlearnIconUrl,
   pandas: pandasIconUrl,
   xgboost: xgboostIconUrl,
   'rag-faiss': ragFaissIconUrl,
@@ -27,7 +31,37 @@ const LOCAL_SKILL_ICONS = Object.freeze({
  * Icon slugs requiring CSS `invert(1)` on dark glass surfaces.
  * @type {readonly string[]}
  */
-export const DARK_SKILL_ICONS = Object.freeze(['express', 'flask', 'github'])
+export const DARK_SKILL_ICONS = Object.freeze(['express', 'github'])
+
+/**
+ * Optical size corrections for marquee icons: solid shapes shrink and thin
+ * shapes grow so every logo carries a similar visual weight.
+ * @type {Readonly<Record<string, number>>}
+ */
+const SKILL_ICON_SCALE = Object.freeze({
+  cplusplus: 0.9,
+  azure: 0.88,
+  pandas: 0.94,
+  numpy: 0.92,
+  javascript: 0.74,
+  html5: 0.88,
+  css3: 0.88,
+  nodejs: 0.88,
+  flask: 1.08,
+  mongodb: 1.06,
+  mysql: 1.1,
+  git: 0.88,
+  github: 0.9,
+  postman: 0.86,
+})
+
+/**
+ * @param {string | null | undefined} icon
+ * @returns {number}
+ */
+export function getSkillIconScale(icon) {
+  return SKILL_ICON_SCALE[icon] ?? 1
+}
 
 /**
  * Build the icon URL (local SVG override or Devicon SVG) for a given skill icon slug.

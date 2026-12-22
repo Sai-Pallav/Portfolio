@@ -1,4 +1,5 @@
 import { motion, useInView, useReducedMotion } from 'framer-motion'
+import { createPortal } from 'react-dom'
 import { useRef, useState, useEffect, useCallback, useMemo, memo } from 'react'
 import { cn } from '@/lib/utils'
 import {
@@ -11,13 +12,13 @@ import {
   MARQUEE_VIEWPORT_CONFIG,
 } from '@/components/sections/skills/skillsConfig'
 import { useMarqueeHoverTooltip } from '@/components/sections/skills/hooks/useMarqueeHoverTooltip'
+import SkillTilePlinth, { SkillTilePlinthDefs } from '@/components/sections/skills/SkillTilePlinth'
 
 const REDUCED_MOTION_TRANSITION = { duration: 0 }
 const REDUCED_TOOLTIP_VARIANTS = {
   hidden: { opacity: 0, scale: 1 },
   visible: { opacity: 1, scale: 1 },
 }
-const ACCENT_BORDER_STYLE = { border: '1px solid var(--accent)' }
 const TILE_SIZE_STYLE = {
   width: 'var(--marquee-tile-size)',
   height: 'var(--marquee-tile-size)',
@@ -173,7 +174,8 @@ const MarqueeCard = memo(function MarqueeCard({
       aria-describedby={isFocused ? tooltipId : undefined}
       aria-hidden={!isKeyboardTabStop ? 'true' : undefined}
     >
-      <div className="skills-marquee-surface absolute inset-0 overflow-hidden border border-white/[0.04] shadow-[inset_0_1px_1px_rgba(255,255,255,0.05),0_4px_12px_rgba(0,0,0,0.4)] flex flex-col items-center justify-center group-focus-visible/tile:ring-2 group-focus-visible/tile:ring-[var(--accent)] group-focus-visible/tile:ring-offset-4 group-focus-visible/tile:ring-offset-[var(--bg)]">
+      <SkillTilePlinth />
+      <div className="skills-marquee-surface absolute inset-0 overflow-hidden border border-white/[0.04] flex flex-col items-center justify-center group-focus-visible/tile:outline group-focus-visible/tile:outline-2 group-focus-visible/tile:outline-[var(--accent)] group-focus-visible/tile:outline-offset-4">
         <div className="absolute inset-0 pointer-events-none bg-white/[0.02]" />
         <div className="skills-marquee-highlight absolute inset-0 pointer-events-none" />
 
@@ -181,10 +183,7 @@ const MarqueeCard = memo(function MarqueeCard({
           ? renderCardContent(item, { prefersReducedMotion, shouldEagerLoad })
           : defaultRenderCardContent(item, { shouldEagerLoad })}
 
-        <div
-          className="skills-marquee-accent-border absolute inset-0 pointer-events-none"
-          style={ACCENT_BORDER_STYLE}
-        />
+        <div className="skills-marquee-accent-border absolute inset-0 pointer-events-none" />
       </div>
     </div>
   )
@@ -381,34 +380,41 @@ export const ThreeDMarquee = memo(function ThreeDMarquee({
       className={cn('relative w-full', className)}
       onPointerMove={handleContainerPointerMove}
     >
-      {/* ── Tooltip: Cursor-following Card ── */}
-      <motion.div
-        id={tooltipId}
-        role="tooltip"
-        aria-hidden={!hoveredItem ? 'true' : undefined}
-        className="fixed top-0 left-0 z-[100] pointer-events-none select-none"
-        style={{
-          x: cursorX,
-          y: cursorY,
-          translateX: '-50%',
-          translateY: '-120%',
-        }}
-        initial="hidden"
-        animate={hoveredItem ? 'visible' : 'hidden'}
-        variants={prefersReducedMotion ? REDUCED_TOOLTIP_VARIANTS : MARQUEE_TOOLTIP_VARIANTS}
-        transition={prefersReducedMotion ? REDUCED_MOTION_TRANSITION : MARQUEE_TOOLTIP_TRANSITION}
-      >
-        <div
-          className="relative p-4 rounded-2xl min-w-[230px] max-w-[275px] border border-white/[0.06] backdrop-blur-md overflow-hidden"
-          style={TOOLTIP_SURFACE_STYLE}
+      {/* ── Shared SVG defs for 3D tile mechanical plinths ── */}
+      <SkillTilePlinthDefs />
+
+      {/* ── Tooltip: Cursor-following Card. Portaled because the section's layout
+          containment would otherwise anchor position: fixed to the section ── */}
+      {createPortal(
+        <motion.div
+          id={tooltipId}
+          role="tooltip"
+          aria-hidden={!hoveredItem ? 'true' : undefined}
+          className="fixed top-0 left-0 z-[100] pointer-events-none select-none"
+          style={{
+            x: cursorX,
+            y: cursorY,
+            translateX: '-50%',
+            translateY: '-120%',
+          }}
+          initial="hidden"
+          animate={hoveredItem ? 'visible' : 'hidden'}
+          variants={prefersReducedMotion ? REDUCED_TOOLTIP_VARIANTS : MARQUEE_TOOLTIP_VARIANTS}
+          transition={prefersReducedMotion ? REDUCED_MOTION_TRANSITION : MARQUEE_TOOLTIP_TRANSITION}
         >
-          {hoveredItem && (
-            renderTooltip
-              ? renderTooltip(hoveredItem)
-              : defaultRenderTooltip(hoveredItem)
-          )}
-        </div>
-      </motion.div>
+          <div
+            className="relative p-4 rounded-2xl min-w-[230px] max-w-[275px] border border-white/[0.06] backdrop-blur-md overflow-hidden"
+            style={TOOLTIP_SURFACE_STYLE}
+          >
+            {hoveredItem && (
+              renderTooltip
+                ? renderTooltip(hoveredItem)
+                : defaultRenderTooltip(hoveredItem)
+            )}
+          </div>
+        </motion.div>,
+        document.body,
+      )}
 
       {hasColumnHeaders && (
         <ul aria-hidden="true" className="skills-marquee-category-legend">
