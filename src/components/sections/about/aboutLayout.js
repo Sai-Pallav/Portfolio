@@ -5,6 +5,8 @@ export const GAP = 3.5
 const MIN_COPY_FIT = 0.6
 /** Share of the copy width that text fills in the headline, bio and details blocks. */
 const COPY_REACH = [0.62, 0.95, 0.94]
+/** Light behind the portrait: centre and radii, as shares of the figure. */
+const LIGHT = { x: 0.5, y: 0.34, rx: 0.72, ry: 0.62 }
 
 /** @typedef {ReturnType<typeof measure>} WallLayout */
 
@@ -115,6 +117,13 @@ export function measure(section, content, figure, intro, desktop = false, scrubE
   }
   const portrait = box(figure)
   const copy = box(intro)
+  // The page paints this light and the turning portrait tiles repeat it, so both take it from here.
+  const light = {
+    x: portrait.x + portrait.width * LIGHT.x,
+    y: portrait.y + portrait.height * LIGHT.y,
+    rx: portrait.width * LIGHT.rx,
+    ry: portrait.height * LIGHT.ry,
+  }
   const measured = sizesOf([section, content, figure, intro])
   // Blocks the cubes dim behind. Each ends where its longest line can end (the role line is typed
   // live), so cubes in the free space beside the text keep their light.
@@ -122,6 +131,8 @@ export function measure(section, content, figure, intro, desktop = false, scrubE
     const block = box(/** @type {HTMLElement} */ (node))
     return { ...block, width: block.width * (COPY_REACH[i] ?? 1) }
   })
+  section.style.setProperty('--light-at', `${light.x.toFixed(1)}px ${light.y.toFixed(1)}px`)
+  section.style.setProperty('--light-size', `${light.rx.toFixed(1)}px ${light.ry.toFixed(1)}px`)
   const viewportHeight = window.innerHeight
   // Section links land with the section centred, so the overflow is shared by top and bottom.
   if (scrubEnabled) section.style.scrollMarginTop = `${Math.min(0, (viewportHeight - height) / 2)}px`
@@ -131,6 +142,6 @@ export function measure(section, content, figure, intro, desktop = false, scrubE
 
   return {
     width, height, columns, rows, size, pitch, left, top,
-    portrait, copy, copyBlocks, viewportHeight, desktop, appliedHeight, measured, key,
+    portrait, light, copy, copyBlocks, viewportHeight, desktop, appliedHeight, measured, key,
   }
 }

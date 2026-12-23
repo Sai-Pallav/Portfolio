@@ -4,6 +4,9 @@
   --mosaic-base: color-mix(in srgb, var(--bg-surface) 52%, var(--about-ground));
   --mosaic-air: color-mix(in srgb, var(--about-mist) 7%, var(--bg-surface));
   --mosaic-glint: color-mix(in srgb, var(--accent-hover) 58%, var(--text-heading));
+  /* Light behind the portrait: the accent's hue at one fixed, low brightness, so every theme lights
+     the figure equally. Its place comes from aboutLayout.js. */
+  --portrait-light: color-mix(in srgb, var(--accent) 20%, var(--mosaic-base));
   /* One studio floor shared by copy, corridor and portrait: centred, so both halves match.
      studio() in CubeWallGL.js must match. */
   --studio-field:
@@ -15,6 +18,16 @@
       color-mix(in srgb, var(--about-ground) 20%, transparent) 84%,
       color-mix(in srgb, var(--about-ground) 62%, transparent) 93%,
       var(--about-ground) 100%),
+    radial-gradient(var(--light-size, 30% 60%) at var(--light-at, 76% 36%),
+      color-mix(in srgb, var(--portrait-light) 100%, transparent) 0%,
+      color-mix(in srgb, var(--portrait-light) 96.9%, transparent) 12.5%,
+      color-mix(in srgb, var(--portrait-light) 87.9%, transparent) 25%,
+      color-mix(in srgb, var(--portrait-light) 73.9%, transparent) 37.5%,
+      color-mix(in srgb, var(--portrait-light) 56.3%, transparent) 50%,
+      color-mix(in srgb, var(--portrait-light) 37.1%, transparent) 62.5%,
+      color-mix(in srgb, var(--portrait-light) 19.1%, transparent) 75%,
+      color-mix(in srgb, var(--portrait-light) 5.5%, transparent) 87.5%,
+      color-mix(in srgb, var(--portrait-light) 0%, transparent) 100%),
     radial-gradient(ellipse farthest-corner at 50% 46%,
       color-mix(in srgb, var(--mosaic-air) 55%, var(--mosaic-base)) 0%,
       color-mix(in srgb, var(--mosaic-air) 38%, var(--mosaic-base)) 22%,
@@ -37,6 +50,13 @@
   padding-block: var(--scene-top) var(--scene-bottom);
   overflow: clip;
   background: var(--about-ground);
+}
+
+/* oklab, not oklch: browsers drop the hue of a near-grey accent, which would turn its light red. */
+@supports (color: oklab(from red l a b)) {
+  .about-scene {
+    --portrait-light: color-mix(in srgb, oklab(from var(--accent) 0.28 calc(a * 0.32) calc(b * 0.32)) 68%, var(--mosaic-air));
+  }
 }
 
 .about-scene__environment {

@@ -20,6 +20,7 @@ import {
 } from 'three'
 import { cameraDistance } from './camera'
 import { CLOSED_DEPTH, END_YAW } from './cubeMotion'
+import { CubeSway, MAX_SHIFT, SWAY_STRIDE } from './cubeSway'
 
 /** Face ids shared with the fragment shader. */
 const FRONT = 0
@@ -43,7 +44,8 @@ const MAX_TOUCH_DPR = 1.25
 const FEATHER_START = 0.76
 
 /**
- * Cube material: metallic obsidian, graded by the theme accent (see TINT_FLOOR). Colours are linear RGB.
+ * Cube material: metallic obsidian, lit in the theme accent (see TINT_FLOOR), with one finish per pair of
+ * opposite sides: black front, gunmetal top, accent side (see finish()). Colours are linear RGB.
  * BASE is #0a0b0f. Such a dark metal is seen by what it reflects, so the lights below are studio
  * panels in the reflection as well as a key.
  */
@@ -57,6 +59,11 @@ const KEY_DIRECTION = [0.42, 0.55, 0.72]
 const TINT_FLOOR = 0.61
 
 const DEG_TO_RAD = Math.PI / 180
+/** Share of the way back from the wall at which a resting cube starts to follow the cursor. */
+const SWAY_FROM = 0.9
+/** Longest piece of a cursor stroke tested at once, in cube edges, and the most pieces per event. */
+const STROKE_PIECE = 0.3
+const MAX_STROKE_PIECES = 48
 /** Floats of cached pose per cube: yaw, lift, pitch, roll, tiltY, tiltX, tone, rest, seal, offsetX, offsetY, scaleMul, shearX, shearY, depth. */
 const STATE_STRIDE = 15
 const RGB_REGEX = /^rgba?\(\s*([\d.]+)[ ,]+([\d.]+)[ ,]+([\d.]+)/
@@ -146,6 +153,7 @@ const VERTEX = /* glsl */ `
   uniform float uSize;
   uniform float uLand;
   varying vec3 vN;
+  varying vec3 vLocalN;
   varying vec3 vP;
   varying vec3 vRel;
   varying float vFace;
@@ -192,6 +200,7 @@ const VERTEX = /* glsl */ `
 
     vec4 world = instanceMatrix * vec4(localPos, 1.0);
     vN = normalize(m3 * (normal / edge2));
+    vLocalN = normal;
     vP = world.xyz;
     // Position on the cube, in cube edges: places the panels near the cube, so flat faces get gradients.
     vRel = m3 * localPos / sqrt(edge2.x);
@@ -225,6 +234,8 @@ const FRAGMENT = /* glsl */ `
   uniform vec3 uGround;
   uniform vec3 uAir;
   uniform vec2 uWall;
+  uniform vec4 uLightArea;
+  uniform vec3 uLight;
   uniform vec3 uHead;
   uniform vec3 uSeam;
   uniform vec3 uAccent;
@@ -237,6 +248,7 @@ const FRAGMENT = /* glsl */ `
   uniform float uFeather;
   uniform float uLand;
   varying vec3 vN;
+  varying vec3 vLocalN;
   varying vec3 vP;
   varying vec3 vRel;
   varying float vFace;
@@ -249,8 +261,8 @@ const FRAGMENT = /* glsl */ `
   varying float vFlatRest;
   varying float vSettledPortrait;
 
-  // Matches CSS --studio-field 1:1 (radial farthest-corner + eased top/bottom fade). Centred, so the
-  // copy side and the portrait side stand on the same floor.
+  // Matches CSS --studio-field 1:1 (radial farthest-corner, light behind the portrait, eased top/bottom
+  // fade). Centred, so the copy side and the portrait side stand on the same floor.
   vec3 studio(vec2 p) {
     vec2 c = uWall * vec2(0.5, 0.46);
     vec2 r = max(c, uWall - c) * 1.41421356;
@@ -259,6 +271,9 @@ const FRAGMENT = /* glsl */ `
     col = mix(col, mix(uBase, uAir, 0.16), clamp((t - 0.22) / 0.22, 0.0, 1.0));
     col = mix(col, mix(uGround, uBase, 0.85), clamp((t - 0.44) / 0.22, 0.0, 1.0));
     col = mix(col, uGround, clamp((t - 0.66) / 0.34, 0.0, 1.0));
+    vec2 l = (p - uLightArea.xy) / uLightArea.zw;
+    float glow = max(1.0 - dot(l, l), 0.0);
+    col = mix(col, uLight, glow * glow);
     float ny = clamp(p.y / max(uWall.y, 1.0), 0.0, 1.0);
     float e = min(ny, 1.0 - ny);
     float fade = mix(1.0, 0.62, clamp(e / 0.07, 0.0, 1.0));
@@ -276,6 +291,18 @@ const FRAGMENT = /* glsl */ `
   float strip(float x, float centre, float width) {
     float d = (x - centre) / width;
     return exp(-d * d * d * d);
+  }
+
+  // Three finishes, one per axis of the cube, so they stay on their sides as it turns: black front and
+  // back, cool gunmetal top and bottom, deep accent left and right. They blend across the rounded edges.
+  vec3 finish(vec3 lit) {
+    vec3 side = pow(abs(normalize(vLocalN)), vec3(6.0));
+    side /= side.x + side.y + side.z;
+    float light = dot(lit, vec3(0.2126, 0.7152, 0.0722));
+    vec3 black = mix(lit, vec3(light), 0.7) * 0.30;
+    vec3 gunmetal = mix(lit, vec3(light), 0.85) * vec3(1.0925, 1.1155, 1.15);
+    vec3 themed = uAccent * (light * 0.95 + 0.012);
+    return themed * side.x + gunmetal * side.y + black * side.z;
   }
 
   // Metallic obsidian (metal/rough workflow, Schlick Fresnel, GGX key) in a studio, graded by the accent.
@@ -322,6 +349,8 @@ const FRAGMENT = /* glsl */ `
     float ggx = a * a / (3.14159 * d * d);
     vec3 col = F * env + graphite * nl * (base * (1.0 - metal) * 3.0 + F * ggx * 0.5);
 
+    col = finish(col);
+
     // Highlights roll off well below white without losing their hue; then linear to sRGB.
     col /= 1.0 + max(col.r, max(col.g, col.b)) / 0.38;
     return pow(col, vec3(1.0 / 2.2));
@@ -365,7 +394,8 @@ const FRAGMENT = /* glsl */ `
       }
       // Every face turns solid as soon as the cube turns; a flat front also while it travels to its slot.
       // The closed wall fills the screen, so it must not pay for a material it does not show.
-      float solidity = facing ? max(vTone.y, 1.0 - vFlatRest) : 1.0 - vFlatRest;
+      // A resting cube stays solid on all sides, also when the cursor turns it square to the camera.
+      float solidity = max(1.0 - vFlatRest, facing ? vTone.y : smoothstep(0.9, 1.0, vTone.y));
       col = closed;
       if (solidity > 0.0001) col = mix(closed, obsidian(N, normalize(cameraPosition - vP)), solidity);
       if (isBevel) col = mix(col, portraitAlbedo, vSettledPortrait);
@@ -421,6 +451,7 @@ const THEME_TOKENS = [
   ['--mosaic-glint', 'border-bottom-color'],
   ['--accent-hover', 'border-left-color'],
   ['--accent', 'outline-color'],
+  ['--portrait-light', 'column-rule-color'],
 ]
 
 /**
@@ -467,6 +498,8 @@ export class CubeWallGL {
       uGround: { value: new Vector3() },
       uAir: { value: new Vector3() },
       uWall: { value: new Vector2(1, 1) },
+      uLightArea: { value: new Vector4(0, 0, 1, 1) },
+      uLight: { value: new Vector3() },
       uHead: { value: new Vector3() },
       uSeam: { value: new Vector3() },
       uAccent: { value: new Vector3(1, 1, 1) },
@@ -528,11 +561,20 @@ export class CubeWallGL {
     this.tone = new Float32Array(0)
     this.portraitFlag = new Float32Array(0)
     this.state = new Float32Array(0)
+    /** Resting cubes, which are the first instances. */
+    this.keptCount = 0
+    this.sway = new CubeSway(0)
+    this._swayRaf = 0
+    this._swayTime = 0
+    /** Room for resting cubes to shift, in edges; negative when they could touch. Null: not measured. */
+    this._swayRoom = /** @type {number | null} */ (null)
 
     this._euler = new Euler(0, 0, 0, 'ZXY')
     this._quat = new Quaternion()
     this._restEuler = new Euler(0, 0, 0, 'YXZ')
     this._restQuat = new Quaternion()
+    this._swayQuat = new Quaternion()
+    this._stillQuat = new Quaternion()
     this._pos = new Vector3()
     this._scale = new Vector3(1, 1, 1)
     this._mat = new Matrix4()
@@ -545,9 +587,10 @@ export class CubeWallGL {
     this._tGlint = new Vector3()
     this._tAccent = new Vector3()
     this._tTint = new Vector3()
+    this._tLight = new Vector3()
     this._tWhite = new Vector3(1, 1, 1)
     /** In the order of THEME_TOKENS. */
-    this._themeColors = [this._tBase, this._tGround, this._tAir, this._tHeading, this._tGlint, this._tAccent, this._tTint]
+    this._themeColors = [this._tBase, this._tGround, this._tAir, this._tHeading, this._tGlint, this._tAccent, this._tTint, this._tLight]
     this._themeValues = /** @type {string[]} */ ([])
     this._tMixA = new Vector3()
     this._tMixB = new Vector3()
@@ -608,6 +651,29 @@ export class CubeWallGL {
     this.themeObserver.observe(root, {
       attributes: true, attributeFilter: ['class', 'data-theme'],
     })
+    // Moves the touched cubes and stops as soon as all of them are still.
+    this.tickSway = (/** @type {number} */ now) => {
+      this._swayRaf = 0
+      if (this.disposed) return
+      if (!this.visible) {
+        this.stopSway()
+        return
+      }
+      const seconds = Math.max(0, now - this._swayTime) / 1000
+      this._swayTime = now
+      const { active } = this.sway
+      const maxShift = Math.min(MAX_SHIFT, Math.max(0, this._swayRoom ?? 0))
+      let moving = false
+      for (let index = 0; index < this.keptCount; index += 1) {
+        if (!active[index]) continue
+        this.sway.step(index, seconds, maxShift)
+        this.writePose(index)
+        if (active[index]) moving = true
+      }
+      this.render()
+      if (moving) this._swayRaf = window.requestAnimationFrame(this.tickSway)
+    }
+
     // Also watch the initial-mount transition from :root defaults to DEFAULT_THEME / saved theme.
     this.refreshTheme()
     this.syncTheme()
@@ -639,6 +705,7 @@ export class CubeWallGL {
     changed = assignVec3(this.uniforms.uBase.value, this._tBase) || changed
     changed = assignVec3(this.uniforms.uGround.value, this._tGround) || changed
     changed = assignVec3(this.uniforms.uAir.value, this._tAir) || changed
+    changed = assignVec3(this.uniforms.uLight.value, this._tLight) || changed
 
     // Seams of the closed wall.
     this._tMixA.copy(this._tBase).lerp(this._tHeading, 0.062).lerp(this._tGlint, 0.036).lerp(this._tAccent, 0.04)
@@ -660,10 +727,10 @@ export class CubeWallGL {
   }
 
   /**
-   * @param {{ columns: number, rows: number, size: number, pitch: number, left?: number, top: number, width: number, height: number, gap: number, desktop?: boolean }} layout
+   * @param {{ columns: number, rows: number, size: number, pitch: number, left?: number, top: number, width: number, height: number, gap: number, desktop?: boolean, light: { x: number, y: number, rx: number, ry: number } }} layout
    */
   setLayout(layout) {
-    const { columns, rows, size, width, height, gap, desktop = true } = layout
+    const { columns, rows, size, width, height, gap, light, desktop = true } = layout
     this.layout = layout
     this.size = size
     this.gap = gap
@@ -707,6 +774,7 @@ export class CubeWallGL {
     this.uniforms.uSize.value = size
     this.uniforms.uLand.value = BACK
     this.uniforms.uWall.value.set(width, height)
+    this.uniforms.uLightArea.value.set(light.x, light.y, light.rx, light.ry)
 
     const count = columns * rows
     const reuseBuffers = count === this.count && Boolean(this.mesh)
@@ -763,6 +831,7 @@ export class CubeWallGL {
       if (this.cubeToneAttr) this.cubeToneAttr.needsUpdate = true
     }
 
+    this.keptCount = 0
     this.placeCells()
 
     this.visibleCubeCount = count
@@ -795,6 +864,9 @@ export class CubeWallGL {
     let next = 0
     for (let cell = 0; cell < this.count; cell += 1) if (keep[cell]) this.instanceOf[cell] = next++
     for (let cell = 0; cell < this.count; cell += 1) if (!keep[cell]) this.instanceOf[cell] = next++
+    this.keptCount = this.instanceOf.reduce((kept, _, cell) => kept + keep[cell], 0)
+    this.sway = new CubeSway(this.keptCount)
+    this._swayRoom = null
     this.placeCells()
     this.holdPortrait.fill(0)
     this.state.fill(Number.NaN)
@@ -848,7 +920,8 @@ export class CubeWallGL {
     for (let index = 0; index < this.portraitFlag.length; index += 1) {
       const x = this.centerX[index] - size / 2
       const y = this.centerY[index] - size / 2
-      this.portraitFlag[index] = rect &&
+      // Resting cubes never land on the portrait, and the cursor can turn their backs to the viewer.
+      this.portraitFlag[index] = index >= this.keptCount && rect &&
         x < rect.x + rect.width && x + size > rect.x &&
         y < rect.y + rect.height && y + size > rect.y ? 1 : 0
     }
@@ -998,20 +1071,45 @@ export class CubeWallGL {
       this.cubeToneDirty = true
     }
 
+    if (index < this.keptCount) this._swayRoom = null
+    this.writePose(index)
+  }
+
+  /** Write one instance matrix from its cached pose and its motion under the cursor. @param {number} index */
+  writePose(index) {
+    if (!this.mesh) return
+    const { state } = this
+    const s = index * STATE_STRIDE
+    const yaw = state[s]
+    const lift = state[s + 1]
+    const pitch = state[s + 2]
+    const roll = state[s + 3]
+    const tiltY = state[s + 4]
+    const tiltX = state[s + 5]
+    const rest = state[s + 7]
+    const offsetX = state[s + 9]
+    const offsetY = state[s + 10]
+    const scaleMul = state[s + 11]
+    const shearX = state[s + 12]
+    const shearY = state[s + 13]
+    const depth = state[s + 14]
+
     const array = /** @type {Float32Array} */ (this.mesh.instanceMatrix.array)
     const o = index * 16
     const tilted = tiltY !== 0 || tiltX !== 0
-    if (effectiveAlpha <= 0.004) {
+    // Fades out while the cube returns to the wall, so it is always flat again before it gets there.
+    const sway = index < this.keptCount && this.sway.active[index] ? Math.max(0, (rest - SWAY_FROM) / (1 - SWAY_FROM)) : 0
+    if (this.alpha[index] <= 0.004) {
       array.fill(0, o, o + 16)
       array[o + 15] = 1
     } else {
       const size = this.size
-      const scaleXY = size + (this.gap + 0.6) * effectiveSeal
-      const cx = this.centerX[index] + offsetX
-      const cy = this.height - (this.centerY[index] + offsetY)
+      const scaleXY = size + (this.gap + 0.6) * this.sealAmount[index]
+      let cx = this.centerX[index] + offsetX
+      let cy = this.height - (this.centerY[index] + offsetY)
       const cz = lift - size * depth / 2
 
-      if (!tilted && pitch === 0 && roll === 0 && offsetX === 0 && offsetY === 0 && scaleMul === 1 && (yaw === 0 || yaw === END_YAW)) {
+      if (!sway && !tilted && pitch === 0 && roll === 0 && offsetX === 0 && offsetY === 0 && scaleMul === 1 && (yaw === 0 || yaw === END_YAW)) {
         const sx = yaw === 0 ? scaleXY : -scaleXY
         const sz = (yaw === 0 ? size : -size) * depth
         array.fill(0, o, o + 16)
@@ -1030,6 +1128,15 @@ export class CubeWallGL {
           this._restQuat.setFromEuler(this._restEuler)
           this._quat.premultiply(this._restQuat)
         }
+        if (sway) {
+          const { data } = this.sway
+          const m = index * SWAY_STRIDE
+          this._swayQuat.set(data[m], data[m + 1], data[m + 2], data[m + 3])
+          if (sway < 1) this._swayQuat.slerp(this._stillQuat, 1 - sway)
+          this._quat.premultiply(this._swayQuat)
+          cx += data[m + 7] * size * scaleMul * sway
+          cy += data[m + 8] * size * scaleMul * sway
+        }
         this._pos.set(cx, cy, cz)
         this._scale.set(scaleXY * scaleMul, scaleXY * scaleMul, size * scaleMul * depth)
         this._mat.compose(this._pos, this._quat, this._scale)
@@ -1047,10 +1154,90 @@ export class CubeWallGL {
     this.dirty = true
   }
 
+  /**
+   * Smallest shift that could make two resting cubes touch, shared between them, in edges. Each cube
+   * counts as the ball around it, so within this room any turn is free of collisions.
+   */
+  measureSwayRoom() {
+    const { state, size } = this
+    let room = Infinity
+    for (let a = 0; a < this.keptCount; a += 1) {
+      const i = a * STATE_STRIDE
+      for (let b = a + 1; b < this.keptCount; b += 1) {
+        const j = b * STATE_STRIDE
+        if (!(state[i + 7] > SWAY_FROM && state[j + 7] > SWAY_FROM)) continue
+        const distance = Math.hypot(
+          this.centerX[a] + state[i + 9] - this.centerX[b] - state[j + 9],
+          this.centerY[a] + state[i + 10] - this.centerY[b] - state[j + 10],
+          state[i + 1] - state[j + 1],
+        )
+        const edge = size * Math.max(state[i + 11], state[j + 11])
+        // The perspective shear stretches a ball by up to its length.
+        const stretch = 1 + Math.max(Math.hypot(state[i + 12], state[i + 13]), Math.hypot(state[j + 12], state[j + 13])) / 2
+        room = Math.min(room, (distance / edge - Math.sqrt(3) * stretch) / 2)
+      }
+    }
+    return room
+  }
+
+  /**
+   * The cursor moved across the wall. Coordinates are in the section, in CSS pixels.
+   *
+   * @param {number} x @param {number} y where it is now
+   * @param {number} dx @param {number} dy how far it moved
+   * @param {number} seconds
+   */
+  strokeCubes(x, y, dx, dy, seconds) {
+    if (!this.mesh || !this.visible || this.keptCount === 0) return
+    const { state, width, height, size } = this
+    const distance = cameraDistance(height)
+    const pieces = Math.min(MAX_STROKE_PIECES, Math.max(1, Math.ceil(Math.hypot(dx, dy) / (size * STROKE_PIECE))))
+    let touched = false
+    for (let index = 0; index < this.keptCount; index += 1) {
+      const s = index * STATE_STRIDE
+      if (!(state[s + 7] > SWAY_FROM)) continue
+      // Where the cube appears on the wall plane, and how large.
+      const zoom = distance / (distance - state[s + 1] + size * state[s + 14] / 2)
+      const edge = size * state[s + 11] * zoom
+      const px = x - (width / 2 + (this.centerX[index] + state[s + 9] - width / 2) * zoom)
+      const py = y - (height / 2 + (this.centerY[index] + state[s + 10] - height / 2) * zoom)
+      for (let piece = 0; piece < pieces; piece += 1) {
+        const back = (pieces - piece - 0.5) / pieces
+        if (this.sway.stroke(
+          index, (px - dx * back) / edge, -(py - dy * back) / edge,
+          dx / pieces / edge, -dy / pieces / edge, seconds / pieces,
+        )) touched = true
+      }
+    }
+    if (!touched) return
+    this._swayRoom ??= this.measureSwayRoom()
+    if (this._swayRoom < 0) {
+      this.stopSway()
+      return
+    }
+    if (!this._swayRaf) {
+      this._swayTime = performance.now()
+      this._swayRaf = window.requestAnimationFrame(this.tickSway)
+    }
+  }
+
+  /** Put every cube the cursor moved back to rest at once. */
+  stopSway() {
+    window.cancelAnimationFrame(this._swayRaf)
+    this._swayRaf = 0
+    for (let index = 0; index < this.keptCount; index += 1) {
+      if (!this.sway.active[index]) continue
+      this.sway.active[index] = 0
+      this.writePose(index)
+    }
+    this.sway.reset()
+  }
+
   /** @param {boolean} visible */
   setVisible(visible) {
     if (this.visible === visible) return
     this.visible = visible
+    if (!visible) this.stopSway()
     if (visible && this.themeStale) this.syncTheme()
     if (visible && this.dirty) this.render()
   }
@@ -1102,6 +1289,8 @@ export class CubeWallGL {
     this.disposed = true
     window.cancelAnimationFrame(this._themeRaf)
     this._themeRaf = 0
+    window.cancelAnimationFrame(this._swayRaf)
+    this._swayRaf = 0
     this.themeObserver.disconnect()
     this.canvas.removeEventListener('webglcontextlost', this.onLost)
     this.canvas.removeEventListener('webglcontextrestored', this.onRestored)

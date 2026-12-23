@@ -90,6 +90,8 @@ export function useAboutLayout({ sectionRef, contentRef, introRef, portraitRef, 
       geometryKey.current = null
       section.style.removeProperty('--about-section-height')
       section.style.removeProperty('--about-fit')
+      section.style.removeProperty('--light-at')
+      section.style.removeProperty('--light-size')
       section.style.removeProperty('scroll-margin-top')
     }
   }, [contentRef, introRef, portraitRef, scrubEnabled, sectionRef])

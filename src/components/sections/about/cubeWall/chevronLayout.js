@@ -16,6 +16,11 @@ const COPY_OVERHANG = 0.25
 const PORTRAIT_CLEARANCE = 0.12
 /** Cost that makes portrait cells a last resort as start cells. */
 const PORTRAIT_CELL_COST = 1e9
+/**
+ * Cost of each wave step a cube has to wait, in squared tile edges, raised from pass to pass: first
+ * short paths win, in the end no cube waits if any other arrangement exists.
+ */
+const WAIT_COSTS = [0.5, 2, 1000]
 
 /** Widest silhouette of a cube turning toward its resting tilt, in cube edges. */
 const MAX_SILHOUETTE = 1.45
@@ -95,20 +100,41 @@ export function computeChevron(layout, portraitRect, params) {
   return { x, y, cubeSize, colPitch, rowPitch, chevronStepX, originX, originY, centerX, centerY }
 }
 
+/** Wave step (top-right -> bottom-left) of a wall cell. @param {number} cell @param {number} columns */
+export function cellStep(cell, columns) {
+  return Math.floor(cell / columns) + columns - 1 - (cell % columns)
+}
+
 /**
- * Give every chevron slot its own closed-wall start cell, minimising total squared travel so
- * the paths are short and do not cross. Cells under the portrait are used only if nothing else
- * is left.
+ * Whether a cube arriving in a slot would meet a cube that is still waiting in a cell.
+ *
+ * @param {{ columns: number, left: number, top: number, size: number, pitch: number }} layout
+ * @param {{ x: Float64Array, y: Float64Array, scale: number }} world slots at resting depth, where cubes meet
+ * @returns {(slot: number, cell: number) => boolean}
+ */
+function slotBlocker({ columns, left, top, size, pitch }, world) {
+  const reach = (size * (1 + world.scale * MAX_SILHOUETTE)) / 2
+  return (slot, cell) => (
+    Math.abs(world.x[slot] - (left + (cell % columns) * pitch + size / 2)) < reach &&
+    Math.abs(world.y[slot] - (top + Math.floor(cell / columns) * pitch + size / 2)) < reach
+  )
+}
+
+/**
+ * Give every chevron slot its own closed-wall start cell, so that the paths are short and do not
+ * cross, and no cube has to wait for another one to clear its slot: waiting cubes visibly respond
+ * later than the wave around them. Cells under the portrait are used only if nothing else is left.
  *
  * @param {{ columns: number, rows: number, left: number, top: number, size: number, pitch: number }} layout
  * @param {Rect} portraitRect
- * @param {{ x: Float64Array, y: Float64Array }} targets
+ * @param {{ x: Float64Array, y: Float64Array }} targets slots on screen
+ * @param {{ x: Float64Array, y: Float64Array, scale: number }} world slots at resting depth
  * @returns {Int32Array} wall cell index per slot, -1 if the wall has fewer cells than slots
  */
-export function assignStartCells(layout, portraitRect, targets) {
+export function assignStartCells(layout, portraitRect, targets, world) {
   const { columns, rows, left, top, size, pitch } = layout
   const cells = columns * rows
-  const cost = (/** @type {number} */ slot, /** @type {number} */ cell) => {
+  const travel = (/** @type {number} */ slot, /** @type {number} */ cell) => {
     const x = left + (cell % columns) * pitch
     const y = top + Math.floor(cell / columns) * pitch
     const underPortrait = x < portraitRect.x + portraitRect.width && x + size > portraitRect.x &&
@@ -124,7 +150,7 @@ export function assignStartCells(layout, portraitRect, targets) {
     let bestCost = Infinity
     for (let cell = 0; cell < cells; cell += 1) {
       if (slotOf[cell] >= 0) continue
-      const value = cost(slot, cell)
+      const value = travel(slot, cell)
       if (value < bestCost) {
         best = cell
         bestCost = value
@@ -135,36 +161,57 @@ export function assignStartCells(layout, portraitRect, targets) {
     slotOf[best] = slot
   }
 
+  const blocks = slotBlocker(layout, world)
+  let waitCost = 0
+  /** Cost of the wait that the cube of one slot causes another. @param {number} slot @param {number} blocker */
+  const wait = (slot, blocker) => {
+    const steps = cellStep(cellOf[blocker], columns) - cellStep(cellOf[slot], columns)
+    return steps > 0 && blocks(slot, cellOf[blocker]) ? steps * waitCost : 0
+  }
+  /** Everything one slot adds to the total, leaving out its waits with `skip`. @param {number} slot @param {number} skip */
+  const strain = (slot, skip) => {
+    let value = travel(slot, cellOf[slot])
+    for (let other = 0; other < CHEVRON_COUNT; other += 1) {
+      if (other !== slot && other !== skip) value += wait(slot, other) + wait(other, slot)
+    }
+    return value
+  }
+  /** @param {number} slot @param {number} cell @param {number} other slot that gets `slot`'s old cell, or -1 */
+  const swap = (slot, cell, other) => {
+    const previous = cellOf[slot]
+    cellOf[slot] = cell
+    slotOf[cell] = slot
+    slotOf[previous] = other
+    if (other >= 0) cellOf[other] = previous
+  }
+
   // Refine the greedy result: move to a free cell or swap with another slot while that helps.
-  for (let pass = 0, improved = true; improved && pass < 32; pass += 1) {
-    improved = false
-    for (let slot = 0; slot < CHEVRON_COUNT; slot += 1) {
-      for (let cell = 0; cell < cells; cell += 1) {
-        const current = cellOf[slot]
-        if (cell === current) continue
-        const other = slotOf[cell]
-        const before = cost(slot, current) + (other >= 0 ? cost(other, cell) : 0)
-        const after = cost(slot, cell) + (other >= 0 ? cost(other, current) : 0)
-        if (after >= before - 1e-6) continue
-        cellOf[slot] = cell
-        slotOf[cell] = slot
-        slotOf[current] = other
-        if (other >= 0) cellOf[other] = current
-        improved = true
+  for (const steps of WAIT_COSTS) {
+    waitCost = steps * size * size
+    for (let pass = 0, improved = true; improved && pass < 16; pass += 1) {
+      improved = false
+      for (let slot = 0; slot < CHEVRON_COUNT; slot += 1) {
+        for (let cell = 0; cell < cells; cell += 1) {
+          const current = cellOf[slot]
+          if (cell === current) continue
+          const other = slotOf[cell]
+          const before = strain(slot, -1) + (other >= 0 ? strain(other, slot) : 0)
+          if (travel(slot, cell) >= before) continue
+          swap(slot, cell, other)
+          const after = strain(slot, -1) + (other >= 0 ? strain(other, slot) : 0)
+          if (after < before - 1e-6) improved = true
+          else swap(slot, current, other)
+        }
       }
     }
   }
   return cellOf
 }
 
-/** Wave step (top-right -> bottom-left) of a wall cell. @param {number} cell @param {number} columns */
-export function cellStep(cell, columns) {
-  return Math.floor(cell / columns) + columns - 1 - (cell % columns)
-}
-
 /**
  * Wave step at which each resting cube starts. A cube may not arrive in a slot while the cell it
- * overlaps is still occupied by another resting cube, so it waits for that cube's own step. Steps are
+ * overlaps is still occupied by another resting cube, so it waits for that cube's own step.
+ * assignStartCells avoids such cells, so this is only a safeguard for unusual layouts. Steps are
  * only ever raised to the step of another resting cube, so the last one does not finish any later.
  *
  * @param {{ columns: number, left: number, top: number, size: number, pitch: number }} layout
@@ -173,20 +220,15 @@ export function cellStep(cell, columns) {
  * @returns {Int32Array} wave step per slot
  */
 export function scheduleSlots(layout, world, cells) {
-  const { columns, left, top, size, pitch } = layout
-  const slotSteps = cells.map((cell) => (cell < 0 ? 0 : cellStep(cell, columns)))
-  const reach = (size * (1 + world.scale * MAX_SILHOUETTE)) / 2
+  const slotSteps = cells.map((cell) => (cell < 0 ? 0 : cellStep(cell, layout.columns)))
+  const blocks = slotBlocker(layout, world)
   const latestFirst = Array.from(cells.keys()).sort((a, b) => slotSteps[b] - slotSteps[a])
   for (const blocker of latestFirst) {
     const cell = cells[blocker]
     if (cell < 0) continue
-    const x = left + (cell % columns) * pitch + size / 2
-    const y = top + Math.floor(cell / columns) * pitch + size / 2
     for (let slot = 0; slot < cells.length; slot += 1) {
       if (slot === blocker || slotSteps[slot] >= slotSteps[blocker]) continue
-      if (Math.abs(world.x[slot] - x) < reach && Math.abs(world.y[slot] - y) < reach) {
-        slotSteps[slot] = slotSteps[blocker]
-      }
+      if (blocks(slot, cell)) slotSteps[slot] = slotSteps[blocker]
     }
   }
   return slotSteps

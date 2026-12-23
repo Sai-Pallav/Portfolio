@@ -8,7 +8,15 @@ import { GAP } from './aboutLayout'
 
 gsap.registerPlugin(ScrollTrigger)
 
+/**
+ * New whenever a hot update runs this file again, also for edits in cubeWall/. As the wall's key it
+ * rebuilds the wall: in StrictMode, React renders the new code but does not re-run effects, so the
+ * renderer would keep the old code until the page is reloaded.
+ */
+const REVISION = import.meta.env.DEV ? Date.now() : 0
 const MAX_TILE_TURN = 0.2
+/** Milliseconds without cursor movement after which the next one starts a new stroke. */
+const STROKE_PAUSE = 80
 const SETTLED_AT = 0.985
 /**
  * The copy mask trails the cleared tiles, in diagonal steps of the wave. A tile spans one step to
@@ -167,8 +175,8 @@ function createRestBuffers(count) {
  */
 function planChevron(layout, portraitRect, config) {
   const chevron = computeChevron(layout, portraitRect, config.chevron)
-  const cells = assignStartCells(layout, portraitRect, chevron)
   const world = projectChevron(layout, chevron, config.chevron)
+  const cells = assignStartCells(layout, portraitRect, chevron, world)
   const slotSteps = scheduleSlots(layout, world, cells)
   const { columns, left, top, size, pitch, copy } = layout
   let maskLag = MASK_LAG
@@ -314,7 +322,7 @@ function computeRestCascade(layout, portraitRect, config, wave) {
  *   onUnsupported: () => void
  * }} props
  */
-export default function AboutTileWall({ sectionRef, introRef, portraitRef, layout, triggerRef, resizeProgressRef, portrait, scrubEnabled, config, onWallSnapshot, onUnsupported }) {
+function Wall({ sectionRef, introRef, portraitRef, layout, triggerRef, resizeProgressRef, portrait, scrubEnabled, config, onWallSnapshot, onUnsupported }) {
   // Held in state, so the renderer is created by the update after the wall is attached. StrictMode
   // replays only the mount, and therefore never opens a second WebGL context.
   const [wall, setWall] = useState(/** @type {HTMLDivElement | null} */(null))
@@ -378,7 +386,25 @@ export default function AboutTileWall({ sectionRef, introRef, portraitRef, layou
     )
     visibility.observe(section)
 
+    let last = /** @type {{ x: number, y: number, time: number } | null} */ (null)
+    /** The cubes follow a mouse or pen; a finger scrolls. @param {PointerEvent} event */
+    const onPointerMove = (event) => {
+      if (event.pointerType === 'touch') return
+      const { clientX: x, clientY: y, timeStamp: time } = event
+      const from = last
+      last = { x, y, time }
+      // Movement on screen, so scrolling the cubes past a resting cursor does not count.
+      if (!from || time - from.time > STROKE_PAUSE || (x === from.x && y === from.y)) return
+      const bounds = section.getBoundingClientRect()
+      gl.strokeCubes(x - bounds.left, y - bounds.top, x - from.x, y - from.y, Math.max(time - from.time, 4) / 1000)
+    }
+    const onPointerLeave = () => { last = null }
+    section.addEventListener('pointermove', onPointerMove, { passive: true })
+    section.addEventListener('pointerleave', onPointerLeave, { passive: true })
+
     return () => {
+      section.removeEventListener('pointermove', onPointerMove)
+      section.removeEventListener('pointerleave', onPointerLeave)
       visibility.disconnect()
       glRef.current = null
       gl.dispose()
@@ -643,4 +669,9 @@ export default function AboutTileWall({ sectionRef, introRef, portraitRef, layou
       <div ref={setWall} className="about-wall__tiles" />
     </div>
   )
+}
+
+/** @param {Parameters<typeof Wall>[0]} props */
+export default function AboutTileWall(props) {
+  return <Wall key={REVISION} {...props} />
 }
