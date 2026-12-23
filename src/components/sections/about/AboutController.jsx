@@ -22,7 +22,7 @@ import {
   sanitizeAboutConfig,
   saveAboutConfig,
 } from './aboutConfig'
-import { CHEVRON_COUNT, DEFAULT_CHEVRON } from './cubeWall/chevronLayout'
+import { CHEVRON_COUNT, DEFAULT_CHEVRON } from './cubeWall/chevronDefaults'
 
 const CHEVRON_KEYS = /** @type {(keyof typeof DEFAULT_CHEVRON)[]} */ (Object.keys(DEFAULT_CHEVRON))
 
@@ -84,7 +84,6 @@ function SliderRow({ label, value, min, max, step, unit = '', onChange, onReset,
  * }} props
  */
 export default function AboutController({ sectionRef, config, setConfig, snapshot }) {
-  const [isInView, setIsInView] = useState(false)
   const [isOpen, setIsOpen] = useState(false)
   const [activeTab, setActiveTab] = useState(/** @type {'cubes' | 'image' | 'json'} */ ('cubes'))
   const [panelPos, setPanelPos] = useState(/** @type {{ x: number, y: number } | null} */ (null))
@@ -97,6 +96,12 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
   const [pasteStatus, setPasteStatus] = useState(/** @type {{ type: 'ok' | 'error', text: string } | null} */ (null))
 
   const panelRef = useRef(/** @type {HTMLDivElement | null} */ (null))
+  const inViewRef = useRef(false)
+  // Kept on the element, because a state update would render the whole panel mid-scroll.
+  const attachPanel = useCallback((/** @type {HTMLDivElement | null} */ node) => {
+    panelRef.current = node
+    if (node) node.dataset.inView = String(inViewRef.current)
+  }, [])
   const dragRef = useRef(/** @type {any} */ (null))
 
   useEffect(() => {
@@ -104,7 +109,10 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
     setOverlayHost(el)
     if (!el) return
     const observer = new IntersectionObserver(
-      ([entry]) => setIsInView(entry.isIntersecting),
+      ([entry]) => {
+        inViewRef.current = entry.isIntersecting
+        if (panelRef.current) panelRef.current.dataset.inView = String(entry.isIntersecting)
+      },
       { threshold: 0.05 },
     )
     observer.observe(el)
@@ -266,7 +274,7 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
 
   if (typeof document === 'undefined') return null
 
-  const overlay = config.editOverlay && isInView && overlayHost && snapshot?.layout
+  const overlay = config.editOverlay && overlayHost && snapshot?.layout
     ? createPortal(
       <div
         className="absolute inset-0 z-[20] pointer-events-auto select-none"
@@ -319,16 +327,14 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
     )
     : null
 
-  const visibilityClass = isInView
-    ? 'opacity-100 translate-y-0 pointer-events-auto'
-    : 'opacity-0 translate-y-3 pointer-events-none'
+  const visibilityClass = 'invisible opacity-0 translate-y-3 pointer-events-none data-[in-view=true]:visible data-[in-view=true]:opacity-100 data-[in-view=true]:translate-y-0 data-[in-view=true]:pointer-events-auto'
 
   if (!isOpen) {
     return (
       <>
         {overlay}
         {createPortal(
-          <div className={`fixed bottom-6 left-4 md:bottom-8 md:left-8 z-[60] transition-all duration-200 ${visibilityClass}`}>
+          <div ref={attachPanel} className={`fixed bottom-6 left-4 md:bottom-8 md:left-8 z-[60] transition-all duration-200 ${visibilityClass}`}>
             <div className="inline-flex items-center rounded-full bg-neutral-950/92 backdrop-blur-xl border border-white/15 shadow-[0_8px_28px_rgba(0,0,0,0.75)] overflow-hidden text-white">
               <button
                 type="button"
@@ -382,12 +388,12 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
       {overlay}
       {createPortal(
         <div
-          ref={panelRef}
+          ref={attachPanel}
           data-lenis-prevent
           style={panelPos
             ? { left: panelPos.x, top: panelPos.y, width: panelWidth, maxHeight: 'min(640px, calc(100vh - 32px))' }
             : { width: panelWidth, maxHeight: 'min(640px, calc(100vh - 48px))' }}
-          className={`fixed ${!panelPos ? 'bottom-6 left-4 md:bottom-8 md:left-8' : ''} z-[60] max-w-[92vw] flex flex-col bg-neutral-950/94 backdrop-blur-2xl border ${isDraggingPanel ? 'border-[var(--border-glow,#22d3ee)]' : 'border-white/12'} rounded-2xl shadow-[0_14px_50px_rgba(0,0,0,0.88)] text-white overflow-hidden select-none font-sans transition-[opacity,transform] duration-200 ${visibilityClass}`}
+          className={`fixed ${!panelPos ? 'bottom-6 left-4 md:bottom-8 md:left-8' : ''} z-[60] max-w-[92vw] flex flex-col bg-neutral-950/94 backdrop-blur-2xl border ${isDraggingPanel ? 'border-[var(--border-glow,#22d3ee)]' : 'border-white/12'} rounded-2xl shadow-[0_14px_50px_rgba(0,0,0,0.88)] text-white overflow-hidden select-none font-sans transition-[opacity,transform,visibility] duration-200 ${visibilityClass}`}
         >
           {/* Header */}
           <div

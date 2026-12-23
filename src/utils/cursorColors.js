@@ -6,7 +6,7 @@ const SCROLLABLE_OVERFLOW = /^(auto|scroll|hidden|overlay)$/
 let textBounds = new WeakMap()
 let portraitBounds = new WeakMap()
 let scrollerOffsets = new WeakMap()
-const viewportOffset = { x: 0, y: 0 }
+const viewportOffset = { x: 0, y: 0, stale: true, scroller: /** @type {Element | null} */ (null) }
 
 export function classifyCursorTarget(target) {
   if (!(target instanceof Element) || target.closest(NATIVE_CURSOR_TARGETS)) return null
@@ -25,18 +25,25 @@ export function clearCursorCache() {
   updateCursorScroll(window)
 }
 
+/**
+ * Only marks the offset: reading a scroll position inside a scroll event makes the browser finish
+ * style and layout on the spot. The next hover check reads it.
+ */
 export function updateCursorScroll(target) {
   if (target === window || target === document || target === document.scrollingElement) {
-    viewportOffset.x = window.scrollX
-    viewportOffset.y = window.scrollY
+    viewportOffset.stale = true
     return
   }
 
   const offset = scrollerOffsets.get(target)
-  if (offset) {
-    offset.x = target.scrollLeft
-    offset.y = target.scrollTop
-  }
+  if (offset) offset.stale = true
+}
+
+function readOffset(offset) {
+  if (!offset.stale) return
+  offset.stale = false
+  offset.x = offset.scroller ? offset.scroller.scrollLeft : window.scrollX
+  offset.y = offset.scroller ? offset.scroller.scrollTop : window.scrollY
 }
 
 // Capture the relevant scroll offsets once. Fixed UI stays stable during page
@@ -49,7 +56,7 @@ function getScrollSpace(element) {
     if (SCROLLABLE_OVERFLOW.test(styles.overflowX) || SCROLLABLE_OVERFLOW.test(styles.overflowY)) {
       let offset = scrollerOffsets.get(node)
       if (!offset) {
-        offset = { x: node.scrollLeft, y: node.scrollTop }
+        offset = { x: 0, y: 0, stale: true, scroller: node }
         scrollerOffsets.set(node, offset)
       }
       offsets.push(offset)
@@ -67,6 +74,7 @@ function updateScrollSpace(space) {
   let x = 0
   let y = 0
   for (const offset of space.offsets) {
+    readOffset(offset)
     x += offset.x
     y += offset.y
   }

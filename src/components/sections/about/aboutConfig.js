@@ -1,4 +1,4 @@
-import { DEFAULT_CHEVRON } from './cubeWall/chevronLayout'
+import { DEFAULT_CHEVRON } from './cubeWall/chevronDefaults'
 
 /** Only values that differ from the defaults are stored, so a changed default reaches every browser. */
 const STORAGE_KEY = 'portfolio_about_scene_config_v7'

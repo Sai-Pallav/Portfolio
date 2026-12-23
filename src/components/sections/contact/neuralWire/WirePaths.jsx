@@ -1,7 +1,7 @@
 import { memo, useCallback, useMemo, useLayoutEffect, useContext } from 'react'
 import * as THREE from 'three'
 import { useCommittedResource } from './wireResources'
-import { computeWireRibbonPalette } from './wireThemeConfig'
+import { computeWireRibbonPalette } from './wireRibbonPalette'
 import {
   FlowTrigContext,
   TRAVEL_DEFORMATION_GLSL,

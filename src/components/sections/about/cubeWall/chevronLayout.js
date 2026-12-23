@@ -5,10 +5,8 @@
 // scale, depth or rotation, so the spacing cannot drift.
 
 import { cameraDistance } from './camera'
+import { CHEVRON_COLUMNS, CHEVRON_COUNT, CHEVRON_ROWS, DEFAULT_CHEVRON } from './chevronDefaults'
 
-export const CHEVRON_ROWS = 7
-export const CHEVRON_COLUMNS = 3
-export const CHEVRON_COUNT = CHEVRON_ROWS * CHEVRON_COLUMNS
 const APEX_ROW = (CHEVRON_ROWS - 1) / 2
 
 /** Clear space kept above Row 0, below Row 6 and at the left page edge, in cubeSize units. */
@@ -24,26 +22,7 @@ const MAX_SILHOUETTE = 1.45
 
 const DEG_TO_RAD = Math.PI / 180
 
-/**
- * The only parameters of the arrangement. Lengths are multiples of cubeSize, angles are degrees.
- * restZ is the depth of the cube centre. A tilted cube reaches about 0.82 forward of its centre, so
- * it stays behind the closed wall. Turning tiles stay in front of it, see cubeMotion.js. The depth
- * has no visible effect on size or spacing: projectChevron compensates exactly.
- */
-export const DEFAULT_CHEVRON = {
-  originX: 0,
-  originY: 0,
-  colPitch: 2.1,
-  rowPitch: 1.75,
-  chevronStepX: 1,
-  cubeScale: 1,
-  restZ: -1.3,
-  restRotX: 41,
-  restRotY: -17,
-  restRotZ: 0,
-}
-
-/** @typedef {typeof DEFAULT_CHEVRON} ChevronParams */
+/** @typedef {import('./chevronDefaults').ChevronParams} ChevronParams */
 /** @typedef {{ x: number, y: number, width: number, height: number }} Rect */
 
 /** @param {number} row @returns {number} 0, 1, 2, 3, 2, 1, 0 */

@@ -82,7 +82,8 @@
   transform-origin: center center;
 }
 
-.about-scene[data-scrubbed='true'] .about-portrait {
+/* data-landed-early: the visitor is already past the reveal while the wall is still loading. */
+.about-scene[data-scrubbed='true'][data-landed-early='false'] .about-portrait {
   opacity: 0;
 }
 
@@ -121,19 +122,32 @@
   z-index: 3;
   /* Leave room for the fixed site controls on narrow screens. */
   padding-inline-end: max(0px, calc(5.25rem - var(--scene-gutter)));
-  /* Set by AboutTileWall when the copy is taller than the scene (wide, short screens): scales
+  /* Set by useAboutLayout when the copy is taller than the scene (wide, short screens): scales
      its type and spacing together so the section fits the screen. 1 = no change. */
   zoom: var(--about-fit, 1);
 }
 
+/* Written on every scrubbed frame. Not inherited, so only the masked element is restyled. */
+@property --copy-mask-start {
+  syntax: '<percentage>';
+  inherits: false;
+  initial-value: 0%;
+}
+
+@property --copy-mask-end {
+  syntax: '<percentage>';
+  inherits: false;
+  initial-value: 0%;
+}
+
 /* While the tile wall is scrubbed, the copy is masked along the wave's diagonal. AboutTileWall
    writes the state and position each frame; hidden is the default until it does. */
-.about-scene[data-scrubbed='true'] .about-scene__intro:not([data-copy-mask='open']) {
+.about-scene[data-scrubbed='true'][data-landed-early='false'] .about-scene__intro:not([data-copy-mask='open']) {
   -webkit-mask-image: linear-gradient(225deg, #000 var(--copy-mask-start, 0%), transparent var(--copy-mask-end, 0%));
   mask-image: linear-gradient(225deg, #000 var(--copy-mask-start, 0%), transparent var(--copy-mask-end, 0%));
 }
 
-.about-scene[data-scrubbed='true'] .about-scene__intro:not([data-copy-mask='partial'], [data-copy-mask='open']) {
+.about-scene[data-scrubbed='true'][data-landed-early='false'] .about-scene__intro:not([data-copy-mask='partial'], [data-copy-mask='open']) {
   opacity: 0;
 }
 
@@ -191,21 +205,20 @@
 }
 
 .about-scene__typewriter {
-  display: grid;
-}
-
-.about-scene__role-text,
-.about-scene__role-sizer {
-  grid-area: 1 / 1;
+  position: relative;
+  display: block;
 }
 
 .about-scene__role-sizer {
+  display: block;
   visibility: hidden;
 }
 
-.about-scene__typewriter[data-paused='true'] .about-scene__cursor,
-.about-scene__role-sizer .about-scene__cursor {
-  animation: none;
+/* Sized by the sizer alone, so a typed letter lays out this line and nothing around it. */
+.about-scene__role-text {
+  position: absolute;
+  inset: 0;
+  contain: size layout style;
 }
 
 .about-scene__cursor {
@@ -215,20 +228,6 @@
   margin-inline-start: 0.2em;
   vertical-align: -0.14em;
   background-color: var(--accent-hover);
-  animation: about-cursor-blink 0.9s steps(2, start) infinite;
-}
-
-@keyframes about-cursor-blink {
-
-  0%,
-  49% {
-    opacity: 1;
-  }
-
-  50%,
-  100% {
-    opacity: 0;
-  }
 }
 
 .about-scene__bio {
@@ -361,7 +360,7 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .about-scene[data-revealed='false'] .about-portrait__unavailable {
+  .about-scene[data-revealed='false']:not([data-settled='true']) .about-portrait__unavailable {
     opacity: 0;
   }
 }

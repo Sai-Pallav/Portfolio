@@ -24,6 +24,19 @@ export function subscribeLenis(listener) {
   return () => listeners.delete(listener)
 }
 
+const navTargetListeners = new Set()
+
+/** Announce where a navigation link is heading, before any scrolling starts. @param {string | null} id */
+export function announceNavTarget(id) {
+  navTargetListeners.forEach(listener => listener(id))
+}
+
+/** @param {(id: string | null) => void} listener Called with the target section ID. */
+export function subscribeNavTarget(listener) {
+  navTargetListeners.add(listener)
+  return () => navTargetListeners.delete(listener)
+}
+
 /** @param {string} search */
 export function isContactPreviewMode(search) {
   return new URLSearchParams(search).has('contact_preview')

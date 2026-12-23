@@ -1,9 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import portraitPng from '@/assets/about-portrait.png'
+import portrait480 from '@/assets/about-portrait-480.webp'
+import portrait768 from '@/assets/about-portrait-768.webp'
 import portraitWebp from '@/assets/about-portrait.webp'
 import { personal } from '@/data/personal'
 
 const portraitSources = [portraitWebp, portraitPng]
+/**
+ * Phones get a smaller file. From 768px up it is always the full one, which the cube wall also draws.
+ * On phones the portrait takes what height the copy leaves, hence the vh.
+ */
+const portraitSrcSet = `${portrait480} 480w, ${portrait768} 768w, ${portraitWebp} 894w`
+const portraitSizes = '(min-width: 768px) 894px, (min-width: 560px) 58vw, min(72vw, 30vh)'
 
 /** @typedef {{src: string, width: number, height: number} | {src: null}} PortraitAsset */
 
@@ -24,17 +32,27 @@ export default function PhotoCard({ portraitRef, onReady, imageConfig }) {
     if (!image) return
 
     let current = true
+    let reported = ''
+    const report = () => {
+      if (!current || image.currentSrc === reported) return
+      reported = image.currentSrc
+      onReady({ src: reported, width: image.naturalWidth, height: image.naturalHeight })
+    }
+    // A wider window can switch to a larger file later.
+    const onLoad = () => { image.decode().then(report, () => {}) }
+    image.addEventListener('load', onLoad)
     image.decode().then(
-      () => {
-        if (current) onReady({ src, width: image.naturalWidth, height: image.naturalHeight })
-      },
+      report,
       () => {
         if (!current) return
         if (sourceIndex === portraitSources.length - 1) onReady({ src: null })
         setSourceIndex(sourceIndex + 1)
       },
     )
-    return () => { current = false }
+    return () => {
+      current = false
+      image.removeEventListener('load', onLoad)
+    }
   }, [onReady, sourceIndex, src])
 
   const style = imageConfig
@@ -53,11 +71,14 @@ export default function PhotoCard({ portraitRef, onReady, imageConfig }) {
           key={src}
           ref={imageRef}
           src={src}
+          srcSet={src === portraitWebp ? portraitSrcSet : undefined}
+          sizes={src === portraitWebp ? portraitSizes : undefined}
           alt={`Portrait of ${personal.name}`}
           width={894}
           height={1024}
           loading="eager"
           decoding="async"
+          fetchPriority="low"
           className="about-portrait__image"
         />
       ) : (

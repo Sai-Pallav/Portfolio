@@ -4,6 +4,7 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import { SECTION_IDS, SECTION_ID_SET } from '@/data/navigation'
 import { useShellReducedMotion } from '@/hooks/useShellReducedMotion'
 import {
+  announceNavTarget,
   getLenisInstance,
   isModifiedClick,
   parseHashTargetId,
@@ -95,6 +96,7 @@ export function useCinematicNav(sectionIds = SECTION_IDS) {
     const target = resolveElementById(targetId)
     const targetIndex = sectionIds.indexOf(targetId)
     if (!target || targetIndex === -1) return
+    announceNavTarget(targetId)
     if (prefersReducedMotion) {
       jumpTo(target)
       return

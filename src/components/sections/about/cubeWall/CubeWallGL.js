@@ -30,11 +30,15 @@ const TOP = 4
 const BOTTOM = 5
 const BEVEL = 6
 
-/** Edge rounding radius as a fraction of the unit cube edge, and its steps per 45 degrees. */
+/**
+ * Edge rounding radius as a fraction of the unit cube edge, and its steps per 45 degrees. Two is the
+ * minimum: with one, the highlights along the edges visibly change.
+ */
 const BEVEL_SIZE = 0.045
 const BEVEL_SEGMENTS = 2
-/** Edges are drawn at this pixel ratio or better on desktop: the thin highlights need it. */
-const MIN_DESKTOP_DPR = 1.5
+/** Pixel ratio caps. The canvas fills the section, so its cost grows with the square of these. */
+const MAX_DESKTOP_DPR = 1.5
+const MAX_TOUCH_DPR = 1.25
 /** Bottom feather start matching CSS mask-image on the DOM portrait. */
 const FEATHER_START = 0.76
 
@@ -61,7 +65,8 @@ const SRGB_REGEX = /^color\(\s*srgb\s+([\d.-]+)\s+([\d.-]+)\s+([\d.-]+)/
 /**
  * Watertight 1:1:1 unit cube (edge 1, centred on the origin) with rounded edges and corners, smooth
  * normals, face ids and UVs. Each side is a grid: its middle cell is the flat face, the rest is the
- * rounding up to the 45-degree line shared with the neighbouring side.
+ * rounding up to the 45-degree line shared with the neighbouring side. Indexed, with every rounding
+ * vertex shared between all triangles around it, so the vertex shader runs once for each.
  */
 function buildRoundedCube() {
   const inner = 0.5 - BEVEL_SIZE
@@ -69,6 +74,8 @@ function buildRoundedCube() {
   const normals = /** @type {number[]} */ ([])
   const faces = /** @type {number[]} */ ([])
   const uvs = /** @type {number[]} */ ([])
+  const indices = /** @type {number[]} */ ([])
+  const known = /** @type {Map<string, number>} */ (new Map())
 
   // Grid lines, spaced so that the rounding is divided into equal angles.
   const outer = Array.from({ length: BEVEL_SEGMENTS + 1 }, (_, i) => (
@@ -100,10 +107,19 @@ function buildRoundedCube() {
           const flat = a === BEVEL_SEGMENTS && b === BEVEL_SEGMENTS
           for (const [da, db] of corners) {
             const { position, normal, q } = vertex(a + da, b + db)
-            positions.push(...position)
-            normals.push(...normal)
-            faces.push(flat ? faceIds[axis][sign > 0 ? 1 : 0] : BEVEL)
-            uvs.push((clampInner(q[u]) / inner + 1) / 2, (clampInner(q[v]) / inner + 1) / 2)
+            const face = flat ? faceIds[axis][sign > 0 ? 1 : 0] : BEVEL
+            const key = [face, ...position].map((value) => value.toFixed(6)).join()
+            let index = known.get(key)
+            if (index === undefined) {
+              index = known.size
+              known.set(key, index)
+              positions.push(...position)
+              normals.push(...normal)
+              faces.push(face)
+              // Only flat faces read their UVs.
+              uvs.push((clampInner(q[u]) / inner + 1) / 2, (clampInner(q[v]) / inner + 1) / 2)
+            }
+            indices.push(index)
           }
         }
       }
@@ -115,6 +131,7 @@ function buildRoundedCube() {
   geometry.setAttribute('normal', new Float32BufferAttribute(normals, 3))
   geometry.setAttribute('aFace', new Float32BufferAttribute(faces, 1))
   geometry.setAttribute('aUV', new Float32BufferAttribute(uvs, 2))
+  geometry.setIndex(indices)
   return geometry
 }
 
@@ -210,7 +227,9 @@ const FRAGMENT = /* glsl */ `
   uniform vec2 uWall;
   uniform vec3 uHead;
   uniform vec3 uSeam;
-  uniform vec3 uTint;
+  uniform vec3 uAccent;
+  uniform vec3 uGraphite;
+  uniform vec3 uPale;
   uniform vec3 uKeyDir;
   uniform sampler2D uPortrait;
   uniform vec4 uRect;
@@ -259,7 +278,7 @@ const FRAGMENT = /* glsl */ `
     return exp(-d * d * d * d);
   }
 
-  // Metallic obsidian (metal/rough workflow, Schlick Fresnel, GGX key) in a studio, graded by uTint.
+  // Metallic obsidian (metal/rough workflow, Schlick Fresnel, GGX key) in a studio, graded by the accent.
   vec3 obsidian(vec3 N, vec3 V) {
     const vec3 base = vec3(${OBSIDIAN.base.join(', ')});
     const float metal = ${OBSIDIAN.metalness.toFixed(2)};
@@ -269,10 +288,10 @@ const FRAGMENT = /* glsl */ `
     vec3 F = f0 + (1.0 - f0) * pow(1.0 - nv, 5.0) * (1.0 - ${OBSIDIAN.roughness.toFixed(2)});
 
     // What the surface reflects. Three gradings of one light, from grey to accent: graphite on the tops,
-    // a pale tint on the edges, the full accent on the sides.
-    vec3 accent = pow(uTint, vec3(2.6));
-    vec3 graphite = mix(vec3(1.0), accent, 0.55);
-    vec3 pale = mix(vec3(1.0), accent, 0.5);
+    // a pale tint on the edges, the full accent on the sides. See refreshTheme.
+    vec3 accent = uAccent;
+    vec3 graphite = uGraphite;
+    vec3 pale = uPale;
     vec3 r = normalize(reflect(-V, N) * 1.5 + vRel);
     // Overhead panel.
     vec3 env = graphite * (${OBSIDIAN.ambient.toFixed(2)} + 4.0 * panel(r, vec3(0.265, 0.927, -0.265), 6.0));
@@ -308,8 +327,9 @@ const FRAGMENT = /* glsl */ `
     return pow(col, vec3(1.0 / 2.2));
   }
 
+  // No discard: cubes below the visible alpha are collapsed on the CPU (applyVisibility), and without it
+  // the GPU can reject covered pixels before shading them.
   void main() {
-    if (vAlpha < 0.004) discard;
     vec3 N = normalize(vN);
     bool isLand = abs(vFace - uLand) < 0.5;
     bool facing = vFace < 0.5 || isLand;
@@ -324,7 +344,7 @@ const FRAGMENT = /* glsl */ `
       facing ? smoothstep(0.9965, 1.0, abs(N.z)) : 0.0);
 
     vec3 portraitAlbedo = metal;
-    if ((isLand || isBevel) && vPortrait > 0.5 && uHasPortrait > 0.5) {
+    if ((isLand || (isBevel && vSettledPortrait > 0.0)) && vPortrait > 0.5 && uHasPortrait > 0.5) {
       vec2 uvp = (vLand - uRect.xy) / uRect.zw;
       vec4 tex = texture2D(uPortrait, vec2(uvp.x, 1.0 - uvp.y));
       float inside = step(0.0, uvp.x) * step(uvp.x, 1.0) * step(0.0, uvp.y) * step(uvp.y, 1.0);
@@ -339,14 +359,15 @@ const FRAGMENT = /* glsl */ `
       col = portraitAlbedo * mix(1.0, shade, 0.16);
     } else {
       vec3 closed = (isBevel ? uSeam : metal) * shade;
-
-      vec3 solid = obsidian(N, normalize(cameraPosition - vP));
       if (!isBevel) {
         float border = min(min(vUV.x, 1.0 - vUV.x), min(vUV.y, 1.0 - vUV.y));
         closed *= mix(0.8, 1.0, smoothstep(0.0, 0.04, border));
       }
       // Every face turns solid as soon as the cube turns; a flat front also while it travels to its slot.
-      col = mix(closed, solid, facing ? max(vTone.y, 1.0 - vFlatRest) : 1.0 - vFlatRest);
+      // The closed wall fills the screen, so it must not pay for a material it does not show.
+      float solidity = facing ? max(vTone.y, 1.0 - vFlatRest) : 1.0 - vFlatRest;
+      col = closed;
+      if (solidity > 0.0001) col = mix(closed, obsidian(N, normalize(cameraPosition - vP)), solidity);
       if (isBevel) col = mix(col, portraitAlbedo, vSettledPortrait);
     }
 
@@ -391,6 +412,17 @@ function parseColorInto(value, out, scratch) {
   out.set(data[0] / 255, data[1] / 255, data[2] / 255)
 }
 
+/** Theme colours the shader needs, each read through a colour property of one hidden element. */
+const THEME_TOKENS = [
+  ['--mosaic-base', 'color'],
+  ['--about-ground', 'background-color'],
+  ['--mosaic-air', 'border-top-color'],
+  ['--text-heading', 'border-right-color'],
+  ['--mosaic-glint', 'border-bottom-color'],
+  ['--accent-hover', 'border-left-color'],
+  ['--accent', 'outline-color'],
+]
+
 /**
  * @param {Vector3} target
  * @param {Vector3} next
@@ -425,6 +457,9 @@ export class CubeWallGL {
     this.renderer.autoClear = false
     this.scene = new Scene()
     this.camera = new PerspectiveCamera()
+    // Nothing but the instances moves: setLayout updates the camera, so no frame has to.
+    this.scene.matrixWorldAutoUpdate = false
+    this.camera.matrixWorldAutoUpdate = false
     this.geometry = buildRoundedCube()
 
     this.uniforms = {
@@ -434,7 +469,9 @@ export class CubeWallGL {
       uWall: { value: new Vector2(1, 1) },
       uHead: { value: new Vector3() },
       uSeam: { value: new Vector3() },
-      uTint: { value: new Vector3(1, 1, 1) },
+      uAccent: { value: new Vector3(1, 1, 1) },
+      uGraphite: { value: new Vector3(1, 1, 1) },
+      uPale: { value: new Vector3(1, 1, 1) },
       uKeyDir: { value: new Vector3(...KEY_DIRECTION).normalize() },
       uPortrait: { value: null },
       uRect: { value: new Vector4() },
@@ -452,6 +489,7 @@ export class CubeWallGL {
 
     this.mesh = /** @type {InstancedMesh | null} */ (null)
     this.texture = /** @type {Texture | null} */ (null)
+    this.textureSrc = ''
     this.cubeAlphaAttr = /** @type {InstancedBufferAttribute | null} */ (null)
     this.cubeSealAttr = /** @type {InstancedBufferAttribute | null} */ (null)
     this.cubeToneAttr = /** @type {InstancedBufferAttribute | null} */ (null)
@@ -498,7 +536,6 @@ export class CubeWallGL {
     this._pos = new Vector3()
     this._scale = new Vector3(1, 1, 1)
     this._mat = new Matrix4()
-    this.bleedY = 0
     this._colorScratch = { ctx: /** @type {CanvasRenderingContext2D | null} */ (null) }
     this._probe = /** @type {HTMLSpanElement | null} */ (null)
     this._tBase = new Vector3()
@@ -509,6 +546,9 @@ export class CubeWallGL {
     this._tAccent = new Vector3()
     this._tTint = new Vector3()
     this._tWhite = new Vector3(1, 1, 1)
+    /** In the order of THEME_TOKENS. */
+    this._themeColors = [this._tBase, this._tGround, this._tAir, this._tHeading, this._tGlint, this._tAccent, this._tTint]
+    this._themeValues = /** @type {string[]} */ ([])
     this._tMixA = new Vector3()
     this._tMixB = new Vector3()
 
@@ -535,39 +575,27 @@ export class CubeWallGL {
     const root = document.documentElement
     this.lastTheme = root.getAttribute('data-theme') ?? ''
     this.lastThemeTransitioning = root.classList.contains('theme-transitioning')
-    this._themeTimer = 0
     this._themeRaf = 0
-    this._themeSyncUntil = 0
+    this.themeStale = false
 
-    const scheduleThemeSync = () => {
+    // Follows the root colour transition, one read per frame, and stops with it. Off screen it only
+    // notes that the colours are old; setVisible catches up.
+    const tickTheme = () => {
+      this._themeRaf = 0
+      if (this.disposed) return
+      if (!this.visible) {
+        this.themeStale = true
+        return
+      }
       if (this.refreshTheme()) this.render()
-      this._themeSyncUntil = performance.now() + 600
-      if (!this._themeRaf) {
-        const tickTheme = () => {
-          this._themeRaf = 0
-          if (this.disposed) return
-          if (this.visible && this.visibleCubeCount > 0 && this.refreshTheme()) this.render()
-          if (performance.now() < this._themeSyncUntil) {
-            this._themeRaf = window.requestAnimationFrame(tickTheme)
-          }
-        }
+      if (root.getAnimations().some((animation) => animation.playState === 'running')) {
         this._themeRaf = window.requestAnimationFrame(tickTheme)
       }
-      window.clearTimeout(this._themeTimer)
-      // Final re-sample after the 500ms CSS Houdini @property theme interpolation settles.
-      this._themeTimer = window.setTimeout(() => {
-        window.cancelAnimationFrame(this._themeRaf)
-        this._themeRaf = 0
-        if (!this.disposed && this.refreshTheme()) this.render()
-      }, 600)
     }
-
-    this.onThemeTransitionEnd = (/** @type {TransitionEvent} */ event) => {
-      if (event.target !== root) return
-      if (event.propertyName !== '--bg' && event.propertyName !== '--bg-surface') return
-      if (!this.disposed && this.refreshTheme()) this.render()
+    this.syncTheme = () => {
+      this.themeStale = false
+      if (!this._themeRaf) this._themeRaf = window.requestAnimationFrame(tickTheme)
     }
-    root.addEventListener('transitionend', this.onThemeTransitionEnd)
 
     this.themeObserver = new MutationObserver(() => {
       const nextTheme = root.getAttribute('data-theme') ?? ''
@@ -575,37 +603,35 @@ export class CubeWallGL {
       if (nextTheme === this.lastTheme && nextTransitioning === this.lastThemeTransitioning) return
       this.lastTheme = nextTheme
       this.lastThemeTransitioning = nextTransitioning
-      scheduleThemeSync()
+      this.syncTheme()
     })
     this.themeObserver.observe(root, {
       attributes: true, attributeFilter: ['class', 'data-theme'],
     })
     // Also watch the initial-mount transition from :root defaults to DEFAULT_THEME / saved theme.
-    scheduleThemeSync()
+    this.refreshTheme()
+    this.syncTheme()
   }
 
   /** @returns {boolean} true if any color uniform changed */
   refreshTheme() {
-    let probe = this._probe
-    if (!probe) {
-      probe = document.createElement('span')
-      probe.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none'
-      this._probe = probe
+    // One element carries all the colours, so reading them takes a single style pass.
+    if (!this._probe) {
+      this._probe = document.createElement('span')
+      this._probe.style.cssText = `position:absolute;visibility:hidden;pointer-events:none;transition:none!important;${
+        THEME_TOKENS.map(([token, property]) => `${property}:var(${token})`).join(';')}`
+      this.themeRoot.appendChild(this._probe)
     }
-    this.themeRoot.appendChild(probe)
-    const token = (/** @type {string} */ name, /** @type {Vector3} */ out) => {
-      probe.style.color = ''
-      probe.style.color = `var(${name})`
-      parseColorInto(getComputedStyle(probe).color, out, this._colorScratch)
+    const style = getComputedStyle(this._probe)
+    let read = false
+    for (let i = 0; i < THEME_TOKENS.length; i += 1) {
+      const value = style.getPropertyValue(THEME_TOKENS[i][1])
+      if (value === this._themeValues[i]) continue
+      this._themeValues[i] = value
+      parseColorInto(value, this._themeColors[i], this._colorScratch)
+      read = true
     }
-    token('--mosaic-base', this._tBase)
-    token('--about-ground', this._tGround)
-    token('--mosaic-air', this._tAir)
-    token('--text-heading', this._tHeading)
-    token('--mosaic-glint', this._tGlint)
-    token('--accent-hover', this._tAccent)
-    token('--accent', this._tTint)
-    probe.remove()
+    if (!read) return false
 
     let changed = false
     this._tMixA.copy(this._tBase).lerp(this._tHeading, 0.03)
@@ -621,7 +647,13 @@ export class CubeWallGL {
     this._tMixA.copy(this._tTint).divideScalar(Math.max(this._tTint.x, this._tTint.y, this._tTint.z, 0.001))
     const lowest = Math.min(this._tMixA.x, this._tMixA.y, this._tMixA.z)
     if (lowest < TINT_FLOOR) this._tMixA.lerp(this._tWhite, 1 - (1 - TINT_FLOOR) / (1 - lowest))
-    changed = assignVec3(this.uniforms.uTint.value, this._tMixA) || changed
+    // The three gradings of the reflected light in obsidian().
+    this._tMixA.set(this._tMixA.x ** 2.6, this._tMixA.y ** 2.6, this._tMixA.z ** 2.6)
+    changed = assignVec3(this.uniforms.uAccent.value, this._tMixA) || changed
+    this._tMixB.copy(this._tWhite).lerp(this._tMixA, 0.55)
+    changed = assignVec3(this.uniforms.uGraphite.value, this._tMixB) || changed
+    this._tMixB.copy(this._tWhite).lerp(this._tMixA, 0.5)
+    changed = assignVec3(this.uniforms.uPale.value, this._tMixB) || changed
 
     if (changed) this.dirty = true
     return changed
@@ -635,23 +667,19 @@ export class CubeWallGL {
     this.layout = layout
     this.size = size
     this.gap = gap
-    const bleed = Math.ceil(size * 0.9)
 
     const isTouchOrMobile = !desktop || Boolean(this.coarseMedia?.matches)
-    const maxDpr = isTouchOrMobile ? 1.5 : 2
-    const dpr = Math.min(Math.max(window.devicePixelRatio || 1, isTouchOrMobile ? 1 : MIN_DESKTOP_DPR), maxDpr)
+    const dpr = Math.min(window.devicePixelRatio || 1, isTouchOrMobile ? MAX_TOUCH_DPR : MAX_DESKTOP_DPR)
     const dprChanged = dpr !== this.dpr
     if (dprChanged) {
       this.dpr = dpr
       this.renderer.setPixelRatio(dpr)
     }
-    if (width !== this.width || height !== this.height || bleed !== this.bleedY || dprChanged || !this.mesh) {
+    if (width !== this.width || height !== this.height || dprChanged || !this.mesh) {
       this.width = width
       this.height = height
-      this.bleedY = bleed
-      this.canvas.style.top = `${-bleed}px`
-      this.canvas.style.height = `${height + 2 * bleed}px`
-      this.renderer.setSize(width, height + 2 * bleed, false)
+      // Exactly the section: it clips whatever reaches past its edges.
+      this.renderer.setSize(width, height, false)
       this.isCanvasClear = true
     }
 
@@ -667,11 +695,14 @@ export class CubeWallGL {
     camera.far = far
     camera.projectionMatrix.makePerspective(
       (0 - cameraX) * near / d, (width - cameraX) * near / d,
-      (height + bleed - cameraY) * near / d, (-bleed - cameraY) * near / d,
+      (height - cameraY) * near / d, (0 - cameraY) * near / d,
       near, far,
     )
     camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert()
-    camera.updateMatrixWorld(true)
+    // By hand: with automatic updates off, updateMatrixWorld does nothing even when forced.
+    camera.updateMatrix()
+    camera.matrixWorld.copy(camera.matrix)
+    camera.matrixWorldInverse.copy(camera.matrixWorld).invert()
 
     this.uniforms.uSize.value = size
     this.uniforms.uLand.value = BACK
@@ -787,7 +818,7 @@ export class CubeWallGL {
   setPortrait(image, rect) {
     this.portrait = image && rect ? rect : null
     if (image && rect) {
-      if (!this.texture || this.texture.image !== image) {
+      if (this.texture?.image !== image || this.textureSrc !== image.currentSrc) {
         this.texture?.dispose()
         const texture = new Texture(image)
         texture.premultiplyAlpha = true
@@ -798,6 +829,7 @@ export class CubeWallGL {
         texture.wrapT = ClampToEdgeWrapping
         texture.needsUpdate = true
         this.texture = texture
+        this.textureSrc = image.currentSrc
       }
       this.uniforms.uPortrait.value = this.texture
       this.uniforms.uRect.value.set(rect.x, rect.y, rect.width, rect.height)
@@ -1019,6 +1051,7 @@ export class CubeWallGL {
   setVisible(visible) {
     if (this.visible === visible) return
     this.visible = visible
+    if (visible && this.themeStale) this.syncTheme()
     if (visible && this.dirty) this.render()
   }
 
@@ -1055,6 +1088,11 @@ export class CubeWallGL {
       this.cubeToneDirty = false
     }
 
+    // Resting cubes come first, so once the wall has dissolved only those are submitted.
+    let drawn = this.count
+    while (drawn > 0 && this.alpha[drawn - 1] <= 0.004) drawn -= 1
+    this.mesh.count = drawn
+
     this.renderer.clear()
     this.renderer.render(this.scene, this.camera)
     this.isCanvasClear = false
@@ -1062,10 +1100,8 @@ export class CubeWallGL {
 
   dispose() {
     this.disposed = true
-    window.clearTimeout(this._themeTimer)
     window.cancelAnimationFrame(this._themeRaf)
     this._themeRaf = 0
-    document.documentElement.removeEventListener('transitionend', this.onThemeTransitionEnd)
     this.themeObserver.disconnect()
     this.canvas.removeEventListener('webglcontextlost', this.onLost)
     this.canvas.removeEventListener('webglcontextrestored', this.onRestored)

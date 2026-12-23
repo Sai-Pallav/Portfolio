@@ -4,13 +4,10 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import { CubeWallGL } from './cubeWall/CubeWallGL'
 import { assignStartCells, cellStep, computeChevron, projectChevron, scheduleSlots } from './cubeWall/chevronLayout'
 import { createCubeState, REST_DELAY, restingState, SEQUENCE_SPACING, START_JITTER, turningState } from './cubeWall/cubeMotion'
-import './about-tile-wall.css'
+import { GAP } from './aboutLayout'
 
 gsap.registerPlugin(ScrollTrigger)
 
-const GAP = 3.5
-const MIN_COPY_FIT = 0.6
-const DESKTOP = '(min-width: 768px)'
 const MAX_TILE_TURN = 0.2
 const SETTLED_AT = 0.985
 /**
@@ -20,8 +17,6 @@ const SETTLED_AT = 0.985
 const MASK_LAG = 2
 /** Lag needed behind a resting cube that waits: it only has to have left the wall plane, not landed. */
 const WAITING_LAG = 0.8
-/** Share of the copy width that text fills in the headline, bio and details blocks. */
-const COPY_REACH = [0.62, 0.95, 0.94]
 /** Distance from a cube's centre to the copy, in cubes, where its dimming is full and where it ends. */
 const COPY_NEAR = 0.3
 const COPY_FAR = 1
@@ -33,124 +28,9 @@ const MOBILE_CASCADE = { topX: 0.13, bottomX: 0.46, maxX: 0.64, halfCols: 1.4, m
 
 /** @typedef {{ x: number, y: number }} Point */
 /** @typedef {Point & { width: number, height: number }} Plane */
-/** @typedef {ReturnType<typeof measure>} WallLayout */
+/** @typedef {import('./aboutLayout').WallLayout} WallLayout */
 /** @typedef {import('./PhotoCard').PortraitAsset} PortraitAsset */
 /** @typedef {ReturnType<typeof import('./aboutConfig').sanitizeAboutConfig>} AboutConfig */
-
-/**
- * Scale copy via CSS `zoom` when a wide, short screen makes natural copy taller than the scene.
- *
- * @param {HTMLElement} section
- * @param {HTMLDivElement} content
- * @param {HTMLDivElement} intro
- */
-function fitCopy(section, content, intro) {
-  const style = getComputedStyle(content)
-  const sideBySide = style.gridTemplateColumns.trim().split(/\s+/).length > 1
-  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
-  const sceneHeight = parseFloat(style.minHeight) || 0
-  const available = sideBySide
-    ? sceneHeight
-    : sceneHeight - 12 * rem - (parseFloat(style.rowGap) || 0)
-  const apply = (/** @type {number} */ value) => section.style.setProperty('--about-fit', String(Math.round(value * 1000) / 1000))
-
-  apply(1)
-  const natural = intro.getBoundingClientRect().height
-  if (!(natural > 0) || !(available > 0) || natural <= available) return 1
-  let fit = Math.max(MIN_COPY_FIT, available / natural)
-  apply(fit)
-  const scaled = intro.getBoundingClientRect().height
-  if (scaled > available + 1) {
-    fit = Math.max(MIN_COPY_FIT, fit * available / scaled)
-    apply(fit)
-  }
-  return fit
-}
-
-/**
- * Compute an exact flush-edge square-cube grid (left = 0, top = 0, zero partial/cropped blocks).
- *
- * @param {HTMLElement} section
- * @param {HTMLDivElement} content
- * @param {HTMLElement} figure
- * @param {HTMLDivElement} intro
- */
-function measure(section, content, figure, intro, desktop = false, scrubEnabled = true, targetDesktop = 94, targetMobile = 74) {
-  const fit = fitCopy(section, content, intro)
-  let bounds = section.getBoundingClientRect()
-  const { width } = bounds
-  const styles = getComputedStyle(section)
-  const paddingTop = parseFloat(styles.paddingTop) || 0
-  const paddingBottom = parseFloat(styles.paddingBottom) || 0
-  const contentBox = content.getBoundingClientRect()
-  const naturalHeight = contentBox.height + paddingTop + paddingBottom
-
-  const target = desktop ? targetDesktop : targetMobile
-  const minCols = 5
-  let columns = Math.max(minCols, Math.round((width + GAP) / (target + GAP)))
-  let size = (width - (columns - 1) * GAP) / columns
-  let pitch = size + GAP
-  let rows = Math.max(3, Math.floor((naturalHeight + GAP) / pitch))
-  let appliedHeight = 0
-
-  if (scrubEnabled) {
-    let best = /** @type {{ columns: number, rows: number, size: number, pitch: number, height: number, score: number } | null} */ (null)
-    for (let c = Math.max(minCols, columns - 2); c <= columns + 3; c += 1) {
-      const s = (width - (c - 1) * GAP) / c
-      if (s < target * 0.72 || s > target * 1.35) continue
-      const p = s + GAP
-      const r = Math.max(3, Math.ceil((naturalHeight - 0.5 + GAP) / p))
-      const h = r * p - GAP
-      const score = Math.abs(h - naturalHeight) + Math.abs(s - target) * 0.35
-      if (!best || score < best.score) {
-        best = { columns: c, rows: r, size: s, pitch: p, height: h, score }
-      }
-    }
-    if (best) {
-      columns = best.columns
-      rows = best.rows
-      size = best.size
-      pitch = best.pitch
-    }
-    const sectionHeight = Math.round(rows * pitch - GAP)
-    appliedHeight = sectionHeight
-    if (Math.abs(bounds.height - sectionHeight) > 0.5) {
-      section.style.setProperty('--about-section-height', `${sectionHeight}px`)
-      bounds = section.getBoundingClientRect()
-    }
-  } else {
-    section.style.removeProperty('--about-section-height')
-    bounds = section.getBoundingClientRect()
-    rows = Math.max(3, Math.floor((bounds.height + GAP) / pitch))
-  }
-
-  const left = 0
-  const top = 0
-  const { height } = bounds
-  const box = (/** @type {HTMLElement} */ node) => {
-    const { left: nodeLeft, top: nodeTop, width: nodeWidth, height: nodeHeight } = node.getBoundingClientRect()
-    return { x: nodeLeft - bounds.left, y: nodeTop - bounds.top, width: nodeWidth, height: nodeHeight }
-  }
-  const portrait = box(figure)
-  const copy = box(intro)
-  // Blocks the cubes dim behind. Each ends where its longest line can end (the role line is typed
-  // live), so cubes in the free space beside the text keep their light.
-  const copyBlocks = [...intro.children].map((node, i) => {
-    const block = box(/** @type {HTMLElement} */ (node))
-    return { ...block, width: block.width * (COPY_REACH[i] ?? 1) }
-  })
-  const viewportHeight = window.innerHeight
-  // Section links land with the section centred, so the overflow is shared by top and bottom.
-  if (scrubEnabled) section.style.scrollMarginTop = `${Math.min(0, (viewportHeight - height) / 2)}px`
-  else section.style.removeProperty('scroll-margin-top')
-  const key = [Number(desktop), Number(scrubEnabled), target, fit, width, height, desktop ? viewportHeight : 0, window.devicePixelRatio, left, top, ...Object.values(portrait), ...Object.values(copy)]
-    .map((value) => value.toFixed(2)).join(':')
-
-  return {
-    width, height, columns, rows, size, pitch, left, top,
-    portrait, copy, copyBlocks, viewportHeight, desktop, appliedHeight, key,
-  }
-}
 
 /** @param {Plane} frame @param {PortraitAsset | null} source */
 function portraitBounds(frame, source) {
@@ -422,25 +302,23 @@ function computeRestCascade(layout, portraitRect, config, wave) {
 /**
  * @param {{
  *   sectionRef: import('react').RefObject<HTMLElement | null>,
- *   contentRef: import('react').RefObject<HTMLDivElement | null>,
  *   introRef: import('react').RefObject<HTMLDivElement | null>,
  *   portraitRef: import('react').RefObject<HTMLElement | null>,
+ *   layout: WallLayout | null,
+ *   triggerRef: import('react').RefObject<ScrollTrigger | null>,
+ *   resizeProgressRef: import('react').RefObject<number | null>,
  *   portrait: PortraitAsset | null,
  *   scrubEnabled: boolean,
  *   config: AboutConfig,
  *   onWallSnapshot?: (snapshot: { layout: WallLayout, portraitRect: Plane, chevron: ReturnType<typeof computeChevron> | null }) => void,
- *   onSettled: (settled: boolean) => void,
  *   onUnsupported: () => void
  * }} props
  */
-export default function AboutTileWall({ sectionRef, contentRef, introRef, portraitRef, portrait, scrubEnabled, config, onWallSnapshot, onSettled, onUnsupported }) {
-  const wallRef = useRef(/** @type {HTMLDivElement | null} */(null))
+export default function AboutTileWall({ sectionRef, introRef, portraitRef, layout, triggerRef, resizeProgressRef, portrait, scrubEnabled, config, onWallSnapshot, onUnsupported }) {
+  // Held in state, so the renderer is created by the update after the wall is attached. StrictMode
+  // replays only the mount, and therefore never opens a second WebGL context.
+  const [wall, setWall] = useState(/** @type {HTMLDivElement | null} */(null))
   const glRef = useRef(/** @type {CubeWallGL | null} */(null))
-  const geometryKey = useRef(/** @type {string | null} */(null))
-  const triggerRef = useRef(/** @type {ScrollTrigger | null} */(null))
-  const resizeProgress = useRef(/** @type {number | null} */(null))
-  const measureNowRef = useRef(/** @type {(() => void) | null} */(null))
-  const [layout, setLayout] = useState(/** @type {WallLayout | null} */(null))
   const image = useMemo(() => (layout ? portraitBounds(layout.portrait, portrait) : null), [layout, portrait])
   const frame = image ?? layout?.portrait ?? null
   const plan = useMemo(
@@ -463,78 +341,8 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
   )
   const restDataRef = useRef(restData)
   const previewSettledRef = useRef(config.previewSettled)
-  const targetDesktopRef = useRef(config.style.targetDesktop)
-  const targetMobileRef = useRef(config.style.targetMobile)
   const redrawRef = useRef(/** @type {(() => void) | null} */(null))
   const hasSchedule = Boolean(waveSchedule)
-
-  useEffect(() => {
-    const section = sectionRef.current
-    const content = contentRef.current
-    const figure = portraitRef.current
-    const intro = introRef.current
-    if (!section || !content || !figure || !intro) return
-
-    const media = gsap.matchMedia()
-    media.add({ desktop: DESKTOP, any: 'all' }, ({ conditions }) => {
-      const desktop = Boolean(conditions?.desktop)
-      let timer = 0
-      let lastWidth = 0
-      let lastAppliedHeight = 0
-      const update = () => {
-        const next = measure(section, content, figure, intro, desktop, scrubEnabled, targetDesktopRef.current, targetMobileRef.current)
-        if (next.size <= 0) return
-        lastWidth = next.width
-        lastAppliedHeight = next.appliedHeight
-        if (next.key === geometryKey.current) {
-          triggerRef.current?.refresh()
-          return
-        }
-        resizeProgress.current = triggerRef.current?.animation?.totalProgress() ?? null
-        geometryKey.current = next.key
-        setLayout(next)
-      }
-      measureNowRef.current = update
-      /** @param {ResizeObserverEntry[]} [entries] */
-      const scheduleMeasure = (entries) => {
-        if (entries && entries.length === 1 && entries[0].target === section && lastAppliedHeight > 0) {
-          const rect = entries[0].contentRect
-          if (Math.abs(rect.width - lastWidth) < 0.5 && Math.abs(rect.height - lastAppliedHeight) < 0.5) {
-            return
-          }
-        }
-        window.clearTimeout(timer)
-        if (geometryKey.current === null) update()
-        else timer = window.setTimeout(update, 120)
-      }
-      const observer = new ResizeObserver(scheduleMeasure)
-      observer.observe(section)
-      observer.observe(content)
-      observer.observe(figure)
-      observer.observe(intro)
-      const onWinResize = () => scheduleMeasure()
-      window.addEventListener('resize', onWinResize, { passive: true })
-      scheduleMeasure()
-      return () => {
-        measureNowRef.current = null
-        window.removeEventListener('resize', onWinResize)
-        observer.disconnect()
-        window.clearTimeout(timer)
-      }
-    })
-    return () => {
-      media.revert()
-      section.style.removeProperty('--about-section-height')
-      section.style.removeProperty('--about-fit')
-      section.style.removeProperty('scroll-margin-top')
-    }
-  }, [contentRef, introRef, portraitRef, scrubEnabled, sectionRef])
-
-  useLayoutEffect(() => {
-    targetDesktopRef.current = config.style.targetDesktop
-    targetMobileRef.current = config.style.targetMobile
-    measureNowRef.current?.()
-  }, [config.image.scale, config.image.x, config.image.y, config.style.targetDesktop, config.style.targetMobile])
 
   useEffect(() => {
     if (!onWallSnapshot || !layout || !frame || !restData) return
@@ -549,7 +357,6 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
   // unmount, StrictMode replay or when motion is turned off.
   useLayoutEffect(() => {
     const section = sectionRef.current
-    const wall = wallRef.current
     if (!hasSchedule || !section || !wall) return
 
     const canvas = document.createElement('canvas')
@@ -577,16 +384,15 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
       gl.dispose()
       canvas.remove()
     }
-  }, [hasSchedule, onUnsupported, sectionRef])
+  }, [hasSchedule, onUnsupported, sectionRef, wall])
 
   useLayoutEffect(() => {
     const gl = glRef.current
     if (!gl || !layout || !waveSchedule || !scrubEnabled) return
     const section = sectionRef.current
     const intro = introRef.current
-    const wall = wallRef.current
     const portraitNode = portraitRef.current
-    if (!section || !intro || !wall) return
+    if (!section || !intro) return
 
     const { desktop, size } = layout
     const { tileTurn, starts, portraitHandoffStart, portraitHandoffEnd, maskAt, maskFeather } = waveSchedule
@@ -621,11 +427,11 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
       let ready = false
       let lastProgress = -1
 
-      /** @param {number} progress */
-      function syncSettled(progress) {
+      /** Written to the DOM, because a state update would render the whole section mid-scroll. @param {number} progress */
+      const syncSettled = (progress) => {
         const settled = progress >= SETTLED_AT
         if (settled === lastSettled) return
-        onSettled(settled)
+        section.dataset.settled = String(settled)
         lastSettled = settled
       }
 
@@ -806,22 +612,22 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
       })
       triggerRef.current = trigger
       trigger.refresh()
-      const currentProgress = resizeProgress.current ?? progressAtScroll(trigger, trigger.scroll())
-      resizeProgress.current = null
+      const currentProgress = resizeProgressRef.current ?? progressAtScroll(trigger, trigger.scroll())
+      resizeProgressRef.current = null
       ready = true
       resumeScrub(trigger, currentProgress)
     })
 
     return () => {
       redrawRef.current = null
-      if (resizeProgress.current === null) {
-        resizeProgress.current = triggerRef.current?.animation?.totalProgress() ?? null
+      if (resizeProgressRef.current === null) {
+        resizeProgressRef.current = triggerRef.current?.animation?.totalProgress() ?? null
       }
       triggerRef.current = null
       context.revert()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [introRef, layout, onSettled, portraitRef, scrubEnabled, sectionRef, waveSchedule])
+  }, [introRef, layout, portraitRef, scrubEnabled, sectionRef, wall, waveSchedule])
 
   useLayoutEffect(() => {
     restDataRef.current = restData
@@ -829,12 +635,12 @@ export default function AboutTileWall({ sectionRef, contentRef, introRef, portra
     const gl = glRef.current
     if (gl) gl.setFeather(config.image.feather)
     redrawRef.current?.()
-  }, [restData, config.previewSettled, config.image.feather])
+  }, [restData, config.previewSettled, config.image.feather, wall])
 
   if (!layout || !waveSchedule) return null
   return (
     <div className="about-wall" aria-hidden="true">
-      <div ref={wallRef} className="about-wall__tiles" />
+      <div ref={setWall} className="about-wall__tiles" />
     </div>
   )
 }
