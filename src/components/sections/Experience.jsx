@@ -23,6 +23,9 @@ import { useIsMobile } from './experience/hooks/useIsMobile'
 import { useExperienceSelection } from './experience/hooks/useExperienceSelection'
 import { useOrbitSync } from './experience/hooks/useOrbitSync'
 
+/** A theme colour at the theme's glow strength, so bright accents do not light up the page. @param {string} token */
+const glow = (token) => `color-mix(in srgb, var(${token}) calc(var(--ambient-intensity) * 100%), transparent)`
+
 function Experience() {
   const sectionRef = useRef(null)
   const orbitContainerRef = useRef(null)
@@ -76,7 +79,7 @@ function Experience() {
           transition={prefersReducedMotion ? { duration: 0 } : { duration: 1.5, ease: 'easeOut' }}
           className="absolute -top-32 -right-32 w-[600px] h-[600px] rounded-full blur-[120px]"
           style={{
-            background: 'radial-gradient(circle, var(--accent) 0%, var(--accent-hover) 50%, transparent 70%)',
+            background: `radial-gradient(circle, ${glow('--accent')} 0%, ${glow('--accent-hover')} 50%, transparent 70%)`,
           }}
         />
         <motion.div
@@ -85,7 +88,7 @@ function Experience() {
           transition={prefersReducedMotion ? { duration: 0 } : { duration: 1.5, ease: 'easeOut', delay: 0.2 }}
           className="absolute bottom-0 left-1/3 w-[500px] h-[500px] rounded-full blur-[100px]"
           style={{
-            background: 'radial-gradient(circle, var(--accent-hover) 0%, var(--accent) 50%, transparent 70%)',
+            background: `radial-gradient(circle, ${glow('--accent-hover')} 0%, ${glow('--accent')} 50%, transparent 70%)`,
           }}
         />
 

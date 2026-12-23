@@ -52,10 +52,11 @@
   background: var(--about-ground);
 }
 
-/* oklab, not oklch: browsers drop the hue of a near-grey accent, which would turn its light red. */
+/* oklab, not oklch: browsers drop the hue of a near-grey accent, which would turn its light red.
+   Greens (negative a) look brighter than violets at one lightness, so theirs is slightly lower. */
 @supports (color: oklab(from red l a b)) {
   .about-scene {
-    --portrait-light: color-mix(in srgb, oklab(from var(--accent) 0.28 calc(a * 0.32) calc(b * 0.32)) 68%, var(--mosaic-air));
+    --portrait-light: color-mix(in srgb, oklab(from var(--accent) calc(0.277 + a * 0.05) calc(a * 0.32) calc(b * 0.32)) 68%, var(--mosaic-air));
   }
 }
 

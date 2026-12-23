@@ -130,6 +130,8 @@
   initial-value: rgba(239, 68, 68, 0.06);
 }
 
+/* --bg, --bg-surface and --bg-raised fill most of the page. In every theme of the picker they are about as
+   dark as in Midnight Violet, whatever their hue, so no theme makes the whole page look brighter. */
 :root,
 [data-theme="professional"] {
   /* Core Colors - Monochrome + Blue Accent */
@@ -327,9 +329,9 @@
 }
 
 [data-theme="emerald-noir"] {
-  --bg: #020a06;
-  --bg-surface: #061210;
-  --bg-raised: #0c1e18;
+  --bg: #000503;
+  --bg-surface: #030a08;
+  --bg-raised: #071511;
   --border: rgba(255, 255, 255, 0.04);
   --border-glow: rgba(16, 185, 129, 0.16);
 
@@ -341,9 +343,9 @@
   --accent: #10b981;
   --accent-dim: rgba(16, 185, 129, 0.06);
   --accent-hover: #34d399;
-  --accent-contrast: #020a06;
+  --accent-contrast: #000503;
 
-  --nav-bg: rgba(2, 10, 6, 0.78);
+  --nav-bg: rgba(0, 5, 3, 0.78);
 
   --shadow-color: rgba(0, 0, 0, 0.85);
   --card-shadow: 0 8px 32px 0 var(--shadow-color);
@@ -378,9 +380,9 @@
 }
 
 [data-theme="graphite"] {
-  --bg: #030712;
-  --bg-surface: #0b1329;
-  --bg-raised: #111d3a;
+  --bg: #01040a;
+  --bg-surface: #040816;
+  --bg-raised: #091227;
   --border: rgba(255, 255, 255, 0.05);
   --border-glow: rgba(156, 163, 175, 0.15);
 
@@ -392,9 +394,9 @@
   --accent: #9ca3af;
   --accent-dim: rgba(156, 163, 175, 0.06);
   --accent-hover: #d1d5db;
-  --accent-contrast: #030712;
+  --accent-contrast: #01040a;
 
-  --nav-bg: rgba(3, 7, 18, 0.80);
+  --nav-bg: rgba(1, 4, 10, 0.80);
 
   --shadow-color: rgba(0, 0, 0, 0.85);
   --card-shadow: 0 8px 32px 0 var(--shadow-color);
@@ -424,14 +426,14 @@
   --accent-glow: rgba(156, 163, 175, 0.12);
   --accent-glow-strong: rgba(156, 163, 175, 0.20);
 
-  /* Ambient Intensity Multiplier - MONOCHROME (muted gray accent, reduced to prevent muddy/flat appearance) */
-  --ambient-intensity: 0.5;
+  /* Ambient Intensity Multiplier - MONOCHROME (its light grey glows brighter than a colour, so slightly reduced) */
+  --ambient-intensity: 0.9;
 }
 
 [data-theme="nordic-frost"] {
-  --bg: #050814;
-  --bg-surface: #0c1122;
-  --bg-raised: #172038;
+  --bg: #02030c;
+  --bg-surface: #050814;
+  --bg-raised: #0c1223;
   --border: rgba(255, 255, 255, 0.05);
   --border-glow: rgba(59, 130, 246, 0.19);
 
@@ -443,9 +445,9 @@
   --accent: #3b82f6;
   --accent-dim: rgba(59, 130, 246, 0.08);
   --accent-hover: #60a5fa;
-  --accent-contrast: #050814;
+  --accent-contrast: #02030c;
 
-  --nav-bg: rgba(5, 8, 20, 0.78);
+  --nav-bg: rgba(2, 3, 12, 0.78);
 
   --shadow-color: rgba(0, 0, 0, 0.85);
   --card-shadow: 0 8px 32px 0 var(--shadow-color);
@@ -480,23 +482,23 @@
 }
 
 [data-theme="electric-blue"] {
-  --bg: #030712;
-  --bg-surface: #070e1e;
-  --bg-raised: #0f1c36;
+  --bg: #01040a;
+  --bg-surface: #040815;
+  --bg-raised: #081226;
   --border: rgba(255, 255, 255, 0.05);
-  --border-glow: rgba(0, 229, 255, 0.13);
+  --border-glow: rgba(0, 200, 226, 0.13);
 
   --text-primary: #f0f9ff;
   --text-heading: #e0f2fe;
-  --text-secondary: #7dd3fc;
+  --text-secondary: #7fb8d8;
   --text-muted: #5880b2;
 
-  --accent: #00e5ff;
-  --accent-dim: rgba(0, 229, 255, 0.04);
+  --accent: #00c8e2;
+  --accent-dim: rgba(0, 200, 226, 0.04);
   --accent-hover: #38bdf8;
-  --accent-contrast: #030712;
+  --accent-contrast: #01040a;
 
-  --nav-bg: rgba(3, 7, 18, 0.78);
+  --nav-bg: rgba(1, 4, 10, 0.78);
 
   --shadow-color: rgba(0, 0, 0, 0.85);
   --card-shadow: 0 8px 32px 0 var(--shadow-color);
@@ -505,7 +507,7 @@
   --warning: #f59e0b;
   --success: #10b981;
 
-  --hover-color-about: rgba(0, 229, 255, 0.04);
+  --hover-color-about: rgba(0, 200, 226, 0.04);
   --hover-color-skills: rgba(56, 189, 248, 0.04);
   --hover-color-contact: rgba(239, 68, 68, 0.04);
 
@@ -522,8 +524,8 @@
 
   --accent-primary: var(--accent);
   --accent-secondary: #0077ff;
-  --accent-glow: rgba(0, 229, 255, 0.10);
-  --accent-glow-strong: rgba(0, 229, 255, 0.18);
+  --accent-glow: rgba(0, 200, 226, 0.10);
+  --accent-glow-strong: rgba(0, 200, 226, 0.18);
 
   /* Ambient Intensity Multiplier - COOL HUE */
   --ambient-intensity: 1.0;

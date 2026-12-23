@@ -52,7 +52,7 @@ const THEME_PALETTES = {
     hover: '#60a5fa',
   },
   'electric-blue': {
-    primary: '#00e5ff',
+    primary: '#00c8e2',
     secondary: '#0077ff',
     hover: '#38bdf8',
   },

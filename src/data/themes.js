@@ -9,7 +9,7 @@ export const themes = [
   {
     key:     'electric-blue',
     label:   'Electric Blue',
-    preview: '#00e5ff',
+    preview: '#00c8e2',
     dark:    true,
   },
   {

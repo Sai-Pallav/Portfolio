@@ -27,7 +27,7 @@ export const WIRE_THEME_PALETTES = {
     neuralLineScale: 0.86,
     neuralPointScale: 0.87,
   },
-  // 2. Electric Blue: Calibrated for linear-output custom shaders to match true #00e5ff / #0077ff / #38bdf8 electric cyan-blue
+  // 2. Electric Blue: Calibrated for linear-output custom shaders to match true #00c8e2 / #0077ff / #38bdf8 electric cyan-blue
   'electric-blue': {
     primaryWire: '#14baf2',
     secondaryWire: '#1d88f8',

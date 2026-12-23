@@ -57,6 +57,11 @@ const KEY_DIRECTION = [0.42, 0.55, 0.72]
  * saturation, so vivid accents grade the cubes as gently as violet does; grey ones stay grey.
  */
 const TINT_FLOOR = 0.61
+/**
+ * Most light the tint may carry, as linear luminance: that of violet. At equal strength grey, green and
+ * cyan look far brighter than violet or blue, and would light up the accent sides of the cubes.
+ */
+const TINT_LUMINANCE = 0.36
 
 const DEG_TO_RAD = Math.PI / 180
 /** Share of the way back from the wall at which a resting cube starts to follow the cursor. */
@@ -716,6 +721,8 @@ export class CubeWallGL {
     if (lowest < TINT_FLOOR) this._tMixA.lerp(this._tWhite, 1 - (1 - TINT_FLOOR) / (1 - lowest))
     // The three gradings of the reflected light in obsidian().
     this._tMixA.set(this._tMixA.x ** 2.6, this._tMixA.y ** 2.6, this._tMixA.z ** 2.6)
+    const luminance = this._tMixA.x * 0.2126 + this._tMixA.y * 0.7152 + this._tMixA.z * 0.0722
+    if (luminance > TINT_LUMINANCE) this._tMixA.multiplyScalar(TINT_LUMINANCE / luminance)
     changed = assignVec3(this.uniforms.uAccent.value, this._tMixA) || changed
     this._tMixB.copy(this._tWhite).lerp(this._tMixA, 0.55)
     changed = assignVec3(this.uniforms.uGraphite.value, this._tMixB) || changed
