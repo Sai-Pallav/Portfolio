@@ -725,7 +725,9 @@ export class CubeWallGL {
       const seconds = Math.max(0, now - this._swayTime) / 1000
       this._swayTime = now
       const { active } = this.sway
-      const maxShift = Math.min(MAX_SHIFT, Math.max(0, this._swayRoom ?? 0))
+      // The reveal voids the room as it moves cubes. Without a new one, pushed cubes would snap back.
+      this._swayRoom ??= this.measureSwayRoom()
+      const maxShift = Math.min(MAX_SHIFT, Math.max(0, this._swayRoom))
       let moving = false
       for (let index = 0; index < this.keptCount; index += 1) {
         if (!active[index]) continue

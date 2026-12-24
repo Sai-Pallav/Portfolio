@@ -24,12 +24,12 @@ const ProjectsFilter = memo(function ProjectsFilter({ categories, activeCategory
   }
 
   return (
-    <div className="flex justify-center items-center mt-8 md:mt-10 mb-6 md:mb-8 animate-fade-in">
+    <div className="flex justify-center items-center px-4 mt-8 md:mt-10 mb-6 md:mb-8 animate-fade-in">
       <div
-        className="inline-flex items-center bg-[var(--bg-surface)]/60 border border-white/[0.06] p-1 rounded-full backdrop-blur-xl shadow-[inset_0_1px_1px_rgba(255,255,255,0.02),0_12px_40px_rgba(0,0,0,0.5)]"
+        className="flex w-full max-w-[22.5rem] items-center bg-[var(--bg-surface)]/60 border border-white/[0.06] rounded-full backdrop-blur-xl shadow-[inset_0_1px_1px_rgba(255,255,255,0.02),0_12px_40px_rgba(0,0,0,0.5)]"
       >
         <div
-          className="relative grid grid-cols-3 items-center"
+          className="relative grid w-full grid-cols-3 items-center"
           role="tablist"
           aria-label="Filter projects by category"
           onBlur={(event) => {
@@ -43,7 +43,7 @@ const ProjectsFilter = memo(function ProjectsFilter({ categories, activeCategory
               transform: `translate3d(${pillIndex * 100}%, 0, 0)`,
             }}
           >
-            <div className="absolute inset-0.5 rounded-full bg-[#FAFAFA] shadow-[0_4px_12px_rgba(0,0,0,0.25)]" />
+            <div className="absolute inset-0 rounded-full bg-[#FAFAFA] shadow-[0_4px_12px_rgba(0,0,0,0.25)]" />
           </div>
           {categories.map((cat, index) => {
             const isActive = pillCategory === cat.id;
@@ -66,7 +66,7 @@ const ProjectsFilter = memo(function ProjectsFilter({ categories, activeCategory
                   event.currentTarget.focus({ preventScroll: true });
                   onSelectCategory(cat.id);
                 }}
-                className="relative z-10 min-h-10 [@media(pointer:coarse)]:min-h-11 px-5 py-2 text-[11px] font-bold uppercase tracking-wider text-center whitespace-nowrap transition-colors duration-[480ms] ease-[cubic-bezier(0.25,1,0.35,1)] rounded-full cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/40 focus-visible:ring-offset-1 focus-visible:ring-offset-black"
+                className="relative z-10 min-h-11 py-2 text-[11px] font-bold uppercase tracking-wider text-center whitespace-nowrap transition-colors duration-[480ms] ease-[cubic-bezier(0.25,1,0.35,1)] rounded-full cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/40 focus-visible:ring-offset-1 focus-visible:ring-offset-black"
                 style={{
                   color: isActive ? "var(--bg)" : "var(--text-secondary)",
                 }}

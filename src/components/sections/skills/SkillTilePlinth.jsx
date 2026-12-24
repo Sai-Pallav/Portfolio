@@ -1,16 +1,13 @@
-import { memo, useContext } from 'react'
-import { TileStyleContext } from './tileStyles'
+import { memo } from 'react'
 
 /*
  * Tile edge (viewBox 160 x 160, front corner at bottom-left). The walls and
- * lights are tucked under the top face at rest and uncovered as the face pops
- * up (see --tile-lift in skills.css). The active style comes from tileStyles.js.
+ * light are tucked under the top face at rest and uncovered as the face pops
+ * up (see --tile-lift in skills.css).
  * A point at depth d below the face sits at (x - d, y + d) in tile space.
  */
 const BLOCK_DEPTH = 16
-const PLATE_DEPTH = 5
-const BASE_TOP = 1.5
-const BASE_BOTTOM = 4.5
+const LIGHT_DEPTH = 15.6
 
 const at = (x, y, d) => `${+(x - d).toFixed(2)} ${+(y + d).toFixed(2)}`
 
@@ -32,11 +29,14 @@ const LIGHT_FALLOFF = [
   [2, 0], [12, 0.18], [26, 0.6], [40, 0.94], [50, 1], [60, 0.94], [74, 0.6], [88, 0.18], [98, 0],
 ]
 
-const LIGHT_STROKES = {
-  glow: 'url(#skills-mech-glow)',
-  line: 'url(#skills-mech-line)',
-  groove: '#040406',
-}
+// One fine line of light along the base, inside a glow that thins out softly.
+const EDGE_LIGHTS = [
+  { tone: 'glow', width: 13, opacity: 0.05 },
+  { tone: 'glow', width: 8.5, opacity: 0.08 },
+  { tone: 'glow', width: 5, opacity: 0.15 },
+  { tone: 'glow', width: 2.6, opacity: 0.38 },
+  { tone: 'line', width: 1.1, opacity: 1 },
+]
 
 /** Shared gradient definitions, rendered once per marquee. */
 export const SkillTilePlinthDefs = memo(function SkillTilePlinthDefs() {
@@ -51,21 +51,23 @@ export const SkillTilePlinthDefs = memo(function SkillTilePlinthDefs() {
       <defs>
         {/* All gradients run along the front edge: left side, front corner, right side */}
         <linearGradient id="skills-mech-wall" {...EDGE_AXIS}>
-          <stop offset="0%" stopColor="#101015" />
-          <stop offset="32%" stopColor="#18181e" />
-          <stop offset="47%" stopColor="#25252c" />
-          <stop offset="62%" stopColor="#131318" />
-          <stop offset="100%" stopColor="#0c0c10" />
-        </linearGradient>
-        <linearGradient id="skills-mech-bevel" {...EDGE_AXIS}>
-          <stop offset="8%" stopColor="#fff" stopOpacity="0" />
-          <stop offset="48%" stopColor="#fff" stopOpacity="0.22" />
-          <stop offset="88%" stopColor="#fff" stopOpacity="0" />
+          <stop offset="0%" stopColor="#0e0e12" />
+          <stop offset="30%" stopColor="#17171c" />
+          <stop offset="44%" stopColor="#232329" />
+          <stop offset="50%" stopColor="#292930" />
+          <stop offset="57%" stopColor="#1c1c22" />
+          <stop offset="70%" stopColor="#121216" />
+          <stop offset="100%" stopColor="#0b0b0e" />
         </linearGradient>
         {['glow', 'line'].map((tone) => (
           <linearGradient key={tone} id={`skills-mech-${tone}`} className={`skills-mech-tone--${tone}`} {...EDGE_AXIS}>
             {LIGHT_FALLOFF.map(([offset, opacity]) => (
-              <stop key={offset} offset={`${offset}%`} stopOpacity={opacity} />
+              <stop
+                key={offset}
+                offset={`${offset}%`}
+                stopOpacity={opacity}
+                className={offset === 50 ? 'skills-mech-tone-core' : undefined}
+              />
             ))}
           </linearGradient>
         ))}
@@ -74,32 +76,8 @@ export const SkillTilePlinthDefs = memo(function SkillTilePlinthDefs() {
   )
 })
 
-function EdgeWall({ from, to }) {
-  return (
-    <>
-      <path d={frontWall(from, to)} fill="url(#skills-mech-wall)" />
-      <path d={frontRail(from + 0.4)} fill="none" stroke="url(#skills-mech-bevel)" strokeWidth="0.8" />
-    </>
-  )
-}
-
-function EdgeLights({ lights }) {
-  return lights.map(({ tone, depth, width, opacity }, index) => (
-    <path
-      key={index}
-      d={frontRail(depth)}
-      fill="none"
-      stroke={LIGHT_STROKES[tone]}
-      strokeWidth={width}
-      opacity={opacity}
-    />
-  ))
-}
-
-/** Tile body and edge light, drawn in the selected style. */
+/** Tile body with a line of light along its base. */
 const SkillTilePlinth = memo(function SkillTilePlinth() {
-  const { body, lights } = useContext(TileStyleContext)
-
   return (
     <div aria-hidden="true" className="skills-marquee-mech-wrap pointer-events-none">
       <svg
@@ -108,24 +86,19 @@ const SkillTilePlinth = memo(function SkillTilePlinth() {
         className="skills-marquee-mech-svg"
         focusable="false"
       >
-        {body === 'plates' ? (
-          <>
-            {/* The base plate stays in place while the tile rises off it */}
-            <g className="skills-mech-base">
-              <EdgeWall from={BASE_TOP} to={BASE_BOTTOM} />
-              <rect x={-BASE_TOP} y={BASE_TOP} width="160" height="160" rx="24" className="skills-mech-base-top" />
-              <EdgeLights lights={lights} />
-            </g>
-            <g className="skills-mech-body skills-mech-body--plate">
-              <EdgeWall from={0} to={PLATE_DEPTH} />
-            </g>
-          </>
-        ) : (
-          <g className="skills-mech-body">
-            <EdgeWall from={0} to={BLOCK_DEPTH} />
-            <EdgeLights lights={lights} />
-          </g>
-        )}
+        <g className="skills-mech-body">
+          <path d={frontWall(0, BLOCK_DEPTH)} fill="url(#skills-mech-wall)" />
+          {EDGE_LIGHTS.map(({ tone, width, opacity }) => (
+            <path
+              key={width}
+              d={frontRail(LIGHT_DEPTH)}
+              fill="none"
+              stroke={`url(#skills-mech-${tone})`}
+              strokeWidth={width}
+              opacity={opacity}
+            />
+          ))}
+        </g>
       </svg>
     </div>
   )

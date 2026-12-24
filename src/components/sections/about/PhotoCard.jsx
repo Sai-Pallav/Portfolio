@@ -4,6 +4,7 @@ import portrait480 from '@/assets/about-portrait-480.webp'
 import portrait768 from '@/assets/about-portrait-768.webp'
 import portraitWebp from '@/assets/about-portrait.webp'
 import { personal } from '@/data/personal'
+import { PORTRAIT_REFERENCE } from './aboutConfig'
 
 const portraitSources = [portraitWebp, portraitPng]
 /**
@@ -58,8 +59,8 @@ export default function PhotoCard({ portraitRef, onReady, imageConfig }) {
   const style = imageConfig
     ? /** @type {import('react').CSSProperties} */ ({
       '--portrait-scale': String(imageConfig.scale ?? 1),
-      '--portrait-x': `${imageConfig.x ?? 0}px`,
-      '--portrait-y': `${imageConfig.y ?? 0}px`,
+      '--portrait-x': String((imageConfig.x ?? 0) / PORTRAIT_REFERENCE.width),
+      '--portrait-y': String((imageConfig.y ?? 0) / PORTRAIT_REFERENCE.height),
       '--portrait-feather': `${Math.round((imageConfig.feather ?? 0.76) * 100)}%`,
     })
     : undefined

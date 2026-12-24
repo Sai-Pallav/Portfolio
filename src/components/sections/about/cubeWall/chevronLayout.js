@@ -1,31 +1,26 @@
 // Parametric resting layout for the desktop About wall: a 7-row, 3-column `>` chevron.
 //
 // Everything is computed in CSS pixels as seen on screen, in units of one shared cubeSize, and
-// only then projected to world units at the shared resting depth. No cube has its own offset,
-// scale, depth or rotation, so the spacing cannot drift.
+// only then projected to world units at the shared resting depth. A row can be shifted as a whole, but
+// no cube has its own offset, scale, depth or rotation, so the spacing within a row cannot drift.
 
 import { cameraDistance } from './camera'
-import { CHEVRON_COLUMNS, CHEVRON_COUNT, CHEVRON_ROWS, DEFAULT_CHEVRON } from './chevronDefaults'
+import { CHEVRON_COLUMNS, CHEVRON_COUNT, CHEVRON_ROWS, DEFAULT_CHEVRON, rowOffsetKey } from './chevronDefaults'
 
 const APEX_ROW = (CHEVRON_ROWS - 1) / 2
 
-/**
- * Extent of the formation that sets the cube size, between the outermost centres in cubeSize units.
- * Fixed, and not taken from the pitches, so changing the spacing moves the cubes without resizing them.
- */
-const FIT_SPAN_X = 7.2
-const FIT_SPAN_Y = 10.5
-/** Clear space kept around that extent at the top, bottom and left page edge, in cubeSize units. */
+/** Least clear space above and below the arrangement, in cubeSize units. */
 const EDGE = 0.25
+/** Clear space kept at the left page edge, in cubeSize units. */
+const PAGE_EDGE = 0.15
 /**
  * Fade at the top and bottom of the section when it crops the outer rows: its length relative to the part
  * cut off, so barely cropped cubes are barely dimmed, and the longest it gets, in cubeSize units.
  */
 const EDGE_FADE_RATIO = 4
 const EDGE_FADE = 0.9
-/** How far the apex row may reach past the copy column, and its clearance from the portrait. */
-const COPY_OVERHANG = 0.25
-const PORTRAIT_CLEARANCE = 0.12
+/** Least clear space between the apex row and the portrait, in cubeSize units. */
+const PORTRAIT_CLEARANCE = 0.4
 /** Cost that makes portrait cells a last resort as start cells. */
 const PORTRAIT_CELL_COST = 1e9
 /**
@@ -33,6 +28,8 @@ const PORTRAIT_CELL_COST = 1e9
  * short paths win, in the end no cube waits if any other arrangement exists.
  */
 const WAIT_COSTS = [0.5, 2, 1000]
+/** Wave steps a resting cube may leave the wall ahead of the tiles around it. Below 1 its outline is complete. */
+const MAX_EARLY = 0.75
 
 /**
  * Width that a cube in its slot blocks for waiting cubes, in cube edges. Less than its silhouette, about
@@ -69,31 +66,33 @@ function silhouetteHalfExtents({ restRotX, restRotY, restRotZ }) {
 }
 
 /**
- * Screen-space chevron. cubeSize is the largest that fits FIT_SPAN in the section height and in the
- * space left of the portrait, so every gap scales with it.
+ * Screen-space chevron. The first cube of the outer rows is centred on the left edge of the copy, on every
+ * screen. cubeSize is the largest with which the default arrangement fits between the page edge
+ * and the portrait and in the visible height, so every gap scales with it.
  *
  * @param {{ width: number, height: number, viewportHeight?: number, copy: Rect }} layout
  * @param {Rect} portraitRect
  * @param {ChevronParams} params
+ * @param {Record<string, number>} rowOffsets see DEFAULT_ROW_OFFSETS
  */
-export function computeChevron(layout, portraitRect, params) {
+export function computeChevron(layout, portraitRect, params, rowOffsets) {
   const { height, copy } = layout
   // The section can be taller than the screen. The size follows what is actually visible.
   const visibleHeight = Math.min(height, layout.viewportHeight || height)
   const base = DEFAULT_CHEVRON
   const half = silhouetteHalfExtents(base)
-  // Distance between the outermost cube centres, in cubeSize units.
+  // Distances between the outermost cube centres, in cubeSize units. Taken from the defaults, so changing
+  // the spacing moves the cubes without resizing them.
   const spanX = APEX_ROW * base.chevronStepX + (CHEVRON_COLUMNS - 1) * base.colPitch
+  const spanY = (CHEVRON_ROWS - 1) * base.rowPitch
 
-  const copyRight = copy.x + copy.width
-  const fitHeight = visibleHeight / (FIT_SPAN_Y + 2 * (half.y + EDGE))
-  const fitCopy = copyRight / (FIT_SPAN_X + 2 * half.x + EDGE - COPY_OVERHANG)
-  const fitPortrait = portraitRect.x / (FIT_SPAN_X + 2 * half.x + EDGE + PORTRAIT_CLEARANCE)
-  const baseSize = Math.max(1, Math.min(fitHeight, fitCopy, fitPortrait))
-  const right = Math.min(copyRight + COPY_OVERHANG * baseSize, portraitRect.x - PORTRAIT_CLEARANCE * baseSize)
+  const fitHeight = visibleHeight / (spanY + 2 * (half.y + EDGE))
+  const fitPage = copy.x / (half.x + PAGE_EDGE)
+  const fitPortrait = (portraitRect.x - copy.x) / (spanX + half.x + PORTRAIT_CLEARANCE)
+  const baseSize = Math.max(1, Math.min(fitHeight, fitPage, fitPortrait))
 
   // Centre of the formation. Scale and pitch changes grow symmetrically around it.
-  const centerX = right - (half.x + spanX / 2) * baseSize + params.originX * baseSize
+  const centerX = copy.x + (spanX / 2 + params.originX) * baseSize
   const centerY = height / 2 + params.originY * baseSize
 
   const cubeSize = baseSize * params.cubeScale
@@ -105,15 +104,21 @@ export function computeChevron(layout, portraitRect, params) {
 
   const x = new Float64Array(CHEVRON_COUNT)
   const y = new Float64Array(CHEVRON_COUNT)
+  let top = Infinity
+  let bottom = -Infinity
   for (let r = 0; r < CHEVRON_ROWS; r += 1) {
+    const rowX = originX + rowStepsFromEdge(r) * chevronStepX + rowOffsets[rowOffsetKey(r, 'X')] * cubeSize
+    const rowY = originY + r * rowPitch + rowOffsets[rowOffsetKey(r, 'Y')] * cubeSize
+    top = Math.min(top, rowY)
+    bottom = Math.max(bottom, rowY)
     for (let c = 0; c < CHEVRON_COLUMNS; c += 1) {
       const i = r * CHEVRON_COLUMNS + c
-      x[i] = originX + rowStepsFromEdge(r) * chevronStepX + c * colPitch
-      y[i] = originY + r * rowPitch
+      x[i] = rowX + c * colPitch
+      y[i] = rowY
     }
   }
-  const reach = APEX_ROW * rowPitch + half.y * cubeSize
-  const cropped = Math.max(0, reach - centerY, centerY + reach - height)
+  const reach = half.y * cubeSize
+  const cropped = Math.max(0, reach - top, bottom + reach - height)
   const edgeFade = Math.min(EDGE_FADE * cubeSize, EDGE_FADE_RATIO * cropped)
   return { x, y, cubeSize, edgeFade, colPitch, rowPitch, chevronStepX, originX, originY, centerX, centerY }
 }
@@ -121,6 +126,17 @@ export function computeChevron(layout, portraitRect, params) {
 /** Wave step (top-right -> bottom-left) of a wall cell. @param {number} cell @param {number} columns */
 export function cellStep(cell, columns) {
   return Math.floor(cell / columns) + columns - 1 - (cell % columns)
+}
+
+/**
+ * Wave step of each slot, by where the cube comes to rest on screen, so the formation appears in one even
+ * sweep whatever cells its cubes come from.
+ *
+ * @param {{ columns: number, left: number, top: number, pitch: number }} layout
+ * @param {{ x: Float64Array, y: Float64Array }} targets slots on screen
+ */
+function restSteps({ columns, left, top, pitch }, targets) {
+  return Array.from(targets.x, (x, slot) => (targets.y[slot] - top - (x - left)) / pitch + columns - 1)
 }
 
 /**
@@ -180,10 +196,11 @@ export function assignStartCells(layout, portraitRect, targets, world) {
   }
 
   const blocks = slotBlocker(layout, world)
+  const slotSteps = restSteps(layout, targets)
   let waitCost = 0
   /** Cost of the wait that the cube of one slot causes another. @param {number} slot @param {number} blocker */
   const wait = (slot, blocker) => {
-    const steps = cellStep(cellOf[blocker], columns) - cellStep(cellOf[slot], columns)
+    const steps = slotSteps[blocker] - slotSteps[slot]
     return steps > 0 && blocks(slot, cellOf[blocker]) ? steps * waitCost : 0
   }
   /** Everything one slot adds to the total, leaving out its waits with `skip`. @param {number} slot @param {number} skip */
@@ -227,18 +244,25 @@ export function assignStartCells(layout, portraitRect, targets, world) {
 }
 
 /**
- * Wave step at which each resting cube starts. A cube may not arrive in a slot while the cell it
- * overlaps is still occupied by another resting cube, so it waits for that cube's own step.
+ * Wave step at which each resting cube starts: its place in the sweep (see restSteps), all shifted alike so
+ * that none leaves the wall more than MAX_EARLY ahead of the wave. A cube may not arrive in a slot while the cell it
+ * overlaps is still occupied by another resting cube, so it then waits for that cube's step.
  * assignStartCells avoids such cells, so this is only a safeguard for unusual layouts. Steps are
  * only ever raised to the step of another resting cube, so the last one does not finish any later.
  *
  * @param {{ columns: number, left: number, top: number, size: number, pitch: number }} layout
+ * @param {{ x: Float64Array, y: Float64Array }} targets slots on screen
  * @param {{ x: Float64Array, y: Float64Array, scale: number }} world slots at resting depth, where cubes meet
  * @param {Int32Array} cells wall cell per slot
- * @returns {Int32Array} wave step per slot
+ * @returns {number[]} wave step per slot
  */
-export function scheduleSlots(layout, world, cells) {
-  const slotSteps = cells.map((cell) => (cell < 0 ? 0 : cellStep(cell, layout.columns)))
+export function scheduleSlots(layout, targets, world, cells) {
+  const ideal = restSteps(layout, targets)
+  let shift = -Infinity
+  cells.forEach((cell, slot) => {
+    if (cell >= 0) shift = Math.max(shift, cellStep(cell, layout.columns) - MAX_EARLY - ideal[slot])
+  })
+  const slotSteps = ideal.map((step, slot) => (cells[slot] < 0 ? 0 : Math.max(0, step + shift)))
   const blocks = slotBlocker(layout, world)
   const latestFirst = Array.from(cells.keys()).sort((a, b) => slotSteps[b] - slotSteps[a])
   for (const blocker of latestFirst) {

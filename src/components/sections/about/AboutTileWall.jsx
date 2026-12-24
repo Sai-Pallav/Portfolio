@@ -3,9 +3,9 @@ import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import { CubeWallGL } from './cubeWall/CubeWallGL'
 import { CHEVRON_COLUMNS, CHEVRON_ROWS } from './cubeWall/chevronDefaults'
-import { assignStartCells, cellStep, computeChevron, projectChevron, scheduleSlots } from './cubeWall/chevronLayout'
+import { assignStartCells, cellStep, computeChevron, projectChevron, rowStepsFromEdge, scheduleSlots } from './cubeWall/chevronLayout'
 import { cameraDistance } from './cubeWall/camera'
-import { createCubeState, perspectivePull, REST_DELAY, restingState, SEQUENCE_SPACING, START_JITTER, turningState } from './cubeWall/cubeMotion'
+import { createCubeState, perspectivePull, REST_TURN, restingState, SEQUENCE_SPACING, START_JITTER, turningState } from './cubeWall/cubeMotion'
 import { GAP } from './aboutLayout'
 
 gsap.registerPlugin(ScrollTrigger)
@@ -27,23 +27,19 @@ const SETTLED_AT = 0.985
 const MASK_LAG = 2
 /** Lag needed behind a resting cube that waits: it only has to have left the wall plane, not landed. */
 const WAITING_LAG = 0.8
-/** Distance from a cube's top face to the copy, in cubes, where its dimming is full and where it ends. */
-const COPY_NEAR = 0.3
-const COPY_FAR = 1
-/** Height of the top face, the bright one, above the cube's centre on screen, in cubes. */
-const TOP_FACE = 0.38
 /**
- * Share of a row's light that a cube fully behind the copy gives up, so that text stays readable. The
- * upper rows give up more: the headline's blue needs a darker ground than the white text below.
+ * Luminance of the outer rows. The row below the first one lies behind the headline, whose blue needs a
+ * dark ground, and the steps between the rows are equal, so this also sets the light behind the headline.
+ * The lower value is for narrow, tall screens, where the first row itself is behind the headline.
  */
-const COPY_SHADE = { upper: 0.65, lower: 0.5 }
-/** Share of the missing light that a cube beside the copy gets back. */
-const OPEN_LIGHT = 0.35
+const OUTER_TONE = { open: 0.46, behindCopy: 0.35 }
+/**
+ * Extra light for the last row, less for the ones above it down to none at the tip. The tops of the lower
+ * cubes are seen more edge-on and reflect less, so without it the lower half looks darker than the upper.
+ */
+const LOWER_LIFT = 0.1
 /** Width of the mask's soft edge, in diagonal steps. */
 const MASK_FEATHER = 1
-
-/** Stacked layout only; desktop uses the parametric chevron. */
-const MOBILE_CASCADE = { topX: 0.13, bottomX: 0.46, maxX: 0.64, halfCols: 1.4, maxCubes: 8, pitch: 41, yaw: -17, restZ: -1.3, scale: 0.92 }
 
 /** @typedef {{ x: number, y: number }} Point */
 /** @typedef {Point & { width: number, height: number }} Plane */
@@ -72,8 +68,9 @@ function hash(n) {
  * @param {WallLayout} layout
  * @param {Plane} portraitRect
  * @param {number} maskLag how far the copy mask trails the cleared tiles, in diagonal steps
+ * @param {number} lastRestStep wave step at which the last resting cube starts
  */
-function makeWaveSchedule(layout, portraitRect, maskLag) {
+function makeWaveSchedule(layout, portraitRect, maskLag, lastRestStep) {
   const { columns, rows, left: gridLeft, top: gridTop, size, pitch, copy } = layout
   const totalSteps = Math.max(0, rows - 1) + Math.max(0, columns - 1)
 
@@ -84,7 +81,10 @@ function makeWaveSchedule(layout, portraitRect, maskLag) {
     (y - gridTop - (x - gridLeft)) / pitch + columns - 1
   )
   const maskSteps = diagonal(copy.x, copy.y + copy.height) + maskLag + MASK_FEATHER
-  const turns = Math.max(totalSteps * SEQUENCE_SPACING + REST_DELAY, maskSteps * SEQUENCE_SPACING) + 1 + START_JITTER
+  const turns = Math.max(
+    Math.max(totalSteps, maskSteps) * SEQUENCE_SPACING + 1 + START_JITTER,
+    lastRestStep * SEQUENCE_SPACING + REST_TURN,
+  )
   const tileTurn = Math.min(MAX_TILE_TURN, SETTLED_AT / turns)
   const step = SEQUENCE_SPACING * tileTurn
   const count = columns * rows
@@ -139,41 +139,20 @@ function toneFactor(luminance) {
 }
 
 /**
- * How far a point stands behind the copy: 1 behind text, 0 in the open.
- *
- * @param {number} x
- * @param {number} y
- * @param {number} cubeSize
- * @param {Plane[]} blocks
- */
-function copyOverlap(x, y, cubeSize, blocks) {
-  let distance = Infinity
-  for (const block of blocks) {
-    const dx = Math.max(block.x - x, 0, x - block.x - block.width)
-    const dy = Math.max(block.y - y, 0, y - block.y - block.height)
-    distance = Math.min(distance, Math.hypot(dx, dy))
-  }
-  const t = Math.min(1, Math.max(0, (COPY_FAR - distance / cubeSize) / (COPY_FAR - COPY_NEAR)))
-  return t * t * (3 - 2 * t)
-}
-
-/**
- * Brightness of a resting cube. The light falls evenly from the outer rows to the middle one, and the
- * copy only holds it back, so rows fade into each other instead of switching between bright and dim.
- * Each cube gets a single value, so its faces always stay evenly lit.
+ * Brightness of a resting cube. It falls in equal steps from the outer rows to the tip. All cubes of a
+ * row share one value, so the light follows the shape and not the text.
  *
  * @param {number} row
- * @param {number} overlap see copyOverlap
- * @param {number} darkest luminance of a cube without any light
+ * @param {number} brightest luminance of the outer rows
+ * @param {number} darkest luminance of the row at the tip
  */
-function rowTone(row, overlap, darkest) {
-  const middle = (CHEVRON_ROWS - 1) / 2
-  // 0 in the middle row, 1 in the first and last row
-  const outward = Math.abs(row - middle) / middle
-  const shade = row < middle ? COPY_SHADE.upper : COPY_SHADE.lower
-  const light = outward * (1 - shade * overlap) + (1 - outward) * OPEN_LIGHT * (1 - overlap)
-  // Interpolated as a power, because equal ratios look like equal steps.
-  return toneFactor(darkest ** (1 - light))
+function rowTone(row, brightest, darkest) {
+  const outward = 1 - rowStepsFromEdge(row) / rowStepsFromEdge((CHEVRON_ROWS - 1) / 2)
+  // Linear, because the silver tops dominate a cube and fade with about the cube of this value (see `open`
+  // in CubeWallGL.js), while perceived lightness follows the cube root: the two cancel out.
+  const light = darkest + (Math.max(brightest, darkest) - darkest) * outward
+  const lift = row > (CHEVRON_ROWS - 1) / 2 ? 1 + LOWER_LIFT * outward : 1
+  return toneFactor(Math.min(1, light * lift))
 }
 
 /** @param {number} count */
@@ -223,10 +202,10 @@ function measureSlides({ columns, left, top, size, pitch, width, height }, rest)
  * @param {AboutConfig} config
  */
 function planChevron(layout, portraitRect, config) {
-  const chevron = computeChevron(layout, portraitRect, config.chevron)
+  const chevron = computeChevron(layout, portraitRect, config.chevron, config.rows)
   const world = projectChevron(layout, chevron, config.chevron)
   const cells = assignStartCells(layout, portraitRect, chevron, world)
-  const slotSteps = scheduleSlots(layout, world, cells)
+  const slotSteps = scheduleSlots(layout, chevron, world, cells)
   const { columns, left, top, size, pitch, copy } = layout
   let maskLag = MASK_LAG
   for (let slot = 0; slot < cells.length; slot += 1) {
@@ -237,12 +216,12 @@ function planChevron(layout, portraitRect, config) {
     const coversCopy = x < copy.x + copy.width && x + size > copy.x && y < copy.y + copy.height && y + size > copy.y
     if (coversCopy) maskLag = Math.max(maskLag, slotSteps[slot] - cellStep(cell, columns) + WAITING_LAG)
   }
-  return { chevron, world, cells, slotSteps, maskLag }
+  return { chevron, world, cells, slotSteps, maskLag, lastRestStep: Math.max(...slotSteps) }
 }
 
 /**
  * Desktop resting pose: every kept wall cube travels from its closed cell to one slot of the
- * parametric chevron. All cubes share the same size, depth and rotation.
+ * parametric chevron, rows shifted as configured. All cubes share the same size, depth and rotation.
  *
  * @param {WallLayout} layout
  * @param {ReturnType<typeof planChevron>} plan
@@ -254,12 +233,14 @@ function computeRestChevron(layout, plan, config, wave) {
   const params = config.chevron
   const rest = createRestBuffers(columns * rows)
   const { chevron, world, cells, slotSteps } = plan
+  const headlineCovered = chevron.y[0] + chevron.cubeSize / 2 > layout.copy.y
+  const brightest = headlineCovered ? OUTER_TONE.behindCopy : OUTER_TONE.open
 
   for (let slot = 0; slot < cells.length; slot += 1) {
     const index = cells[slot]
     if (index < 0) continue
     rest.keep[index] = 1
-    rest.start[index] = slotSteps[slot] * wave.step + REST_DELAY * wave.tileTurn
+    rest.start[index] = slotSteps[slot] * wave.step
     rest.offsetX[index] = world.x[slot] - (left + (index % columns) * pitch + size / 2)
     rest.offsetY[index] = world.y[slot] - (top + Math.floor(index / columns) * pitch + size / 2)
     // setCube measures lift from the closed pose, whose centre sits half a cube behind z = 0.
@@ -270,93 +251,10 @@ function computeRestChevron(layout, plan, config, wave) {
     rest.scaleMul[index] = world.scale
     rest.shearX[index] = world.shearX[slot]
     rest.shearY[index] = world.shearY[slot]
-    const topFace = chevron.y[slot] - TOP_FACE * chevron.cubeSize
-    const overlap = copyOverlap(chevron.x[slot], topFace, chevron.cubeSize, layout.copyBlocks)
-    rest.tone[index] = rowTone(Math.floor(slot / CHEVRON_COLUMNS), overlap, config.style.behindCopyTone)
+    rest.tone[index] = rowTone(Math.floor(slot / CHEVRON_COLUMNS), brightest, config.style.behindCopyTone)
   }
   measureSlides(layout, rest)
   return { ...rest, chevron }
-}
-
-/**
- * Stacked mobile resting pose: a sparse cascade of cubes that stay in their own wall cells.
- *
- * @param {WallLayout} layout
- * @param {Plane} portraitRect
- * @param {AboutConfig} config
- * @param {ReturnType<typeof makeWaveSchedule>} wave
- */
-function computeRestCascade(layout, portraitRect, config, wave) {
-  const { columns, rows, width, copy, left: gridLeft, top: gridTop, size, pitch } = layout
-  const rest = createRestBuffers(columns * rows)
-  const { keep, tiltY, tiltX, lift, tone } = rest
-  const reach = size * 0.25
-  const { behindCopyTone } = config.style
-
-  const half = MOBILE_CASCADE.halfCols * pitch / width
-  const portraitPad = size * 0.1
-
-  /** @type {{ index: number, row: number, column: number, weight: number, x: number, y: number }[][]} */
-  const byRow = Array.from({ length: rows }, () => [])
-
-  for (let row = 0; row < rows; row += 1) {
-    const along = rows > 1 ? row / (rows - 1) : 0
-    const wander = (hash(row * 7 + 3) - 0.5) * 0.5 * pitch / width
-    const centre = MOBILE_CASCADE.topX + (MOBILE_CASCADE.bottomX - MOBILE_CASCADE.topX) * along + wander
-    for (let column = 0; column < columns; column += 1) {
-      const x = gridLeft + column * pitch
-      const y = gridTop + row * pitch
-      const fx = (x + size / 2) / width
-      if (fx > MOBILE_CASCADE.maxX) continue
-      const underPortrait =
-        x < portraitRect.x + portraitRect.width + portraitPad &&
-        x + size > portraitRect.x - portraitPad &&
-        y < portraitRect.y + portraitRect.height + portraitPad &&
-        y + size > portraitRect.y - portraitPad
-      if (underPortrait) continue
-      const closeness = 1 - Math.abs(fx - centre) / half
-      if (closeness <= 0) continue
-      const index = row * columns + column
-      byRow[row].push({
-        index,
-        row,
-        column,
-        weight: closeness * (0.55 + 0.45 * hash(index * 11 + 6)),
-        x,
-        y,
-      })
-    }
-  }
-
-  let keptCount = 0
-  for (let row = 0; row < rows && keptCount < MOBILE_CASCADE.maxCubes; row += 1) {
-    const rowCandidates = byRow[row]
-    rowCandidates.sort((a, b) => b.weight - a.weight)
-    for (const { index, column, weight, x, y } of rowCandidates) {
-      if (weight < 0.05) break
-      let touching = false
-      if (row > 0 && keep[(row - 1) * columns + column]) touching = true
-      if (row + 1 < rows && keep[(row + 1) * columns + column]) touching = true
-      if (column > 0 && keep[row * columns + (column - 1)]) touching = true
-      if (column + 1 < columns && keep[row * columns + (column + 1)]) touching = true
-      if (touching) continue
-
-      const behindCopy = x + size > copy.x - reach && x < copy.x + copy.width + reach &&
-        y + size > copy.y - reach && y < copy.y + copy.height + reach
-      keep[index] = 1
-      rest.scaleMul[index] = MOBILE_CASCADE.scale
-      rest.start[index] = wave.starts[index] + REST_DELAY * wave.tileTurn
-      tiltX[index] = MOBILE_CASCADE.pitch * (0.93 + 0.14 * hash(index * 5 + 2))
-      tiltY[index] = MOBILE_CASCADE.yaw * (0.88 + 0.24 * hash(index * 3 + 1))
-      lift[index] = (MOBILE_CASCADE.restZ + 0.5) * size
-      tone[index] = behindCopy ? toneFactor(behindCopyTone) : 1
-      keptCount += 1
-      break
-    }
-  }
-
-  measureSlides(layout, rest)
-  return { ...rest, chevron: null }
 }
 
 /**
@@ -370,7 +268,7 @@ function computeRestCascade(layout, portraitRect, config, wave) {
  *   portrait: PortraitAsset | null,
  *   scrubEnabled: boolean,
  *   config: AboutConfig,
- *   onWallSnapshot?: (snapshot: { layout: WallLayout, portraitRect: Plane, chevron: ReturnType<typeof computeChevron> | null }) => void,
+ *   onWallSnapshot?: (snapshot: { layout: WallLayout, portraitRect: Plane, chevron: ReturnType<typeof computeChevron> }) => void,
  *   onUnsupported: () => void
  * }} props
  */
@@ -387,17 +285,12 @@ function Wall({ sectionRef, introRef, portraitRef, layout, triggerRef, resizePro
   )
   const maskLag = plan?.maskLag ?? MASK_LAG
   const waveSchedule = useMemo(
-    () => (scrubEnabled && layout && frame ? makeWaveSchedule(layout, frame, maskLag) : null),
-    [frame, layout, maskLag, scrubEnabled],
+    () => (plan && layout && frame ? makeWaveSchedule(layout, frame, maskLag, plan.lastRestStep) : null),
+    [frame, layout, maskLag, plan],
   )
   const restData = useMemo(
-    () => {
-      if (!waveSchedule || !layout || !frame) return null
-      return plan
-        ? computeRestChevron(layout, plan, config, waveSchedule)
-        : computeRestCascade(layout, frame, config, waveSchedule)
-    },
-    [config, frame, layout, plan, waveSchedule],
+    () => (plan && layout && waveSchedule ? computeRestChevron(layout, plan, config, waveSchedule) : null),
+    [config, layout, plan, waveSchedule],
   )
   const restDataRef = useRef(restData)
   const previewSettledRef = useRef(config.previewSettled)
@@ -483,6 +376,7 @@ function Wall({ sectionRef, introRef, portraitRef, layout, triggerRef, resizePro
 
     const count = starts.length
     const invTurn = 1 / tileTurn
+    const invRestTurn = invTurn / REST_TURN
     const cube = createCubeState()
     // 1 = closed @ 0, 2 = active (0 < t < 1), 3 = settled @ 1
     const writtenPhase = new Uint8Array(count).fill(1)
@@ -555,7 +449,7 @@ function Wall({ sectionRef, introRef, portraitRef, layout, triggerRef, resizePro
         const { keep, start, tiltY, tiltX, roll, lift, tone, offsetX, offsetY, slideX, slideY, scaleMul, shearX, shearY } = rest
 
         for (let index = 0; index < count; index += 1) {
-          const t = (progress - (keep[index] ? start[index] : starts[index])) * invTurn
+          const t = keep[index] ? (progress - start[index]) * invRestTurn : (progress - starts[index]) * invTurn
           if (t <= 0) {
             if (writtenPhase[index] === 1) continue
             writtenPhase[index] = 1
@@ -686,7 +580,8 @@ function Wall({ sectionRef, introRef, portraitRef, layout, triggerRef, resizePro
         // Desktop finishes when the section fills the screen. Links land there or, once scroll-margin is
         // set, a few pixels further with the section centred; a direct #about load is always complete.
         end: desktop ? 'top top' : 'bottom 105%',
-        scrub: 0.6,
+        // Short, because the page scroll is already smoothed; a longer one adds visible lag to it.
+        scrub: 0.15,
         invalidateOnRefresh: true,
         onRefreshInit: () => {
           if (ready) refreshProgress = timeline.totalProgress()
@@ -724,7 +619,7 @@ function Wall({ sectionRef, introRef, portraitRef, layout, triggerRef, resizePro
     const gl = glRef.current
     if (gl) {
       gl.setFeather(config.image.feather)
-      gl.setEdgeFade(restData?.chevron?.edgeFade ?? 0)
+      gl.setEdgeFade(restData?.chevron.edgeFade ?? 0)
     }
     redrawRef.current?.()
   }, [restData, config.previewSettled, config.image.feather, wall])

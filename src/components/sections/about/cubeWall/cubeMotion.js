@@ -28,7 +28,7 @@ const TURN_HEIGHT = (TURN_SCALE * Math.sqrt(3)) / 2
 export const CLOSED_DEPTH = 0.04
 /** Turn time at which a tile has grown to full depth. Rotation starts here. */
 const DEPTH_END = 0.18
-/** Turn time at which tiles have finished turning and resting cubes have settled, so both move alike. */
+/** Share of its own time at which a tile has finished turning and a resting cube has settled. */
 const SPIN_END = 0.65
 /**
  * Flush with the wall again. No later than SEQUENCE_SPACING - START_JITTER, when the next tile rises: at
@@ -49,8 +49,8 @@ export const SEQUENCE_SPACING = 0.78
 /** Per-cube start jitter kept well inside the spacing margin. */
 export const START_JITTER = 0.02
 
-/** Share of a turn by which resting cubes trail the tiles of their wave step. 0: both respond together. */
-export const REST_DELAY = 0
+/** Time a resting cube takes, in tile turns. Longer, so that near and far slots are reached at a calm speed. */
+export const REST_TURN = 1.6
 
 /** @param {number} a @param {number} b @param {number} x */
 function smooth(a, b, x) {

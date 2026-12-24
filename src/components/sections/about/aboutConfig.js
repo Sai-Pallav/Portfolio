@@ -1,36 +1,52 @@
-import { DEFAULT_CHEVRON } from './cubeWall/chevronDefaults'
+import { DEFAULT_CHEVRON, DEFAULT_ROW_OFFSETS } from './cubeWall/chevronDefaults'
 
 /** Only values that differ from the defaults are stored, so a changed default reaches every browser. */
-const STORAGE_KEY = 'portfolio_about_scene_config_v8'
+const STORAGE_KEY = 'portfolio_about_scene_config_v9'
+/**
+ * Revision of the default arrangement that saved positions are relative to. Raise it whenever a default
+ * pitch, step, origin or row offset changes: positions made for another revision would be added on top of the
+ * new ones, so sanitizeAboutConfig drops them, wherever they come from (storage, pasted JSON, or the state
+ * of a page that stayed open during a hot update).
+ */
+const ARRANGEMENT = 4
+const ARRANGEMENT_KEYS = ['originX', 'originY', 'colPitch', 'rowPitch', 'chevronStepX']
 /**
  * v7 could store a former default as if it had been chosen, after a hot update changed the defaults, and
  * v6 stored every value on each visit. Both would pin the old spacing, so their pitches are dropped, as is
  * the resting depth of v6, which belonged to another camera.
  */
 const OLD_STORAGE = [
+  { key: 'portfolio_about_scene_config_v8', drop: [] },
   { key: 'portfolio_about_scene_config_v7', drop: ['colPitch', 'rowPitch', 'chevronStepX'] },
   { key: 'portfolio_about_scene_config_v6', drop: ['colPitch', 'rowPitch', 'chevronStepX', 'restZ'] },
 ]
 
 export const DEFAULT_CUBE_STYLE = {
-  /** Luminance of a cube fully behind copy, relative to a cube in the open. */
-  behindCopyTone: 0.3,
+  /** Luminance of the cubes in the tip row, the darkest one, relative to full light. */
+  behindCopyTone: 0.2,
   targetDesktop: 94,
-  targetMobile: 74,
 }
 
+/**
+ * Portrait size, before its scale, at which one unit of the image offset is one pixel. The offset grows and
+ * shrinks with the portrait, so the composition is the same on every screen.
+ */
+export const PORTRAIT_REFERENCE = { width: 660, height: 756 }
+
 export const DEFAULT_IMAGE_CONFIG = {
-  scale: 1.12,
-  x: 55,
-  y: -23,
+  scale: 0.97,
+  x: 33,
+  y: -49,
   feather: 0.76,
 }
 
 export const DEFAULT_ABOUT_CONFIG = {
+  arrangement: ARRANGEMENT,
   previewSettled: false,
   editOverlay: false,
   style: { ...DEFAULT_CUBE_STYLE },
   chevron: { ...DEFAULT_CHEVRON },
+  rows: { ...DEFAULT_ROW_OFFSETS },
   image: { ...DEFAULT_IMAGE_CONFIG },
 }
 
@@ -51,6 +67,21 @@ export const CHEVRON_LIMITS = {
   restRotZ: { label: 'Rotation Z', min: -45, max: 45, step: 1, unit: '°' },
 }
 
+export const STYLE_LIMITS = {
+  targetDesktop: { min: 56, max: 150, step: 1, unit: 'px' },
+  behindCopyTone: { min: 0.05, max: 1, step: 0.01 },
+}
+
+export const IMAGE_LIMITS = {
+  scale: { min: 0.4, max: 1.8, step: 0.01, unit: 'x' },
+  x: { min: -400, max: 400, step: 1 },
+  y: { min: -400, max: 400, step: 1 },
+  feather: { min: 0.5, max: 1, step: 0.01 },
+}
+
+/** Limits of every row offset, see DEFAULT_ROW_OFFSETS. */
+export const ROW_OFFSET_LIMITS = { min: -4, max: 4, step: 0.01, unit: '×' }
+
 /** @param {number} n @param {number} min @param {number} max */
 export function clamp(n, min, max) {
   return Math.max(min, Math.min(max, n))
@@ -62,33 +93,50 @@ function num(value, fallback, min, max) {
   return Number.isFinite(n) ? clamp(n, min, max) : fallback
 }
 
-/** @param {any} raw */
-function sanitizeChevron(raw) {
+/** @param {any} raw @param {boolean} current whether it belongs to the current ARRANGEMENT */
+function sanitizeChevron(raw, current) {
   const chevron = { ...DEFAULT_CHEVRON }
   for (const key of /** @type {(keyof typeof DEFAULT_CHEVRON)[]} */ (Object.keys(chevron))) {
+    if (!current && ARRANGEMENT_KEYS.includes(key)) continue
     chevron[key] = num(raw?.[key], DEFAULT_CHEVRON[key], CHEVRON_LIMITS[key].min, CHEVRON_LIMITS[key].max)
   }
   return chevron
+}
+
+/** @param {any} raw @returns {Record<string, number>} */
+function sanitizeRows(raw) {
+  const { min, max } = ROW_OFFSET_LIMITS
+  return Object.fromEntries(
+    Object.entries(DEFAULT_ROW_OFFSETS).map(([key, fallback]) => [key, num(raw?.[key], fallback, min, max)]),
+  )
+}
+
+/** Whether a pasted config holds cube positions that sanitizeAboutConfig leaves out. @param {any} raw */
+export function hasOutdatedPositions(raw) {
+  if (!raw || raw.arrangement === ARRANGEMENT) return false
+  return Boolean(raw.rows) || ARRANGEMENT_KEYS.some((key) => raw.chevron?.[key] !== undefined)
 }
 
 /** @param {any} raw */
 export function sanitizeAboutConfig(raw) {
   const style = raw?.style
   const image = raw?.image
+  const current = raw?.arrangement === ARRANGEMENT
   return {
+    arrangement: ARRANGEMENT,
     previewSettled: Boolean(raw?.previewSettled),
     editOverlay: Boolean(raw?.editOverlay),
     style: {
-      behindCopyTone: num(style?.behindCopyTone, DEFAULT_CUBE_STYLE.behindCopyTone, 0.15, 1.0),
-      targetDesktop: Math.round(num(style?.targetDesktop, DEFAULT_CUBE_STYLE.targetDesktop, 56, 150)),
-      targetMobile: Math.round(num(style?.targetMobile, DEFAULT_CUBE_STYLE.targetMobile, 48, 120)),
+      behindCopyTone: num(style?.behindCopyTone, DEFAULT_CUBE_STYLE.behindCopyTone, STYLE_LIMITS.behindCopyTone.min, STYLE_LIMITS.behindCopyTone.max),
+      targetDesktop: Math.round(num(style?.targetDesktop, DEFAULT_CUBE_STYLE.targetDesktop, STYLE_LIMITS.targetDesktop.min, STYLE_LIMITS.targetDesktop.max)),
     },
-    chevron: sanitizeChevron(raw?.chevron),
+    chevron: sanitizeChevron(raw?.chevron, current),
+    rows: sanitizeRows(current ? raw?.rows : null),
     image: {
-      scale: num(image?.scale, DEFAULT_IMAGE_CONFIG.scale, 0.4, 1.8),
-      x: Math.round(num(image?.x, DEFAULT_IMAGE_CONFIG.x, -400, 400)),
-      y: Math.round(num(image?.y, DEFAULT_IMAGE_CONFIG.y, -400, 400)),
-      feather: num(image?.feather, DEFAULT_IMAGE_CONFIG.feather, 0.5, 1.0),
+      scale: num(image?.scale, DEFAULT_IMAGE_CONFIG.scale, IMAGE_LIMITS.scale.min, IMAGE_LIMITS.scale.max),
+      x: Math.round(num(image?.x, DEFAULT_IMAGE_CONFIG.x, IMAGE_LIMITS.x.min, IMAGE_LIMITS.x.max)),
+      y: Math.round(num(image?.y, DEFAULT_IMAGE_CONFIG.y, IMAGE_LIMITS.y.min, IMAGE_LIMITS.y.max)),
+      feather: num(image?.feather, DEFAULT_IMAGE_CONFIG.feather, IMAGE_LIMITS.feather.min, IMAGE_LIMITS.feather.max),
     },
   }
 }
@@ -112,11 +160,11 @@ export function loadAboutOverrides() {
 
 /**
  * The part of the config worth keeping: transient editor flags are left out so reloads stay clean.
- * @template {{ style: any, chevron: any, image: any }} T
+ * @template {{ arrangement: number, style: any, chevron: any, rows: any, image: any }} T
  * @param {T} config
  */
-export function persistableConfig({ style, chevron, image }) {
-  return { style, chevron, image }
+export function persistableConfig({ arrangement, style, chevron, rows, image }) {
+  return { arrangement, style, chevron, rows, image }
 }
 
 /**
@@ -133,22 +181,25 @@ function overrides(values, defaults) {
  * default that changes under it, as in a hot update, takes effect and is never mistaken for a choice.
  * @param {ReturnType<typeof sanitizeAboutConfig>} config
  */
-export function configOverrides({ previewSettled, editOverlay, style, chevron, image }) {
+export function configOverrides({ arrangement, previewSettled, editOverlay, style, chevron, rows, image }) {
   return {
+    arrangement,
     previewSettled,
     editOverlay,
     style: overrides(style, DEFAULT_CUBE_STYLE),
     chevron: overrides(chevron, DEFAULT_CHEVRON),
+    rows: overrides(rows, DEFAULT_ROW_OFFSETS),
     image: overrides(image, DEFAULT_IMAGE_CONFIG),
   }
 }
 
 /** @param {ReturnType<typeof sanitizeAboutConfig>} config @returns {boolean} whether storage accepted it */
 export function saveAboutConfig(config) {
-  const stored = JSON.stringify(persistableConfig(configOverrides(config)))
+  const { arrangement, ...changes } = persistableConfig(configOverrides(config))
+  const changed = Object.values(changes).some(Boolean)
   try {
-    if (stored === '{}') window.localStorage.removeItem(STORAGE_KEY)
-    else window.localStorage.setItem(STORAGE_KEY, stored)
+    if (changed) window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ arrangement, ...changes }))
+    else window.localStorage.removeItem(STORAGE_KEY)
     for (const { key } of OLD_STORAGE) window.localStorage.removeItem(key)
     return true
   } catch {

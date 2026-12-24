@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { memo } from 'react'
 import { useReducedMotion } from 'framer-motion'
 import { ThreeDMarquee } from '@/components/ui/3d-marquee'
 import { SKILL_MARQUEE_COLUMNS } from '@/data/skills'
@@ -10,13 +10,6 @@ import {
   getSkillIconScale,
   isDarkSkillIcon,
 } from './skillUtils'
-import TileStyleToggle from './TileStyleToggle'
-import {
-  getTileStyle,
-  readStoredTileStyleId,
-  storeTileStyleId,
-  TileStyleContext,
-} from './tileStyles'
 
 const MARQUEE_COLUMNS = buildMarqueeColumnEntries(SKILL_MARQUEE_COLUMNS)
 const MARQUEE_HEADERS = SKILL_MARQUEE_COLUMNS.map((column) => column.title)
@@ -25,30 +18,6 @@ const LABEL_TEXT_STYLE = {
   fontWeight: 700,
   letterSpacing: '0.05em',
   textTransform: 'uppercase',
-}
-
-const TILE_PREVIEW_CLASS = 'skills-marquee-tile--focused'
-const TILE_PREVIEW_MS = 1600
-
-function findCenterTile(container) {
-  const mask = container?.querySelector('.skills-marquee-mask')?.getBoundingClientRect()
-  if (!mask) return null
-  const centerX = mask.left + mask.width / 2
-  const centerY = mask.top + mask.height / 2
-  let closest = null
-  let closestDistance = Infinity
-  container.querySelectorAll('.skills-marquee-tile').forEach((tile) => {
-    const rect = tile.getBoundingClientRect()
-    const distance = Math.hypot(
-      rect.left + rect.width / 2 - centerX,
-      rect.top + rect.height / 2 - centerY,
-    )
-    if (distance < closestDistance) {
-      closest = tile
-      closestDistance = distance
-    }
-  })
-  return closest
 }
 
 function getSkillHoverPayload(item) {
@@ -166,44 +135,19 @@ function renderSkillTooltip(skill) {
 
 const SkillsMarquee = memo(function SkillsMarquee({ isActive = true }) {
   const prefersReducedMotion = Boolean(useReducedMotion())
-  const containerRef = useRef(null)
-  const endPreviewRef = useRef(null)
-  const [tileStyleId, setTileStyleId] = useState(readStoredTileStyleId)
-
-  useEffect(() => () => endPreviewRef.current?.(), [])
-
-  // Edge styles only show on a raised tile, so pop the center one after a switch.
-  const handleTileStyleChange = useCallback((id) => {
-    setTileStyleId(id)
-    storeTileStyleId(id)
-
-    endPreviewRef.current?.()
-    const tile = findCenterTile(containerRef.current)
-    if (!tile) return
-    tile.classList.add(TILE_PREVIEW_CLASS)
-    const timer = window.setTimeout(() => endPreviewRef.current?.(), TILE_PREVIEW_MS)
-    endPreviewRef.current = () => {
-      window.clearTimeout(timer)
-      tile.classList.remove(TILE_PREVIEW_CLASS)
-      endPreviewRef.current = null
-    }
-  }, [])
 
   return (
-    <div ref={containerRef} className="skills-marquee w-full">
-      <TileStyleContext.Provider value={getTileStyle(tileStyleId)}>
-        <ThreeDMarquee
-          images={MARQUEE_COLUMNS}
-          columnHeaders={MARQUEE_HEADERS}
-          isActive={isActive}
-          prefersReducedMotion={prefersReducedMotion}
-          renderCardContent={renderSkillCardContent}
-          renderTooltip={renderSkillTooltip}
-          getItemAriaLabel={getSkillAriaLabel}
-          getHoverPayload={getSkillHoverPayload}
-        />
-      </TileStyleContext.Provider>
-      <TileStyleToggle value={tileStyleId} onChange={handleTileStyleChange} />
+    <div className="skills-marquee w-full">
+      <ThreeDMarquee
+        images={MARQUEE_COLUMNS}
+        columnHeaders={MARQUEE_HEADERS}
+        isActive={isActive}
+        prefersReducedMotion={prefersReducedMotion}
+        renderCardContent={renderSkillCardContent}
+        renderTooltip={renderSkillTooltip}
+        getItemAriaLabel={getSkillAriaLabel}
+        getHoverPayload={getSkillHoverPayload}
+      />
     </div>
   )
 })

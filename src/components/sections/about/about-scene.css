@@ -367,7 +367,8 @@
     inline-size: var(--portrait-width);
     inset-inline-start: min(clamp(0.5rem, calc(3vw - 0.75rem), 2rem),
         calc(max(0px, (100vw - 82rem) / 2) + var(--scene-outer-gutter) + (100cqw - var(--portrait-width)) / 2 - 0.375rem));
-    translate: var(--portrait-x, 0px) var(--portrait-y, 0px);
+    /* The offsets are px at the reference size in aboutConfig.js, so they scale with the portrait. */
+    translate: calc(var(--portrait-x, 0) * 100%) calc(var(--portrait-y, 0) * 100%);
     scale: var(--portrait-scale, 1);
   }
 }

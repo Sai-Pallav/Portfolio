@@ -3,8 +3,6 @@
 
 export const GAP = 3.5
 const MIN_COPY_FIT = 0.6
-/** Share of the copy width that text fills in the headline, bio and details blocks. */
-const COPY_REACH = [0.62, 0.95, 0.94]
 /** Light behind the portrait: centre and radii, as shares of the figure. */
 const LIGHT = { x: 0.5, y: 0.34, rx: 0.72, ry: 0.62 }
 
@@ -59,7 +57,7 @@ function fitCopy(section, content, intro) {
  * @param {HTMLElement} figure
  * @param {HTMLDivElement} intro
  */
-export function measure(section, content, figure, intro, desktop = false, scrubEnabled = true, targetDesktop = 94, targetMobile = 74) {
+export function measure(section, content, figure, intro, desktop = false, scrubEnabled = true, target = 94) {
   const fit = fitCopy(section, content, intro)
   let bounds = section.getBoundingClientRect()
   const { width } = bounds
@@ -69,7 +67,6 @@ export function measure(section, content, figure, intro, desktop = false, scrubE
   const contentBox = content.getBoundingClientRect()
   const naturalHeight = contentBox.height + paddingTop + paddingBottom
 
-  const target = desktop ? targetDesktop : targetMobile
   const minCols = 5
   let columns = Math.max(minCols, Math.round((width + GAP) / (target + GAP)))
   let size = (width - (columns - 1) * GAP) / columns
@@ -125,12 +122,6 @@ export function measure(section, content, figure, intro, desktop = false, scrubE
     ry: portrait.height * LIGHT.ry,
   }
   const measured = sizesOf([section, content, figure, intro])
-  // Blocks the cubes dim behind. Each ends where its longest line can end (the role line is typed
-  // live), so cubes in the free space beside the text keep their light.
-  const copyBlocks = [...intro.children].map((node, i) => {
-    const block = box(/** @type {HTMLElement} */ (node))
-    return { ...block, width: block.width * (COPY_REACH[i] ?? 1) }
-  })
   section.style.setProperty('--light-at', `${light.x.toFixed(1)}px ${light.y.toFixed(1)}px`)
   section.style.setProperty('--light-size', `${light.rx.toFixed(1)}px ${light.ry.toFixed(1)}px`)
   const viewportHeight = window.innerHeight
@@ -142,6 +133,6 @@ export function measure(section, content, figure, intro, desktop = false, scrubE
 
   return {
     width, height, columns, rows, size, pitch, left, top,
-    portrait, light, copy, copyBlocks, viewportHeight, desktop, appliedHeight, measured, key,
+    portrait, light, copy, viewportHeight, desktop, appliedHeight, measured, key,
   }
 }

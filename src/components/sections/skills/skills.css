@@ -182,24 +182,8 @@
 
 /* Resting offsets tuck the walls fully under the top face */
 .skills-mech-body {
-  --body-rest: 16px;
-  --body-press: 14.5px;
-  transform: translate(var(--body-rest), calc(-1 * var(--body-rest)));
+  transform: translate(16px, -16px);
   transition: transform var(--tile-return);
-}
-
-.skills-mech-body--plate {
-  --body-rest: 5px;
-  --body-press: 6px;
-}
-
-.skills-mech-base {
-  transform: translate(4.5px, -4.5px);
-  transition: transform var(--tile-return);
-}
-
-.skills-mech-base-top {
-  fill: #08080b;
 }
 
 /* Edge light colors, read by the shared gradients in SkillTilePlinth.jsx */
@@ -208,7 +192,11 @@
 }
 
 .skills-mech-tone--line stop {
-  stop-color: color-mix(in srgb, var(--accent) 48%, #ffffff 52%);
+  stop-color: color-mix(in srgb, var(--accent) 58%, #ffffff 42%);
+}
+
+.skills-mech-tone--line .skills-mech-tone-core {
+  stop-color: color-mix(in srgb, var(--accent) 34%, #ffffff 66%);
 }
 
 /* Top cap face: neutral satin, lit from the back corner, so color stays in the edge light */
@@ -221,10 +209,9 @@
 }
 
 .skills-marquee-highlight {
-  background: linear-gradient(225deg,
-      rgb(37 37 43 / 0.98) 0%,
-      rgb(28 28 33 / 0.99) 42%,
-      rgb(20 20 25 / 0.99) 100%);
+  background:
+    radial-gradient(130% 130% at 100% 0%, rgb(255 255 255 / 0.055) 0%, transparent 62%),
+    linear-gradient(225deg, rgb(33 33 38) 0%, rgb(26 26 31) 45%, rgb(19 19 23) 100%);
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.05),
     inset -1px 0 0 rgb(255 255 255 / 0.05);
@@ -237,15 +224,15 @@
   border: 1px solid color-mix(in srgb, var(--accent) 14%, rgb(255 255 255 / 0.24));
   opacity: 0;
   -webkit-mask-image: linear-gradient(225deg,
-      rgb(0 0 0 / 0.16) 0%,
-      rgb(0 0 0 / 0.24) 38%,
-      rgb(0 0 0 / 0.62) 72%,
-      rgb(0 0 0 / 0.92) 100%);
+      rgb(0 0 0 / 0.14) 0%,
+      rgb(0 0 0 / 0.2) 40%,
+      rgb(0 0 0 / 0.5) 72%,
+      black 100%);
   mask-image: linear-gradient(225deg,
-      rgb(0 0 0 / 0.16) 0%,
-      rgb(0 0 0 / 0.24) 38%,
-      rgb(0 0 0 / 0.62) 72%,
-      rgb(0 0 0 / 0.92) 100%);
+      rgb(0 0 0 / 0.14) 0%,
+      rgb(0 0 0 / 0.2) 40%,
+      rgb(0 0 0 / 0.5) 72%,
+      black 100%);
   transition:
     opacity 400ms cubic-bezier(0.16, 1, 0.3, 1),
     border-color 260ms cubic-bezier(0.16, 1, 0.3, 1);
@@ -376,18 +363,13 @@
   transition: transform var(--tile-pop);
 }
 
-.skills-marquee-tile:hover .skills-mech-base,
-.skills-marquee-tile:focus-visible .skills-mech-base,
-.skills-marquee-tile--focused .skills-mech-base {
-  transform: translate(0, 0);
-  transition: transform var(--tile-pop);
-}
-
 .skills-marquee-tile:hover .skills-marquee-surface,
 .skills-marquee-tile:focus-visible .skills-marquee-surface,
 .skills-marquee-tile--focused .skills-marquee-surface {
   /* Solid from the first frame, so the walls never show through the face */
   background-color: rgb(12 12 15);
+  /* Softens the rim into the wall, so the edge reads as one fine chamfer */
+  border-color: rgb(255 255 255 / 0.1);
   transform: translate3d(var(--tile-lift), calc(-1 * var(--tile-lift)), 0);
   transition: transform var(--tile-pop);
 }
@@ -450,7 +432,7 @@
   filter: brightness(1.75) grayscale(0);
 }
 
-/* Press: pushed most of the way back down onto the base */
+/* Press: a short, firm push that keeps the edge light in view */
 .skills-marquee-tile.skills-marquee-tile:active .skills-marquee-mech-wrap,
 .skills-marquee-tile.skills-marquee-tile--pressed .skills-marquee-mech-wrap {
   opacity: 1;
@@ -459,13 +441,13 @@
 
 .skills-marquee-tile.skills-marquee-tile:active .skills-mech-body,
 .skills-marquee-tile.skills-marquee-tile--pressed .skills-mech-body {
-  transform: translate(var(--body-press), calc(-1 * var(--body-press)));
+  transform: translate(12.1px, -12.1px);
   transition: transform var(--tile-press);
 }
 
 .skills-marquee-tile.skills-marquee-tile:active .skills-marquee-surface,
 .skills-marquee-tile.skills-marquee-tile--pressed .skills-marquee-surface {
-  transform: translate3d(calc(0.35 * var(--tile-lift)), calc(-0.35 * var(--tile-lift)), 0);
+  transform: translate3d(calc(0.6 * var(--tile-lift)), calc(-0.6 * var(--tile-lift)), 0);
   transition: transform var(--tile-press);
 }
 
@@ -477,7 +459,6 @@
 .skills-marquee-tile--reduced::before,
 .skills-marquee-tile--reduced .skills-marquee-mech-wrap,
 .skills-marquee-tile--reduced .skills-mech-body,
-.skills-marquee-tile--reduced .skills-mech-base,
 .skills-marquee-tile--reduced .skills-marquee-surface,
 .skills-marquee-tile--reduced .skills-marquee-highlight,
 .skills-marquee-tile--reduced .skills-marquee-accent-border,

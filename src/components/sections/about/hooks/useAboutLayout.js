@@ -27,15 +27,13 @@ export function useAboutLayout({ sectionRef, contentRef, introRef, portraitRef, 
   const geometryKey = useRef(/** @type {string | null} */(null))
   const measureNowRef = useRef(/** @type {(() => void) | null} */(null))
   const targetDesktopRef = useRef(config.style.targetDesktop)
-  const targetMobileRef = useRef(config.style.targetMobile)
   const [layout, setLayout] = useState(/** @type {import('../aboutLayout').WallLayout | null} */(null))
 
   // Before the effect below: on mount there is nothing to update yet, so it measures only once.
   useLayoutEffect(() => {
     targetDesktopRef.current = config.style.targetDesktop
-    targetMobileRef.current = config.style.targetMobile
     measureNowRef.current?.()
-  }, [config.image.scale, config.image.x, config.image.y, config.style.targetDesktop, config.style.targetMobile])
+  }, [config.image.scale, config.image.x, config.image.y, config.style.targetDesktop])
 
   useLayoutEffect(() => {
     const section = sectionRef.current
@@ -51,7 +49,7 @@ export function useAboutLayout({ sectionRef, contentRef, introRef, portraitRef, 
       let measured = /** @type {number[]} */ ([])
       const nodes = [section, content, figure, intro]
       const update = () => {
-        const next = measure(section, content, figure, intro, desktop, scrubEnabled, targetDesktopRef.current, targetMobileRef.current)
+        const next = measure(section, content, figure, intro, desktop, scrubEnabled, targetDesktopRef.current)
         if (next.size <= 0) return
         measured = next.measured
         if (next.key === geometryKey.current) {

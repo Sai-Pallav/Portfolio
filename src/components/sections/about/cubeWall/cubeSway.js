@@ -1,13 +1,13 @@
 // Motion of the resting cubes under the cursor. Each cube behaves like a ball on a spring: a stroke
 // across it drags its surface along, so it turns the way the cursor moves and further the faster it
-// moves, up to about 25 degrees for one quick flick.
+// moves, up to about 12 degrees for one quick flick.
 // World axes: x right, y up, z towards the viewer.
 
 /** Spring frequency in rad/s, and damping relative to critical: hardly any swing back, still after ~1 s. */
 const FREQUENCY = 7.5
 const DAMPING = 0.8
 /** Turning speed a stroke approaches, in rad/s, and the stroke speed that scales it, in edges/s. */
-const MAX_SPIN = 8
+const MAX_SPIN = 4
 const SPIN_SPEED = 14
 /** Stroke length over a cube, in edges, after which it has mostly taken up the cursor's speed. */
 const GRIP_LENGTH = 0.7
@@ -17,7 +17,7 @@ const GRIP_FAR = 1.15
 /** Turn in the screen plane when a cube is caught off centre, relative to the main turn. */
 const TWIST = 0.7
 /** Sideways push: share of the cursor's speed passed on, and the furthest shift in edges. */
-const PUSH = 0.02
+const PUSH = 0.01
 export const MAX_SHIFT = 0.1
 /** Longest integration step in seconds, and the longest gap between frames that is caught up. */
 const MAX_STEP = 1 / 120

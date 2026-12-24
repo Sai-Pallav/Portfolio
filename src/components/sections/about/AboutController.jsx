@@ -18,13 +18,32 @@ import {
   DEFAULT_ABOUT_CONFIG,
   DEFAULT_CUBE_STYLE,
   DEFAULT_IMAGE_CONFIG,
+  hasOutdatedPositions,
+  IMAGE_LIMITS,
   persistableConfig,
+  PORTRAIT_REFERENCE,
+  ROW_OFFSET_LIMITS,
   sanitizeAboutConfig,
   saveAboutConfig,
+  STYLE_LIMITS,
 } from './aboutConfig'
-import { CHEVRON_COUNT, DEFAULT_CHEVRON } from './cubeWall/chevronDefaults'
+import {
+  CHEVRON_COLUMNS,
+  CHEVRON_COUNT,
+  CHEVRON_ROWS,
+  DEFAULT_CHEVRON,
+  DEFAULT_ROW_OFFSETS,
+  rowOffsetKey,
+} from './cubeWall/chevronDefaults'
 
 const CHEVRON_KEYS = /** @type {(keyof typeof DEFAULT_CHEVRON)[]} */ (Object.keys(DEFAULT_CHEVRON))
+const ROWS = Array.from({ length: CHEVRON_ROWS }, (_, row) => row)
+/** What dragging a cube on the canvas moves. */
+const DRAG_TARGETS = /** @type {const} */ ([['all', 'All rows'], ['row', 'One row']])
+const ROW_AXES = /** @type {const} */ ([
+  { axis: 'X', label: 'Move X' },
+  { axis: 'Y', label: 'Move Y' },
+])
 
 /**
  * @param {{
@@ -86,6 +105,8 @@ function SliderRow({ label, value, min, max, step, unit = '', onChange, onReset,
 export default function AboutController({ sectionRef, config, setConfig, snapshot }) {
   const [isOpen, setIsOpen] = useState(false)
   const [activeTab, setActiveTab] = useState(/** @type {'cubes' | 'image' | 'json'} */ ('cubes'))
+  const [activeRow, setActiveRow] = useState(0)
+  const [dragTarget, setDragTarget] = useState(/** @type {'all' | 'row'} */ ('all'))
   const [panelPos, setPanelPos] = useState(/** @type {{ x: number, y: number } | null} */ (null))
   const [panelWidth, setPanelWidth] = useState(372)
   const [isDraggingPanel, setIsDraggingPanel] = useState(false)
@@ -93,7 +114,7 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
   const [copyStatus, setCopyStatus] = useState(/** @type {'idle' | 'copied' | 'error'} */ ('idle'))
   const [saveFeedback, setSaveFeedback] = useState(false)
   const [pasteInput, setPasteInput] = useState('')
-  const [pasteStatus, setPasteStatus] = useState(/** @type {{ type: 'ok' | 'error', text: string } | null} */ (null))
+  const [pasteStatus, setPasteStatus] = useState(/** @type {{ type: 'ok' | 'warn' | 'error', text: string } | null} */ (null))
 
   const panelRef = useRef(/** @type {HTMLDivElement | null} */ (null))
   const inViewRef = useRef(false)
@@ -121,6 +142,10 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
 
   const setChevron = useCallback((/** @type {Partial<typeof DEFAULT_CHEVRON>} */ patch) => {
     setConfig((prev) => ({ ...prev, chevron: { ...prev.chevron, ...patch } }))
+  }, [setConfig])
+
+  const setRows = useCallback((/** @type {Record<string, number>} */ patch) => {
+    setConfig((prev) => ({ ...prev, rows: { ...prev.rows, ...patch } }))
   }, [setConfig])
 
   // Auto-save to localStorage when config updates.
@@ -188,7 +213,9 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
         editOverlay: config.editOverlay,
       })
       setConfig(next)
-      setPasteStatus({ type: 'ok', text: 'Applied configuration!' })
+      setPasteStatus(hasOutdatedPositions(parsed)
+        ? { type: 'warn', text: 'Applied, except the cube positions: they were made for an older layout.' }
+        : { type: 'ok', text: 'Applied configuration!' })
     } catch {
       setPasteStatus({ type: 'error', text: 'Invalid JSON payload' })
     }
@@ -199,13 +226,14 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
       ...DEFAULT_ABOUT_CONFIG,
       style: { ...DEFAULT_CUBE_STYLE },
       chevron: { ...DEFAULT_CHEVRON },
+      rows: { ...DEFAULT_ROW_OFFSETS },
       image: { ...DEFAULT_IMAGE_CONFIG },
       previewSettled: prev.previewSettled,
       editOverlay: prev.editOverlay,
     }))
   }, [setConfig])
 
-  // Dragging any cube moves the whole formation, so spacing never changes.
+  // Dragging any cube moves the whole formation, so spacing never changes. See startRowDrag for one row.
   const startChevronDrag = useCallback((e) => {
     e.stopPropagation()
     e.preventDefault()
@@ -228,6 +256,32 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
     window.addEventListener('pointerup', onUp)
   }, [config.chevron, setChevron, snapshot?.chevron])
 
+  const startRowDrag = useCallback((/** @type {any} */ e, /** @type {number} */ row) => {
+    e.stopPropagation()
+    e.preventDefault()
+    const unit = snapshot?.chevron?.cubeSize
+    if (!unit) return
+    setActiveRow(row)
+    const startX = e.clientX
+    const startY = e.clientY
+    const keyX = rowOffsetKey(row, 'X')
+    const keyY = rowOffsetKey(row, 'Y')
+    const originX = config.rows[keyX]
+    const originY = config.rows[keyY]
+    const { min, max } = ROW_OFFSET_LIMITS
+
+    const onMove = (ev) => setRows({
+      [keyX]: clamp(originX + (ev.clientX - startX) / unit, min, max),
+      [keyY]: clamp(originY + (ev.clientY - startY) / unit, min, max),
+    })
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+  }, [config.rows, setRows, snapshot?.chevron?.cubeSize])
+
   const startImageDrag = useCallback((e) => {
     e.stopPropagation()
     e.preventDefault()
@@ -236,10 +290,12 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
     const startY = e.clientY
     const origX = config.image.x
     const origY = config.image.y
+    // Offsets are stored for the reference size, see PORTRAIT_REFERENCE.
+    const unit = (snapshot?.portraitRect?.width || PORTRAIT_REFERENCE.width) / config.image.scale / PORTRAIT_REFERENCE.width
 
     const onMove = (ev) => {
-      const nextX = Math.round(clamp(origX + (ev.clientX - startX), -400, 400))
-      const nextY = Math.round(clamp(origY + (ev.clientY - startY), -400, 400))
+      const nextX = Math.round(clamp(origX + (ev.clientX - startX) / unit, IMAGE_LIMITS.x.min, IMAGE_LIMITS.x.max))
+      const nextY = Math.round(clamp(origY + (ev.clientY - startY) / unit, IMAGE_LIMITS.y.min, IMAGE_LIMITS.y.max))
       setConfig((prev) => ({ ...prev, image: { ...prev.image, x: nextX, y: nextY } }))
     }
     const onUp = () => {
@@ -248,7 +304,7 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
     }
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
-  }, [config.image.x, config.image.y, setConfig])
+  }, [config.image.scale, config.image.x, config.image.y, setConfig, snapshot?.portraitRect?.width])
 
   const startImageResize = useCallback((e) => {
     e.stopPropagation()
@@ -261,7 +317,7 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
 
     const onMove = (ev) => {
       const delta = ((ev.clientX - startX) + (ev.clientY - startY)) * 0.5
-      const nextScale = Math.round(clamp(origScale + (delta / (baseW / origScale)) * 2, 0.4, 1.8) * 100) / 100
+      const nextScale = Math.round(clamp(origScale + (delta / (baseW / origScale)) * 2, IMAGE_LIMITS.scale.min, IMAGE_LIMITS.scale.max) * 100) / 100
       setConfig((prev) => ({ ...prev, image: { ...prev.image, scale: nextScale } }))
     }
     const onUp = () => {
@@ -312,13 +368,15 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
         {/* Chevron handles */}
         {snapshot.chevron && Array.from(snapshot.chevron.x, (x, i) => {
           const { cubeSize, y } = snapshot.chevron
+          const row = Math.floor(i / CHEVRON_COLUMNS)
+          const byRow = dragTarget === 'row'
           return (
             <div
               key={i}
-              onPointerDown={startChevronDrag}
+              onPointerDown={(e) => (byRow ? startRowDrag(e, row) : startChevronDrag(e))}
               style={{ left: x - cubeSize / 2, top: y[i] - cubeSize / 2, width: cubeSize, height: cubeSize }}
-              className="absolute rounded-md border-2 border-white/45 bg-white/[0.04] hover:border-[var(--accent-hover,#22d3ee)]/80 cursor-grab active:cursor-grabbing z-[22] transition-colors"
-              title="Drag to move the whole chevron"
+              className={`absolute rounded-md border-2 ${byRow && row === activeRow ? 'border-[var(--accent-hover,#22d3ee)]' : 'border-white/45'} bg-white/[0.04] hover:border-[var(--accent-hover,#22d3ee)] cursor-grab active:cursor-grabbing z-[22] transition-colors`}
+              title={byRow ? `Drag to move row ${row + 1}` : 'Drag to move the whole chevron'}
             />
           )
         })}
@@ -344,7 +402,7 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
                 <Sliders className="w-3.5 h-3.5 text-[var(--accent-hover,#22d3ee)]" />
                 <span>About Studio</span>
                 <span className="text-[10px] font-mono text-neutral-400">
-                  {snapshot?.chevron ? `${CHEVRON_COUNT} · Chevron` : 'Mobile'}
+                  {CHEVRON_COUNT} · Chevron
                 </span>
               </button>
               <button
@@ -408,7 +466,7 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
                   About Scene Studio
                 </h3>
                 <p className="text-[10px] text-neutral-400 leading-none mt-0.5 truncate">
-                  {snapshot?.chevron ? `${CHEVRON_COUNT} resting cubes` : 'Mobile cascade'} · Image {config.image.scale.toFixed(2)}x
+                  {CHEVRON_COUNT} resting cubes · Image {config.image.scale.toFixed(2)}x
                 </p>
               </div>
             </div>
@@ -527,6 +585,79 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
                   })}
                 </div>
 
+                {/* Row offsets: the three cubes of a row always move together. */}
+                <div className="p-2.5 rounded-xl bg-white/[0.03] border border-white/10 space-y-1">
+                  <div className="flex items-center justify-between pb-1 border-b border-white/10">
+                    <span className="text-[10px] uppercase tracking-wider text-neutral-400 font-semibold">
+                      Rows (× cube size)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setRows(DEFAULT_ROW_OFFSETS)}
+                      className="text-[10px] px-2 py-0.5 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-neutral-300 cursor-pointer"
+                    >
+                      Reset Rows
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-7 gap-1 pt-1.5" role="group" aria-label="Row to move, from the top">
+                    {ROWS.map((row) => {
+                      const moved = ROW_AXES.some(({ axis }) => config.rows[rowOffsetKey(row, axis)] !== 0)
+                      return (
+                        <button
+                          key={row}
+                          type="button"
+                          aria-pressed={row === activeRow}
+                          aria-label={`Row ${row + 1}${moved ? ', moved' : ''}`}
+                          onClick={() => setActiveRow(row)}
+                          className={`relative py-1 rounded-md border text-[10.5px] font-mono transition-colors cursor-pointer ${row === activeRow
+                            ? 'bg-[var(--accent,#06b6d4)]/20 border-[var(--accent-hover,#22d3ee)]/60 text-[var(--accent-hover,#a5f3fc)]'
+                            : 'bg-white/5 hover:bg-white/10 border-white/10 text-neutral-300'
+                            }`}
+                        >
+                          {row + 1}
+                          {moved && <span className="absolute top-0.5 right-0.5 w-1 h-1 rounded-full bg-amber-400" />}
+                        </button>
+                      )
+                    })}
+                  </div>
+                  {ROW_AXES.map(({ axis, label }) => {
+                    const key = rowOffsetKey(activeRow, axis)
+                    return (
+                      <SliderRow
+                        key={axis}
+                        label={`Row ${activeRow + 1} ${label}`}
+                        value={config.rows[key]}
+                        {...ROW_OFFSET_LIMITS}
+                        defaultValue={DEFAULT_ROW_OFFSETS[key]}
+                        onChange={(v) => setRows({ [key]: v })}
+                        onReset={() => setRows({ [key]: DEFAULT_ROW_OFFSETS[key] })}
+                      />
+                    )
+                  })}
+                  <div className="flex items-center justify-between pt-1">
+                    <span className="text-[11px] text-neutral-300">Canvas drag moves</span>
+                    <div className="flex gap-1">
+                      {DRAG_TARGETS.map(([target, label]) => (
+                        <button
+                          key={target}
+                          type="button"
+                          aria-pressed={dragTarget === target}
+                          onClick={() => {
+                            setDragTarget(target)
+                            if (target === 'row') setConfig((prev) => ({ ...prev, editOverlay: true, previewSettled: true }))
+                          }}
+                          className={`text-[10px] px-2 py-0.5 rounded border transition-colors cursor-pointer ${dragTarget === target
+                            ? 'bg-[var(--accent,#06b6d4)]/20 border-[var(--accent-hover,#22d3ee)]/60 text-[var(--accent-hover,#a5f3fc)]'
+                            : 'bg-white/5 hover:bg-white/10 border-white/10 text-neutral-300'
+                            }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
                 <div className="p-2.5 rounded-xl bg-white/[0.03] border border-white/10 space-y-1">
                   <div className="flex items-center justify-between pb-1 border-b border-white/10">
                     <span className="text-[10px] uppercase tracking-wider text-neutral-400 font-semibold">
@@ -534,22 +665,17 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
                     </span>
                   </div>
                   <SliderRow
-                    label="Wall Tile Size (Desktop)"
+                    label="Wall Tile Size"
                     value={config.style.targetDesktop}
-                    min={60}
-                    max={140}
-                    step={1}
-                    unit="px"
+                    {...STYLE_LIMITS.targetDesktop}
                     defaultValue={DEFAULT_CUBE_STYLE.targetDesktop}
                     onChange={(v) => setConfig((prev) => ({ ...prev, style: { ...prev.style, targetDesktop: v } }))}
                     onReset={() => setConfig((prev) => ({ ...prev, style: { ...prev.style, targetDesktop: DEFAULT_CUBE_STYLE.targetDesktop } }))}
                   />
                   <SliderRow
-                    label="Tone Behind Copy"
+                    label="Tip Row Brightness"
                     value={config.style.behindCopyTone}
-                    min={0.15}
-                    max={1}
-                    step={0.01}
+                    {...STYLE_LIMITS.behindCopyTone}
                     defaultValue={DEFAULT_CUBE_STYLE.behindCopyTone}
                     onChange={(v) => setConfig((prev) => ({ ...prev, style: { ...prev.style, behindCopyTone: v } }))}
                     onReset={() => setConfig((prev) => ({ ...prev, style: { ...prev.style, behindCopyTone: DEFAULT_CUBE_STYLE.behindCopyTone } }))}
@@ -573,10 +699,7 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
                 <SliderRow
                   label="Size (Scale)"
                   value={config.image.scale}
-                  min={0.4}
-                  max={1.8}
-                  step={0.01}
-                  unit="x"
+                  {...IMAGE_LIMITS.scale}
                   defaultValue={DEFAULT_IMAGE_CONFIG.scale}
                   onChange={(v) => setConfig((prev) => ({ ...prev, image: { ...prev.image, scale: v } }))}
                   onReset={() => setConfig((prev) => ({ ...prev, image: { ...prev.image, scale: DEFAULT_IMAGE_CONFIG.scale } }))}
@@ -584,10 +707,7 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
                 <SliderRow
                   label="Position X"
                   value={config.image.x}
-                  min={-350}
-                  max={350}
-                  step={1}
-                  unit="px"
+                  {...IMAGE_LIMITS.x}
                   defaultValue={DEFAULT_IMAGE_CONFIG.x}
                   onChange={(v) => setConfig((prev) => ({ ...prev, image: { ...prev.image, x: v } }))}
                   onReset={() => setConfig((prev) => ({ ...prev, image: { ...prev.image, x: DEFAULT_IMAGE_CONFIG.x } }))}
@@ -595,10 +715,7 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
                 <SliderRow
                   label="Position Y"
                   value={config.image.y}
-                  min={-350}
-                  max={350}
-                  step={1}
-                  unit="px"
+                  {...IMAGE_LIMITS.y}
                   defaultValue={DEFAULT_IMAGE_CONFIG.y}
                   onChange={(v) => setConfig((prev) => ({ ...prev, image: { ...prev.image, y: v } }))}
                   onReset={() => setConfig((prev) => ({ ...prev, image: { ...prev.image, y: DEFAULT_IMAGE_CONFIG.y } }))}
@@ -606,9 +723,7 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
                 <SliderRow
                   label="Bottom Feather"
                   value={config.image.feather}
-                  min={0.5}
-                  max={1}
-                  step={0.01}
+                  {...IMAGE_LIMITS.feather}
                   defaultValue={DEFAULT_IMAGE_CONFIG.feather}
                   onChange={(v) => setConfig((prev) => ({ ...prev, image: { ...prev.image, feather: v } }))}
                   onReset={() => setConfig((prev) => ({ ...prev, image: { ...prev.image, feather: DEFAULT_IMAGE_CONFIG.feather } }))}
@@ -642,7 +757,7 @@ export default function AboutController({ sectionRef, config, setConfig, snapsho
                     className="w-full h-20 p-2 rounded-lg bg-black/50 border border-white/10 text-[11px] font-mono text-neutral-200 focus:outline-none select-text"
                   />
                   {pasteStatus && (
-                    <p className={`text-[10px] ${pasteStatus.type === 'error' ? 'text-red-400' : 'text-emerald-400'}`}>
+                    <p className={`text-[10px] ${{ ok: 'text-emerald-400', warn: 'text-amber-300', error: 'text-red-400' }[pasteStatus.type]}`}>
                       {pasteStatus.text}
                     </p>
                   )}
