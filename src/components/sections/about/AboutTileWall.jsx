@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
-import { CubeWallGL } from './cubeWall/CubeWallGL'
+import { CubeWallGL, SWAY_FROM } from './cubeWall/CubeWallGL'
 import { CHEVRON_COLUMNS, CHEVRON_ROWS } from './cubeWall/chevronDefaults'
-import { assignStartCells, cellStep, computeChevron, projectChevron, rowStepsFromEdge, scheduleSlots } from './cubeWall/chevronLayout'
+import { assignStartCells, cellStep, computeChevron, diagonalReach, projectChevron, restSteps, rowStepsFromEdge } from './cubeWall/chevronLayout'
 import { cameraDistance } from './cubeWall/camera'
-import { createCubeState, perspectivePull, REST_TURN, restingState, SEQUENCE_SPACING, START_JITTER, turningState } from './cubeWall/cubeMotion'
+import { createCubeState, perspectivePull, SEQUENCE_SPACING, START_JITTER, turningState } from './cubeWall/cubeMotion'
 import { GAP } from './aboutLayout'
 
 gsap.registerPlugin(ScrollTrigger)
@@ -21,12 +21,10 @@ const MAX_TILE_TURN = 0.2
 const STROKE_PAUSE = 80
 const SETTLED_AT = 0.985
 /**
- * The copy mask trails the cleared tiles, in diagonal steps of the wave. A tile spans one step to
- * either side of its own diagonal; the rest covers the swing of tiles still turning.
+ * How far the haze over copy and resting cubes trails the turned tiles, in diagonal steps of the wave. It
+ * starts to clear where the last tiles dissolve, so no empty dark band shows between the two.
  */
-const MASK_LAG = 2
-/** Lag needed behind a resting cube that waits: it only has to have left the wall plane, not landed. */
-const WAITING_LAG = 0.8
+const MASK_LAG = 0.55
 /**
  * Luminance of the outer rows. The row below the first one lies behind the headline, whose blue needs a
  * dark ground, and the steps between the rows are equal, so this also sets the light behind the headline.
@@ -38,8 +36,15 @@ const OUTER_TONE = { open: 0.46, behindCopy: 0.35 }
  * cubes are seen more edge-on and reflect less, so without it the lower half looks darker than the upper.
  */
 const LOWER_LIFT = 0.1
-/** Width of the mask's soft edge, in diagonal steps. */
-const MASK_FEATHER = 1
+/**
+ * Length of the fade from there to fully clear, in diagonal steps. It follows a smoothstep, in the copy's
+ * mask (about-scene.css) and in the cubes' shader alike, so neither end of it shows as a line.
+ */
+const MASK_FEATHER = 1.4
+/** The same fade on the resting cubes. */
+const HAZE_FEATHER = MASK_FEATHER
+/** Visible share of a resting cube from which it follows the cursor. */
+const FOLLOWS_FROM = 0.7
 
 /** @typedef {{ x: number, y: number }} Point */
 /** @typedef {Point & { width: number, height: number }} Plane */
@@ -68,7 +73,7 @@ function hash(n) {
  * @param {WallLayout} layout
  * @param {Plane} portraitRect
  * @param {number} maskLag how far the copy mask trails the cleared tiles, in diagonal steps
- * @param {number} lastRestStep wave step at which the last resting cube starts
+ * @param {number} lastRestStep wave step up to which resting cubes reach
  */
 function makeWaveSchedule(layout, portraitRect, maskLag, lastRestStep) {
   const { columns, rows, left: gridLeft, top: gridTop, size, pitch, copy } = layout
@@ -80,11 +85,8 @@ function makeWaveSchedule(layout, portraitRect, maskLag, lastRestStep) {
   const diagonal = (/** @type {number} */ x, /** @type {number} */ y) => (
     (y - gridTop - (x - gridLeft)) / pitch + columns - 1
   )
-  const maskSteps = diagonal(copy.x, copy.y + copy.height) + maskLag + MASK_FEATHER
-  const turns = Math.max(
-    Math.max(totalSteps, maskSteps) * SEQUENCE_SPACING + 1 + START_JITTER,
-    lastRestStep * SEQUENCE_SPACING + REST_TURN,
-  )
+  const maskSteps = maskLag + Math.max(diagonal(copy.x, copy.y + copy.height) + MASK_FEATHER, lastRestStep + HAZE_FEATHER)
+  const turns = Math.max(totalSteps, maskSteps) * SEQUENCE_SPACING + 1 + START_JITTER
   const tileTurn = Math.min(MAX_TILE_TURN, SETTLED_AT / turns)
   const step = SEQUENCE_SPACING * tileTurn
   const count = columns * rows
@@ -122,14 +124,14 @@ function makeWaveSchedule(layout, portraitRect, maskLag, lastRestStep) {
   // which stays correct under the copy's CSS zoom.
   const maskSpan = (copy.width + copy.height) / pitch
   const maskOrigin = diagonal(copy.x + copy.width, copy.y)
+  /** @param {number} progress @returns {number} wave step up to which copy and resting cubes show */
+  const hazeAt = (progress) => (progress / tileTurn - 1 - START_JITTER) / SEQUENCE_SPACING - maskLag
   /** @param {number} progress @returns {number} end of the visible part of the copy, 0 -> 1 + feather */
-  const maskAt = (progress) => (
-    (progress / tileTurn - 1 - START_JITTER) / SEQUENCE_SPACING - maskLag - maskOrigin
-  ) / maskSpan
+  const maskAt = (progress) => (hazeAt(progress) - maskOrigin) / maskSpan
   const maskFeather = MASK_FEATHER / maskSpan
 
   return {
-    tileTurn, step, starts, portraitHandoffStart, portraitHandoffEnd: portraitEnd, maskAt, maskFeather,
+    tileTurn, step, starts, portraitHandoffStart, portraitHandoffEnd: portraitEnd, hazeAt, maskAt, maskFeather,
   }
 }
 
@@ -159,7 +161,7 @@ function rowTone(row, brightest, darkest) {
 function createRestBuffers(count) {
   return {
     keep: new Uint8Array(count),
-    start: new Float32Array(count),
+    slotStep: new Float32Array(count),
     tiltY: new Float32Array(count),
     tiltX: new Float32Array(count),
     roll: new Float32Array(count),
@@ -167,8 +169,6 @@ function createRestBuffers(count) {
     tone: new Float32Array(count).fill(1),
     offsetX: new Float32Array(count),
     offsetY: new Float32Array(count),
-    slideX: new Float32Array(count),
-    slideY: new Float32Array(count),
     scaleMul: new Float32Array(count).fill(1),
     shearX: new Float32Array(count),
     shearY: new Float32Array(count),
@@ -176,26 +176,8 @@ function createRestBuffers(count) {
 }
 
 /**
- * Fill in the way each resting cube travels on screen, from its cell to where its final pose appears.
- *
- * @param {WallLayout} layout
- * @param {ReturnType<typeof createRestBuffers>} rest
- */
-function measureSlides({ columns, left, top, size, pitch, width, height }, rest) {
-  const distance = cameraDistance(height)
-  for (let index = 0; index < rest.keep.length; index += 1) {
-    if (!rest.keep[index]) continue
-    const x = left + (index % columns) * pitch + size / 2 - width / 2
-    const y = top + Math.floor(index / columns) * pitch + size / 2 - height / 2
-    const zoom = distance / (distance - rest.lift[index] + size / 2)
-    rest.slideX[index] = (x + rest.offsetX[index]) * zoom - x
-    rest.slideY[index] = (y + rest.offsetY[index]) * zoom - y
-  }
-}
-
-/**
- * Which closed cell travels to which chevron slot, when, and how far the copy mask must trail so that
- * it never uncovers text above a cube that is still waiting in the wall.
+ * Which wall tile becomes the cube of which chevron slot, and how far the haze over copy and cubes must trail the
+ * wave so that it reaches no slot whose tile is still turning.
  *
  * @param {WallLayout} layout
  * @param {Plane} portraitRect
@@ -204,35 +186,33 @@ function measureSlides({ columns, left, top, size, pitch, width, height }, rest)
 function planChevron(layout, portraitRect, config) {
   const chevron = computeChevron(layout, portraitRect, config.chevron, config.rows)
   const world = projectChevron(layout, chevron, config.chevron)
-  const cells = assignStartCells(layout, portraitRect, chevron, world)
-  const slotSteps = scheduleSlots(layout, chevron, world, cells)
-  const { columns, left, top, size, pitch, copy } = layout
+  const { columns } = layout
+  const reach = diagonalReach(layout, chevron.cubeSize, config.chevron)
+  const slotSteps = restSteps(layout, chevron)
+  const cells = assignStartCells(layout, portraitRect, chevron, slotSteps.map((step) => step - reach + MASK_LAG))
   let maskLag = MASK_LAG
   for (let slot = 0; slot < cells.length; slot += 1) {
     const cell = cells[slot]
     if (cell < 0) continue
-    const x = left + (cell % columns) * pitch
-    const y = top + Math.floor(cell / columns) * pitch
-    const coversCopy = x < copy.x + copy.width && x + size > copy.x && y < copy.y + copy.height && y + size > copy.y
-    if (coversCopy) maskLag = Math.max(maskLag, slotSteps[slot] - cellStep(cell, columns) + WAITING_LAG)
+    // The haze is a full turn behind the start of the wave, which is as long as a tile takes.
+    maskLag = Math.max(maskLag, cellStep(cell, columns) - (slotSteps[slot] - reach))
   }
-  return { chevron, world, cells, slotSteps, maskLag, lastRestStep: Math.max(...slotSteps) }
+  return { chevron, world, cells, slotSteps, reach, maskLag, lastRestStep: Math.max(...slotSteps) + reach }
 }
 
 /**
- * Desktop resting pose: every kept wall cube travels from its closed cell to one slot of the
- * parametric chevron, rows shifted as configured. All cubes share the same size, depth and rotation.
+ * Desktop resting pose: every kept wall tile, once it has turned and dissolved like all others, comes back
+ * as the cube in one slot of the parametric chevron, rows shifted as configured. All cubes share the same size, depth and rotation.
  *
  * @param {WallLayout} layout
  * @param {ReturnType<typeof planChevron>} plan
  * @param {AboutConfig} config
- * @param {ReturnType<typeof makeWaveSchedule>} wave
  */
-function computeRestChevron(layout, plan, config, wave) {
+function computeRestChevron(layout, plan, config) {
   const { columns, rows, left, top, size, pitch } = layout
   const params = config.chevron
   const rest = createRestBuffers(columns * rows)
-  const { chevron, world, cells, slotSteps } = plan
+  const { chevron, world, cells, slotSteps, reach } = plan
   const headlineCovered = chevron.y[0] + chevron.cubeSize / 2 > layout.copy.y
   const brightest = headlineCovered ? OUTER_TONE.behindCopy : OUTER_TONE.open
 
@@ -240,7 +220,7 @@ function computeRestChevron(layout, plan, config, wave) {
     const index = cells[slot]
     if (index < 0) continue
     rest.keep[index] = 1
-    rest.start[index] = slotSteps[slot] * wave.step
+    rest.slotStep[index] = slotSteps[slot]
     rest.offsetX[index] = world.x[slot] - (left + (index % columns) * pitch + size / 2)
     rest.offsetY[index] = world.y[slot] - (top + Math.floor(index / columns) * pitch + size / 2)
     // setCube measures lift from the closed pose, whose centre sits half a cube behind z = 0.
@@ -253,8 +233,7 @@ function computeRestChevron(layout, plan, config, wave) {
     rest.shearY[index] = world.shearY[slot]
     rest.tone[index] = rowTone(Math.floor(slot / CHEVRON_COLUMNS), brightest, config.style.behindCopyTone)
   }
-  measureSlides(layout, rest)
-  return { ...rest, chevron }
+  return { ...rest, chevron, reach }
 }
 
 /**
@@ -289,8 +268,8 @@ function Wall({ sectionRef, introRef, portraitRef, layout, triggerRef, resizePro
     [frame, layout, maskLag, plan],
   )
   const restData = useMemo(
-    () => (plan && layout && waveSchedule ? computeRestChevron(layout, plan, config, waveSchedule) : null),
-    [config, layout, plan, waveSchedule],
+    () => (plan && layout ? computeRestChevron(layout, plan, config) : null),
+    [config, layout, plan],
   )
   const restDataRef = useRef(restData)
   const previewSettledRef = useRef(config.previewSettled)
@@ -367,7 +346,7 @@ function Wall({ sectionRef, introRef, portraitRef, layout, triggerRef, resizePro
 
     const { desktop, size, columns, pitch, left, top, width, height } = layout
     const distance = cameraDistance(height)
-    const { tileTurn, step, starts, portraitHandoffStart, portraitHandoffEnd, maskAt, maskFeather } = waveSchedule
+    const { tileTurn, step, starts, portraitHandoffStart, portraitHandoffEnd, hazeAt, maskAt, maskFeather } = waveSchedule
 
     gl.setLayout({ ...layout, gap: GAP, desktop })
     gl.setFeather(config.image.feather)
@@ -376,9 +355,8 @@ function Wall({ sectionRef, introRef, portraitRef, layout, triggerRef, resizePro
 
     const count = starts.length
     const invTurn = 1 / tileTurn
-    const invRestTurn = invTurn / REST_TURN
     const cube = createCubeState()
-    // 1 = closed @ 0, 2 = active (0 < t < 1), 3 = settled @ 1
+    // 1 = closed, 2 = turning, 3 = settled, 4 = resting but covered by the haze, 5 = being uncovered
     const writtenPhase = new Uint8Array(count).fill(1)
 
     const context = gsap.context(() => {
@@ -442,102 +420,83 @@ function Wall({ sectionRef, introRef, portraitRef, layout, triggerRef, resizePro
         syncSettled(progress)
         syncMask(progress)
         gl.setWave(progress / step)
+        const haze = hazeAt(progress)
+        gl.setHaze(haze, HAZE_FEATHER)
 
         // Instant zero-flash cutover once the last portrait tile finishes flipping.
         gl.setPortraitFade(progress >= portraitHandoffEnd ? 0 : 1)
 
-        const { keep, start, tiltY, tiltX, roll, lift, tone, offsetX, offsetY, slideX, slideY, scaleMul, shearX, shearY } = rest
+        const { keep, slotStep, reach, tiltY, tiltX, roll, lift, tone, offsetX, offsetY, scaleMul, shearX, shearY } = rest
 
         for (let index = 0; index < count; index += 1) {
-          const t = keep[index] ? (progress - start[index]) * invRestTurn : (progress - starts[index]) * invTurn
+          const t = (progress - starts[index]) * invTurn
+          // How far the haze has passed the near corner of a resting cube, and whether it is past the far one.
+          const uncovered = haze - (slotStep[index] - reach)
           if (t <= 0) {
             if (writtenPhase[index] === 1) continue
             writtenPhase[index] = 1
             gl.closeCube(index)
-          } else if (t >= 1) {
-            if (writtenPhase[index] === 3) continue
-            writtenPhase[index] = 3
-            if (keep[index]) {
-              gl.setCube(
-                index,
-                0,
-                lift[index],
-                1,
-                0,
-                roll[index],
-                tiltY[index],
-                tiltX[index],
-                tone[index],
-                1,
-                false,
-                0,
-                offsetX[index],
-                offsetY[index],
-                scaleMul[index],
-                shearX[index],
-                shearY[index],
-                1,
-              )
-            } else {
-              gl.landCube(index)
-            }
-          } else {
+          } else if (t < 1) {
+            // Every tile turns, also those that come back as resting cubes: the wave has no holes.
             writtenPhase[index] = 2
             // Cell centre from the view axis.
             const x = left + (index % columns) * pitch + size / 2 - width / 2
             const y = top + Math.floor(index / columns) * pitch + size / 2 - height / 2
-            if (keep[index]) {
-              restingState(t, cube)
-              const { recede, slide, settle } = cube
-              const scale = 1 + (scaleMul[index] - 1) * (scaleMul[index] < 1 ? cube.shrink : cube.grow)
-              const pull = perspectivePull(lift[index] * recede, cube.depth, scale, cube.face, size, distance)
-              const shiftX = slideX[index] * slide
-              const shiftY = slideY[index] * slide
-              gl.setCube(
-                index,
-                0,
-                lift[index] * recede,
-                1,
-                0,
-                roll[index] * settle,
-                tiltY[index] * settle,
-                tiltX[index] * settle,
-                1 + (tone[index] - 1) * recede,
-                recede,
-                false,
-                0,
-                shiftX - (x + shiftX) * pull,
-                shiftY - (y + shiftY) * pull,
-                scale,
-                shearX[index] * settle,
-                shearY[index] * settle,
-                cube.depth,
-              )
-            } else {
-              turningState(t, cube)
-              // Position and size alike, so tiles that turn side by side keep the clearance they have.
-              const pull = perspectivePull(cube.lift * size, cube.depth, cube.scale, cube.face, size, distance)
-              gl.setCube(
-                index,
-                cube.yaw,
-                cube.lift * size,
-                cube.alpha,
-                cube.pitch,
-                0,
-                0,
-                0,
-                1,
-                0,
-                true,
-                cube.seal,
-                -x * pull,
-                -y * pull,
-                cube.scale * (1 - pull),
-                0,
-                0,
-                cube.depth,
-              )
-            }
+            turningState(t, cube)
+            // Position and size alike, so tiles that turn side by side keep the clearance they have.
+            const pull = perspectivePull(cube.lift * size, cube.depth, cube.scale, cube.face, size, distance)
+            gl.setCube(
+              index,
+              cube.yaw,
+              cube.lift * size,
+              cube.alpha,
+              cube.pitch,
+              0,
+              0,
+              0,
+              1,
+              0,
+              true,
+              cube.seal,
+              -x * pull,
+              -y * pull,
+              cube.scale * (1 - pull),
+              0,
+              0,
+              cube.depth,
+            )
+          } else if (!keep[index]) {
+            if (writtenPhase[index] === 3) continue
+            writtenPhase[index] = 3
+            gl.landCube(index)
+          } else {
+            // Dissolved, and in its slot from now on. The haze gets there later and uncovers it.
+            const phase = uncovered <= 0 ? 4 : uncovered >= 2 * reach + HAZE_FEATHER ? 3 : 5
+            if (phase !== 5 && writtenPhase[index] === phase) continue
+            writtenPhase[index] = phase
+            const visible = Math.min(1, Math.max(0, (uncovered - reach) / HAZE_FEATHER))
+            const follows = Math.max(0, visible - FOLLOWS_FROM) / (1 - FOLLOWS_FROM)
+            gl.setCube(
+              index,
+              0,
+              lift[index],
+              // Still covered: not drawn, and it must not hide what is behind it.
+              phase === 4 ? 0 : 1,
+              0,
+              roll[index],
+              tiltY[index],
+              tiltX[index],
+              tone[index],
+              phase === 3 ? 1 : SWAY_FROM + (1 - SWAY_FROM) * follows,
+              false,
+              0,
+              offsetX[index],
+              offsetY[index],
+              scaleMul[index],
+              shearX[index],
+              shearY[index],
+              1,
+            )
           }
         }
         gl.render()

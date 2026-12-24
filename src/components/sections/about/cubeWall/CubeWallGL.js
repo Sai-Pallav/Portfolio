@@ -19,6 +19,7 @@ import {
   WebGLRenderer,
 } from 'three'
 import { cameraDistance } from './camera'
+import { cellStep } from './chevronLayout'
 import { CLOSED_DEPTH, END_YAW } from './cubeMotion'
 import { CubeSway, MAX_SHIFT, SWAY_STRIDE } from './cubeSway'
 
@@ -77,8 +78,8 @@ const OUTLINE_GROWTH = 2
 const PLAIN_OVERLAP = 0.6
 
 const DEG_TO_RAD = Math.PI / 180
-/** Share of the way back from the wall at which a resting cube starts to follow the cursor. */
-const SWAY_FROM = 0.9
+/** Value of `rest` for a cube in its slot. From here to 1 it follows the cursor more and more; tiles have 0. */
+export const SWAY_FROM = 0.9
 /** Longest piece of a cursor stroke tested at once, in cube edges, and the most pieces per event. */
 const STROKE_PIECE = 0.3
 const MAX_STROKE_PIECES = 48
@@ -186,7 +187,7 @@ const VERTEX = /* glsl */ `
   varying vec2 vTone;
   varying float vFlatRest;
   varying float vSettledPortrait;
-  varying vec2 vClipY;
+  varying vec3 vClip;
 
   void main() {
     // Once a settled portrait cube starts sealing its XY perimeter (aSeal > 0, flat facing +Z),
@@ -257,7 +258,7 @@ const VERTEX = /* glsl */ `
     vCell = abs(aFace - uLand) < 0.5 ? landed : front;
 
     gl_Position = projectionMatrix * viewMatrix * world;
-    vClipY = gl_Position.yw;
+    vClip = gl_Position.xyw;
   }
 `
 
@@ -295,7 +296,8 @@ const FRAGMENT = /* glsl */ `
   varying vec2 vTone;
   varying float vFlatRest;
   varying float vSettledPortrait;
-  varying vec2 vClipY;
+  varying vec3 vClip;
+  uniform vec4 uHaze;
 
   // Matches CSS --studio-field 1:1 (radial farthest-corner, light behind the portrait, eased top/bottom
   // fade). Centred, so the copy side and the portrait side stand on the same floor.
@@ -445,7 +447,7 @@ const FRAGMENT = /* glsl */ `
         closed *= mix(0.8, 1.0, smoothstep(0.0, 0.04, border));
       }
       closed = mix(closed, uGround, vPlain);
-      // Every face turns solid as soon as the cube turns; a flat front also while it travels to its slot.
+      // Every face turns solid as soon as the cube turns.
       // The closed wall fills the screen, so it must not pay for a material it does not show.
       // A resting cube stays solid on all sides, also when the cursor turns it square to the camera.
       float solidity = max(1.0 - vFlatRest, facing ? vTone.y : smoothstep(0.9, 1.0, vTone.y));
@@ -460,8 +462,14 @@ const FRAGMENT = /* glsl */ `
     col += (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0 * (1.0 - vPlain);
     // Resting cubes that reach past the section dissolve towards its edge, where they would be cut off.
     // Only in alpha: blending multiplies the colour by it, and twice would make the fade abrupt.
-    float edge = (1.0 - abs(vClipY.x / vClipY.y)) * 0.5 * uWall.y;
+    vec2 at = vClip.xy / vClip.z;
+    float edge = (1.0 - abs(at.y)) * 0.5 * uWall.y;
     float alpha = vAlpha * mix(1.0, smoothstep(0.0, 1.0, edge / max(uEdgeFade, 0.001)), vTone.y);
+    // A resting cube shows through the haze that uncovers the copy. Tiles of the wall have vTone.y at 0.
+    float along = dot(at * 0.5 * uWall, vec2(-1.0)) / uHaze.x + uHaze.y;
+    // The same curve as the gradient that masks the copy (about-scene.css).
+    float shown = smoothstep(0.0, 1.0, (uHaze.z - along) / uHaze.w);
+    alpha *= mix(1.0, shown, step(0.5, vTone.y));
     gl_FragColor = vec4(col * vAlpha, alpha);
   }
 `
@@ -572,6 +580,7 @@ export class CubeWallGL {
       uLand: { value: BACK },
       uWave: { value: new Vector4(1, 0, 1, 1) },
       uPlainGrow: { value: 1 },
+      uHaze: { value: new Vector4(1, 0, 0, 1) },
     }
     this.material = new ShaderMaterial({
       uniforms: this.uniforms,
@@ -925,15 +934,20 @@ export class CubeWallGL {
   }
 
   /**
-   * Draw the kept cells before all others. The caller must rewrite every cube afterwards.
+   * Draw the kept cells before all others, and of those the earliest to open first: they are resting
+   * behind the wall while later ones still dissolve in front of them, and those would cut a hole into them
+   * if they were drawn before. The caller must rewrite every cube afterwards.
    * @param {Uint8Array} keep one flag per wall cell
    */
   setDrawFirst(keep) {
     if (!this.mesh || keep.length !== this.count) return
+    const { columns } = this.layout
+    const kept = Array.from(keep.keys()).filter((cell) => keep[cell])
+    kept.sort((a, b) => cellStep(a, columns) - cellStep(b, columns))
     let next = 0
-    for (let cell = 0; cell < this.count; cell += 1) if (keep[cell]) this.instanceOf[cell] = next++
+    for (const cell of kept) this.instanceOf[cell] = next++
     for (let cell = 0; cell < this.count; cell += 1) if (!keep[cell]) this.instanceOf[cell] = next++
-    this.keptCount = this.instanceOf.reduce((kept, _, cell) => kept + keep[cell], 0)
+    this.keptCount = kept.length
     this.sway = new CubeSway(this.keptCount)
     this._swayRoom = null
     this.placeCells()
@@ -1028,6 +1042,22 @@ export class CubeWallGL {
     const wave = this.uniforms.uWave.value
     if (wave.x === pitch && wave.y === offset && wave.z === lead && wave.w === hidden) return
     wave.set(pitch, offset, lead, hidden)
+    this.dirty = true
+  }
+
+  /**
+   * Where the haze over the resting cubes is, in wave steps along its diagonal, as for the copy.
+   *
+   * @param {number} front where they start to show
+   * @param {number} feather how far behind it they are fully visible
+   */
+  setHaze(front, feather) {
+    const { columns, left, top, pitch } = this.layout
+    const haze = this.uniforms.uHaze.value
+    // Step number at the centre of the section, from where the shader measures.
+    const middle = ((this.height / 2 - top) - (this.width / 2 - left)) / pitch + columns - 1
+    if (haze.x === pitch && haze.y === middle && haze.z === front && haze.w === feather) return
+    haze.set(pitch, middle, front, feather)
     this.dirty = true
   }
 
@@ -1192,7 +1222,7 @@ export class CubeWallGL {
     const array = /** @type {Float32Array} */ (this.mesh.instanceMatrix.array)
     const o = index * 16
     const tilted = tiltY !== 0 || tiltX !== 0
-    // Fades out while the cube returns to the wall, so it is always flat again before it gets there.
+    // Fades out under the haze, so the cube is at rest again before it becomes a tile.
     const sway = index < this.keptCount && this.sway.active[index] ? Math.max(0, (rest - SWAY_FROM) / (1 - SWAY_FROM)) : 0
     if (this.alpha[index] <= 0.004) {
       array.fill(0, o, o + 16)

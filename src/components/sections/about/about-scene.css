@@ -162,10 +162,26 @@
 }
 
 /* While the tile wall is scrubbed, the copy is masked along the wave's diagonal. AboutTileWall
-   writes the state and position each frame; hidden is the default until it does. */
+   writes the state and position each frame; hidden is the default until it does. The stops trace a
+   smoothstep, the curve the resting cubes fade with (CubeWallGL.js): a plain ramp shows its two ends. */
 .about-scene[data-scrubbed='true'][data-landed-early='false'] .about-scene__intro:not([data-copy-mask='open']) {
-  -webkit-mask-image: linear-gradient(225deg, #000 var(--copy-mask-start, 0%), transparent var(--copy-mask-end, 0%));
-  mask-image: linear-gradient(225deg, #000 var(--copy-mask-start, 0%), transparent var(--copy-mask-end, 0%));
+  --copy-mask: linear-gradient(
+    225deg,
+    #000 var(--copy-mask-start),
+    rgb(0 0 0 / 97.2%) calc(var(--copy-mask-start) + (var(--copy-mask-end) - var(--copy-mask-start)) * 0.1),
+    rgb(0 0 0 / 89.6%) calc(var(--copy-mask-start) + (var(--copy-mask-end) - var(--copy-mask-start)) * 0.2),
+    rgb(0 0 0 / 78.4%) calc(var(--copy-mask-start) + (var(--copy-mask-end) - var(--copy-mask-start)) * 0.3),
+    rgb(0 0 0 / 64.8%) calc(var(--copy-mask-start) + (var(--copy-mask-end) - var(--copy-mask-start)) * 0.4),
+    rgb(0 0 0 / 50.0%) calc(var(--copy-mask-start) + (var(--copy-mask-end) - var(--copy-mask-start)) * 0.5),
+    rgb(0 0 0 / 35.2%) calc(var(--copy-mask-start) + (var(--copy-mask-end) - var(--copy-mask-start)) * 0.6),
+    rgb(0 0 0 / 21.6%) calc(var(--copy-mask-start) + (var(--copy-mask-end) - var(--copy-mask-start)) * 0.7),
+    rgb(0 0 0 / 10.4%) calc(var(--copy-mask-start) + (var(--copy-mask-end) - var(--copy-mask-start)) * 0.8),
+    rgb(0 0 0 / 2.8%) calc(var(--copy-mask-start) + (var(--copy-mask-end) - var(--copy-mask-start)) * 0.9),
+    transparent var(--copy-mask-end)
+  );
+
+  -webkit-mask-image: var(--copy-mask);
+  mask-image: var(--copy-mask);
 }
 
 .about-scene[data-scrubbed='true'][data-landed-early='false'] .about-scene__intro:not([data-copy-mask='partial'], [data-copy-mask='open']) {

@@ -2,17 +2,15 @@
 // of normalized turn time `t` (0 -> 1), so scrubbing forward or backward is strictly reversible.
 //
 // A closed tile is a CLOSED_DEPTH thick slab whose front face lies on the wall plane (z = 0), so no
-// side face can show. From there the two kinds of cube use separate depth lanes, which is what
-// makes collisions impossible rather than hidden:
-//   1. Turning tiles rise until even their bounding sphere is in front of the wall, turn 180 deg
-//      there, and land flush again. Portrait tiles then seal their seams, the others dissolve.
-//   2. Resting cubes move back behind the wall (`recede`, ease-out) and slide to their slot on the way
-//      (`slide`). They arrive early and finish tilting there (`settle`), as the tiles turn in place.
+// side face can show. Every tile rises until even its bounding sphere is in front of the wall, turns 180 deg
+// there, and lands flush again. Portrait tiles then seal their seams, the others dissolve.
+// Some of the dissolved tiles come back as resting cubes. They have no motion of their own: each is put in
+// its slot behind the wall at t = 1, unseen, and the haze that uncovers the copy uncovers it too.
 //
 // Moving in depth would also move a cube across the screen, away from the centre of the section or
 // towards it. perspectivePull tells how far, so the wall can cancel it on every frame.
 
-/** Total turn in degrees for flipping cubes: face 1 (front) -> face 2 (back). */
+/** Total turn in degrees: face 1 (front) -> face 2 (back). */
 export const END_YAW = -180
 
 /**
@@ -28,7 +26,7 @@ const TURN_HEIGHT = (TURN_SCALE * Math.sqrt(3)) / 2
 export const CLOSED_DEPTH = 0.04
 /** Turn time at which a tile has grown to full depth. Rotation starts here. */
 const DEPTH_END = 0.18
-/** Share of its own time at which a tile has finished turning and a resting cube has settled. */
+/** Share of its own time at which a tile has finished turning. */
 const SPIN_END = 0.65
 /**
  * Flush with the wall again. No later than SEQUENCE_SPACING - START_JITTER, when the next tile rises: at
@@ -38,19 +36,10 @@ const LAND_END = 0.76
 /** A landed tile rests for a moment, then closes its seams or dissolves. */
 const SEAL_START = 0.88
 const FADE_END = 0.99
-/**
- * Turn time at which a resting cube has reached its slot. From then on it is held by its centre instead of
- * its front, so it does not drift any more.
- */
-const SLIDE_END = 0.4
-
 /** Tiles one step apart start this share of a turn apart, so one has landed before the next turns. */
 export const SEQUENCE_SPACING = 0.78
 /** Per-cube start jitter kept well inside the spacing margin. */
 export const START_JITTER = 0.02
-
-/** Time a resting cube takes, in tile turns. Longer, so that near and far slots are reached at a calm speed. */
-export const REST_TURN = 1.6
 
 /** @param {number} a @param {number} b @param {number} x */
 function smooth(a, b, x) {
@@ -59,7 +48,7 @@ function smooth(a, b, x) {
 }
 
 export function createCubeState() {
-  return { yaw: 0, pitch: 0, lift: 0, scale: 1, depth: CLOSED_DEPTH, alpha: 1, seal: 0, recede: 0, shrink: 0, slide: 0, settle: 0, grow: 0, face: 1 }
+  return { yaw: 0, pitch: 0, lift: 0, scale: 1, depth: CLOSED_DEPTH, alpha: 1, seal: 0, face: 1 }
 }
 
 /**
@@ -81,22 +70,6 @@ export function turningState(t, out) {
   out.alpha = 1 - smooth(SEAL_START + 0.01, FADE_END, t)
   // Seams close shortly before t = 1, so the DOM portrait takes over from a watertight picture.
   out.seal = smooth(SEAL_START, 0.96, t)
-  return out
-}
-
-/**
- * @param {number} t normalized turn time (0 -> 1)
- * @param {ReturnType<typeof createCubeState>} out
- */
-export function restingState(t, out) {
-  out.depth = CLOSED_DEPTH + (1 - CLOSED_DEPTH) * smooth(0, DEPTH_END, t)
-  out.recede = 1 - (1 - t) ** 3
-  // A resting size below the tile size is reached early, a larger one once the cubes are apart.
-  out.shrink = smooth(0, DEPTH_END, t)
-  out.grow = smooth(0.5, 1, t)
-  out.slide = smooth(0, SLIDE_END, t)
-  out.settle = smooth(DEPTH_END, SPIN_END, t)
-  out.face = 1 - smooth(DEPTH_END, SLIDE_END, t)
   return out
 }
 

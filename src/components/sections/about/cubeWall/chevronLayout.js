@@ -23,21 +23,8 @@ const EDGE_FADE = 0.9
 const PORTRAIT_CLEARANCE = 0.4
 /** Cost that makes portrait cells a last resort as start cells. */
 const PORTRAIT_CELL_COST = 1e9
-/**
- * Cost of each wave step a cube has to wait, in squared tile edges, raised from pass to pass: first
- * short paths win, in the end no cube waits if any other arrangement exists.
- */
-const WAIT_COSTS = [0.5, 2, 1000]
-/** Wave steps a resting cube may leave the wall ahead of the tiles around it. Below 1 its outline is complete. */
-const MAX_EARLY = 0.75
-
-/**
- * Width that a cube in its slot blocks for waiting cubes, in cube edges. Less than its silhouette, about
- * 1.4: only corners overlap there, and a cube slides away as it leaves its cell, see SLIDE_END in
- * cubeMotion.js. A larger value sends cubes to cells far from their slots.
- */
-const BLOCKED_WIDTH = 1
-
+/** Cost of each wave step a tile would hold up the haze, in squared pixels: avoided at any distance. */
+const LATE_COST = 1e7
 const DEG_TO_RAD = Math.PI / 180
 
 /** @typedef {import('./chevronDefaults').ChevronParams} ChevronParams */
@@ -129,43 +116,38 @@ export function cellStep(cell, columns) {
 }
 
 /**
- * Wave step of each slot, by where the cube comes to rest on screen, so the formation appears in one even
- * sweep whatever cells its cubes come from.
+ * Wave step of each slot, by where the cube comes to rest on screen.
  *
  * @param {{ columns: number, left: number, top: number, pitch: number }} layout
  * @param {{ x: Float64Array, y: Float64Array }} targets slots on screen
  */
-function restSteps({ columns, left, top, pitch }, targets) {
+export function restSteps({ columns, left, top, pitch }, targets) {
   return Array.from(targets.x, (x, slot) => (targets.y[slot] - top - (x - left)) / pitch + columns - 1)
 }
 
 /**
- * Whether a cube arriving in a slot would meet a cube that is still waiting in a cell.
+ * How far a resting cube reaches from its centre along the diagonal of the wave, in wave steps.
  *
- * @param {{ columns: number, left: number, top: number, size: number, pitch: number }} layout
- * @param {{ x: Float64Array, y: Float64Array, scale: number }} world slots at resting depth, where cubes meet
- * @returns {(slot: number, cell: number) => boolean}
+ * @param {{ pitch: number }} layout
+ * @param {number} cubeSize
+ * @param {ChevronParams} params
  */
-function slotBlocker({ columns, left, top, size, pitch }, world) {
-  const reach = (size * (1 + world.scale * BLOCKED_WIDTH)) / 2
-  return (slot, cell) => (
-    Math.abs(world.x[slot] - (left + (cell % columns) * pitch + size / 2)) < reach &&
-    Math.abs(world.y[slot] - (top + Math.floor(cell / columns) * pitch + size / 2)) < reach
-  )
+export function diagonalReach({ pitch }, cubeSize, params) {
+  const half = silhouetteHalfExtents(params)
+  return (half.x + half.y) * cubeSize / pitch
 }
 
 /**
- * Give every chevron slot its own closed-wall start cell, so that the paths are short and do not
- * cross, and no cube has to wait for another one to clear its slot: waiting cubes visibly respond
- * later than the wave around them. Cells under the portrait are used only if nothing else is left.
+ * Give every chevron slot its own wall tile: near, but turning early enough to be done when the haze gets to
+ * the slot. Cells under the portrait are used only if nothing else is left.
  *
  * @param {{ columns: number, rows: number, left: number, top: number, size: number, pitch: number }} layout
  * @param {Rect} portraitRect
  * @param {{ x: Float64Array, y: Float64Array }} targets slots on screen
- * @param {{ x: Float64Array, y: Float64Array, scale: number }} world slots at resting depth
+ * @param {number[]} latest last wave step per slot at which its tile may start to turn
  * @returns {Int32Array} wall cell index per slot, -1 if the wall has fewer cells than slots
  */
-export function assignStartCells(layout, portraitRect, targets, world) {
+export function assignStartCells(layout, portraitRect, targets, latest) {
   const { columns, rows, left, top, size, pitch } = layout
   const cells = columns * rows
   const travel = (/** @type {number} */ slot, /** @type {number} */ cell) => {
@@ -174,7 +156,7 @@ export function assignStartCells(layout, portraitRect, targets, world) {
     const underPortrait = x < portraitRect.x + portraitRect.width && x + size > portraitRect.x &&
       y < portraitRect.y + portraitRect.height && y + size > portraitRect.y
     return (x + size / 2 - targets.x[slot]) ** 2 + (y + size / 2 - targets.y[slot]) ** 2 +
-      (underPortrait ? PORTRAIT_CELL_COST : 0)
+      (underPortrait ? PORTRAIT_CELL_COST : 0) + LATE_COST * Math.max(0, cellStep(cell, columns) - latest[slot])
   }
 
   const cellOf = new Int32Array(CHEVRON_COUNT).fill(-1)
@@ -195,85 +177,26 @@ export function assignStartCells(layout, portraitRect, targets, world) {
     slotOf[best] = slot
   }
 
-  const blocks = slotBlocker(layout, world)
-  const slotSteps = restSteps(layout, targets)
-  let waitCost = 0
-  /** Cost of the wait that the cube of one slot causes another. @param {number} slot @param {number} blocker */
-  const wait = (slot, blocker) => {
-    const steps = slotSteps[blocker] - slotSteps[slot]
-    return steps > 0 && blocks(slot, cellOf[blocker]) ? steps * waitCost : 0
-  }
-  /** Everything one slot adds to the total, leaving out its waits with `skip`. @param {number} slot @param {number} skip */
-  const strain = (slot, skip) => {
-    let value = travel(slot, cellOf[slot])
-    for (let other = 0; other < CHEVRON_COUNT; other += 1) {
-      if (other !== slot && other !== skip) value += wait(slot, other) + wait(other, slot)
-    }
-    return value
-  }
-  /** @param {number} slot @param {number} cell @param {number} other slot that gets `slot`'s old cell, or -1 */
-  const swap = (slot, cell, other) => {
-    const previous = cellOf[slot]
-    cellOf[slot] = cell
-    slotOf[cell] = slot
-    slotOf[previous] = other
-    if (other >= 0) cellOf[other] = previous
-  }
-
   // Refine the greedy result: move to a free cell or swap with another slot while that helps.
-  for (const steps of WAIT_COSTS) {
-    waitCost = steps * size * size
-    for (let pass = 0, improved = true; improved && pass < 16; pass += 1) {
-      improved = false
-      for (let slot = 0; slot < CHEVRON_COUNT; slot += 1) {
-        for (let cell = 0; cell < cells; cell += 1) {
-          const current = cellOf[slot]
-          if (cell === current) continue
-          const other = slotOf[cell]
-          const before = strain(slot, -1) + (other >= 0 ? strain(other, slot) : 0)
-          if (travel(slot, cell) >= before) continue
-          swap(slot, cell, other)
-          const after = strain(slot, -1) + (other >= 0 ? strain(other, slot) : 0)
-          if (after < before - 1e-6) improved = true
-          else swap(slot, current, other)
-        }
+  for (let pass = 0, improved = true; improved && pass < 16; pass += 1) {
+    improved = false
+    for (let slot = 0; slot < CHEVRON_COUNT; slot += 1) {
+      for (let cell = 0; cell < cells; cell += 1) {
+        const current = cellOf[slot]
+        if (cell === current) continue
+        const other = slotOf[cell]
+        const before = travel(slot, current) + (other >= 0 ? travel(other, cell) : 0)
+        const after = travel(slot, cell) + (other >= 0 ? travel(other, current) : 0)
+        if (after >= before - 1e-6) continue
+        cellOf[slot] = cell
+        slotOf[cell] = slot
+        slotOf[current] = other
+        if (other >= 0) cellOf[other] = current
+        improved = true
       }
     }
   }
   return cellOf
-}
-
-/**
- * Wave step at which each resting cube starts: its place in the sweep (see restSteps), all shifted alike so
- * that none leaves the wall more than MAX_EARLY ahead of the wave. A cube may not arrive in a slot while the cell it
- * overlaps is still occupied by another resting cube, so it then waits for that cube's step.
- * assignStartCells avoids such cells, so this is only a safeguard for unusual layouts. Steps are
- * only ever raised to the step of another resting cube, so the last one does not finish any later.
- *
- * @param {{ columns: number, left: number, top: number, size: number, pitch: number }} layout
- * @param {{ x: Float64Array, y: Float64Array }} targets slots on screen
- * @param {{ x: Float64Array, y: Float64Array, scale: number }} world slots at resting depth, where cubes meet
- * @param {Int32Array} cells wall cell per slot
- * @returns {number[]} wave step per slot
- */
-export function scheduleSlots(layout, targets, world, cells) {
-  const ideal = restSteps(layout, targets)
-  let shift = -Infinity
-  cells.forEach((cell, slot) => {
-    if (cell >= 0) shift = Math.max(shift, cellStep(cell, layout.columns) - MAX_EARLY - ideal[slot])
-  })
-  const slotSteps = ideal.map((step, slot) => (cells[slot] < 0 ? 0 : Math.max(0, step + shift)))
-  const blocks = slotBlocker(layout, world)
-  const latestFirst = Array.from(cells.keys()).sort((a, b) => slotSteps[b] - slotSteps[a])
-  for (const blocker of latestFirst) {
-    const cell = cells[blocker]
-    if (cell < 0) continue
-    for (let slot = 0; slot < cells.length; slot += 1) {
-      if (slot === blocker || slotSteps[slot] >= slotSteps[blocker]) continue
-      if (blocks(slot, cell)) slotSteps[slot] = slotSteps[blocker]
-    }
-  }
-  return slotSteps
 }
 
 /**
