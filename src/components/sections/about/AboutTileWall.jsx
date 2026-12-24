@@ -2,8 +2,10 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import { CubeWallGL } from './cubeWall/CubeWallGL'
+import { CHEVRON_COLUMNS, CHEVRON_ROWS } from './cubeWall/chevronDefaults'
 import { assignStartCells, cellStep, computeChevron, projectChevron, scheduleSlots } from './cubeWall/chevronLayout'
-import { createCubeState, REST_DELAY, restingState, SEQUENCE_SPACING, START_JITTER, turningState } from './cubeWall/cubeMotion'
+import { cameraDistance } from './cubeWall/camera'
+import { createCubeState, perspectivePull, REST_DELAY, restingState, SEQUENCE_SPACING, START_JITTER, turningState } from './cubeWall/cubeMotion'
 import { GAP } from './aboutLayout'
 
 gsap.registerPlugin(ScrollTrigger)
@@ -25,9 +27,18 @@ const SETTLED_AT = 0.985
 const MASK_LAG = 2
 /** Lag needed behind a resting cube that waits: it only has to have left the wall plane, not landed. */
 const WAITING_LAG = 0.8
-/** Distance from a cube's centre to the copy, in cubes, where its dimming is full and where it ends. */
+/** Distance from a cube's top face to the copy, in cubes, where its dimming is full and where it ends. */
 const COPY_NEAR = 0.3
 const COPY_FAR = 1
+/** Height of the top face, the bright one, above the cube's centre on screen, in cubes. */
+const TOP_FACE = 0.38
+/**
+ * Share of a row's light that a cube fully behind the copy gives up, so that text stays readable. The
+ * upper rows give up more: the headline's blue needs a darker ground than the white text below.
+ */
+const COPY_SHADE = { upper: 0.65, lower: 0.5 }
+/** Share of the missing light that a cube beside the copy gets back. */
+const OPEN_LIGHT = 0.35
 /** Width of the mask's soft edge, in diagonal steps. */
 const MASK_FEATHER = 1
 
@@ -128,8 +139,7 @@ function toneFactor(luminance) {
 }
 
 /**
- * How far a cube stands behind the copy, from its centre: 1 behind text, 0 in the open. Each cube
- * gets a single value, so its faces always stay evenly lit.
+ * How far a point stands behind the copy: 1 behind text, 0 in the open.
  *
  * @param {number} x
  * @param {number} y
@@ -147,6 +157,25 @@ function copyOverlap(x, y, cubeSize, blocks) {
   return t * t * (3 - 2 * t)
 }
 
+/**
+ * Brightness of a resting cube. The light falls evenly from the outer rows to the middle one, and the
+ * copy only holds it back, so rows fade into each other instead of switching between bright and dim.
+ * Each cube gets a single value, so its faces always stay evenly lit.
+ *
+ * @param {number} row
+ * @param {number} overlap see copyOverlap
+ * @param {number} darkest luminance of a cube without any light
+ */
+function rowTone(row, overlap, darkest) {
+  const middle = (CHEVRON_ROWS - 1) / 2
+  // 0 in the middle row, 1 in the first and last row
+  const outward = Math.abs(row - middle) / middle
+  const shade = row < middle ? COPY_SHADE.upper : COPY_SHADE.lower
+  const light = outward * (1 - shade * overlap) + (1 - outward) * OPEN_LIGHT * (1 - overlap)
+  // Interpolated as a power, because equal ratios look like equal steps.
+  return toneFactor(darkest ** (1 - light))
+}
+
 /** @param {number} count */
 function createRestBuffers(count) {
   return {
@@ -159,9 +188,29 @@ function createRestBuffers(count) {
     tone: new Float32Array(count).fill(1),
     offsetX: new Float32Array(count),
     offsetY: new Float32Array(count),
+    slideX: new Float32Array(count),
+    slideY: new Float32Array(count),
     scaleMul: new Float32Array(count).fill(1),
     shearX: new Float32Array(count),
     shearY: new Float32Array(count),
+  }
+}
+
+/**
+ * Fill in the way each resting cube travels on screen, from its cell to where its final pose appears.
+ *
+ * @param {WallLayout} layout
+ * @param {ReturnType<typeof createRestBuffers>} rest
+ */
+function measureSlides({ columns, left, top, size, pitch, width, height }, rest) {
+  const distance = cameraDistance(height)
+  for (let index = 0; index < rest.keep.length; index += 1) {
+    if (!rest.keep[index]) continue
+    const x = left + (index % columns) * pitch + size / 2 - width / 2
+    const y = top + Math.floor(index / columns) * pitch + size / 2 - height / 2
+    const zoom = distance / (distance - rest.lift[index] + size / 2)
+    rest.slideX[index] = (x + rest.offsetX[index]) * zoom - x
+    rest.slideY[index] = (y + rest.offsetY[index]) * zoom - y
   }
 }
 
@@ -221,9 +270,11 @@ function computeRestChevron(layout, plan, config, wave) {
     rest.scaleMul[index] = world.scale
     rest.shearX[index] = world.shearX[slot]
     rest.shearY[index] = world.shearY[slot]
-    const overlap = copyOverlap(chevron.x[slot], chevron.y[slot], chevron.cubeSize, layout.copyBlocks)
-    rest.tone[index] = toneFactor(1 + (config.style.behindCopyTone - 1) * overlap)
+    const topFace = chevron.y[slot] - TOP_FACE * chevron.cubeSize
+    const overlap = copyOverlap(chevron.x[slot], topFace, chevron.cubeSize, layout.copyBlocks)
+    rest.tone[index] = rowTone(Math.floor(slot / CHEVRON_COLUMNS), overlap, config.style.behindCopyTone)
   }
+  measureSlides(layout, rest)
   return { ...rest, chevron }
 }
 
@@ -304,6 +355,7 @@ function computeRestCascade(layout, portraitRect, config, wave) {
     }
   }
 
+  measureSlides(layout, rest)
   return { ...rest, chevron: null }
 }
 
@@ -420,7 +472,8 @@ function Wall({ sectionRef, introRef, portraitRef, layout, triggerRef, resizePro
     const portraitNode = portraitRef.current
     if (!section || !intro) return
 
-    const { desktop, size } = layout
+    const { desktop, size, columns, pitch, left, top, width, height } = layout
+    const distance = cameraDistance(height)
     const { tileTurn, starts, portraitHandoffStart, portraitHandoffEnd, maskAt, maskFeather } = waveSchedule
 
     gl.setLayout({ ...layout, gap: GAP, desktop })
@@ -498,7 +551,7 @@ function Wall({ sectionRef, introRef, portraitRef, layout, triggerRef, resizePro
         // Instant zero-flash cutover once the last portrait tile finishes flipping.
         gl.setPortraitFade(progress >= portraitHandoffEnd ? 0 : 1)
 
-        const { keep, start, tiltY, tiltX, roll, lift, tone, offsetX, offsetY, scaleMul, shearX, shearY } = rest
+        const { keep, start, tiltY, tiltX, roll, lift, tone, offsetX, offsetY, slideX, slideY, scaleMul, shearX, shearY } = rest
 
         for (let index = 0; index < count; index += 1) {
           const t = (progress - (keep[index] ? start[index] : starts[index])) * invTurn
@@ -535,9 +588,16 @@ function Wall({ sectionRef, introRef, portraitRef, layout, triggerRef, resizePro
             }
           } else {
             writtenPhase[index] = 2
+            // Cell centre from the view axis.
+            const x = left + (index % columns) * pitch + size / 2 - width / 2
+            const y = top + Math.floor(index / columns) * pitch + size / 2 - height / 2
             if (keep[index]) {
               restingState(t, cube)
               const { recede, settle } = cube
+              const scale = 1 + (scaleMul[index] - 1) * (scaleMul[index] < 1 ? cube.shrink : cube.grow)
+              const pull = perspectivePull(lift[index] * recede, cube.depth, scale, cube.face, size, distance)
+              const shiftX = slideX[index] * settle
+              const shiftY = slideY[index] * settle
               gl.setCube(
                 index,
                 0,
@@ -551,15 +611,17 @@ function Wall({ sectionRef, introRef, portraitRef, layout, triggerRef, resizePro
                 recede,
                 false,
                 0,
-                offsetX[index] * settle,
-                offsetY[index] * settle,
-                1 + (scaleMul[index] - 1) * (scaleMul[index] < 1 ? cube.shrink : cube.grow),
+                shiftX - (x + shiftX) * pull,
+                shiftY - (y + shiftY) * pull,
+                scale,
                 shearX[index] * settle,
                 shearY[index] * settle,
                 cube.depth,
               )
             } else {
               turningState(t, cube)
+              // Position and size alike, so tiles that turn side by side keep the clearance they have.
+              const pull = perspectivePull(cube.lift * size, cube.depth, cube.scale, cube.face, size, distance)
               gl.setCube(
                 index,
                 cube.yaw,
@@ -573,9 +635,9 @@ function Wall({ sectionRef, introRef, portraitRef, layout, triggerRef, resizePro
                 0,
                 true,
                 cube.seal,
-                0,
-                0,
-                cube.scale,
+                -x * pull,
+                -y * pull,
+                cube.scale * (1 - pull),
                 0,
                 0,
                 cube.depth,
@@ -659,7 +721,10 @@ function Wall({ sectionRef, introRef, portraitRef, layout, triggerRef, resizePro
     restDataRef.current = restData
     previewSettledRef.current = config.previewSettled
     const gl = glRef.current
-    if (gl) gl.setFeather(config.image.feather)
+    if (gl) {
+      gl.setFeather(config.image.feather)
+      gl.setEdgeFade(restData?.chevron?.edgeFade ?? 0)
+    }
     redrawRef.current?.()
   }, [restData, config.previewSettled, config.image.feather, wall])
 

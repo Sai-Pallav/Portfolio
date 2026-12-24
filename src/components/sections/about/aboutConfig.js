@@ -1,9 +1,16 @@
 import { DEFAULT_CHEVRON } from './cubeWall/chevronDefaults'
 
 /** Only values that differ from the defaults are stored, so a changed default reaches every browser. */
-const STORAGE_KEY = 'portfolio_about_scene_config_v7'
-/** v6 stored every value on each visit. Its resting depth belonged to another camera and is dropped. */
-const V6_STORAGE_KEY = 'portfolio_about_scene_config_v6'
+const STORAGE_KEY = 'portfolio_about_scene_config_v8'
+/**
+ * v7 could store a former default as if it had been chosen, after a hot update changed the defaults, and
+ * v6 stored every value on each visit. Both would pin the old spacing, so their pitches are dropped, as is
+ * the resting depth of v6, which belonged to another camera.
+ */
+const OLD_STORAGE = [
+  { key: 'portfolio_about_scene_config_v7', drop: ['colPitch', 'rowPitch', 'chevronStepX'] },
+  { key: 'portfolio_about_scene_config_v6', drop: ['colPitch', 'rowPitch', 'chevronStepX', 'restZ'] },
+]
 
 export const DEFAULT_CUBE_STYLE = {
   /** Luminance of a cube fully behind copy, relative to a cube in the open. */
@@ -86,20 +93,27 @@ export function sanitizeAboutConfig(raw) {
   }
 }
 
-export function loadAboutConfig() {
+/** @returns {ReturnType<typeof configOverrides>} what is stored, without anything that equals a default */
+export function loadAboutOverrides() {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY)
-    if (raw) return sanitizeAboutConfig(JSON.parse(raw))
-    const v6 = JSON.parse(window.localStorage.getItem(V6_STORAGE_KEY) ?? 'null')
-    return sanitizeAboutConfig(v6 && { ...v6, chevron: { ...v6.chevron, restZ: undefined } })
+    if (raw) return configOverrides(sanitizeAboutConfig(JSON.parse(raw)))
+    for (const { key, drop } of OLD_STORAGE) {
+      const old = JSON.parse(window.localStorage.getItem(key) ?? 'null')
+      if (!old) continue
+      const chevron = Object.fromEntries(Object.entries(old.chevron ?? {}).filter(([name]) => !drop.includes(name)))
+      return configOverrides(sanitizeAboutConfig({ ...old, chevron }))
+    }
   } catch {
-    return sanitizeAboutConfig(null)
+    // Unreadable or blocked storage: start from the defaults.
   }
+  return configOverrides(sanitizeAboutConfig(null))
 }
 
 /**
  * The part of the config worth keeping: transient editor flags are left out so reloads stay clean.
- * @param {ReturnType<typeof sanitizeAboutConfig>} config
+ * @template {{ style: any, chevron: any, image: any }} T
+ * @param {T} config
  */
 export function persistableConfig({ style, chevron, image }) {
   return { style, chevron, image }
@@ -114,17 +128,28 @@ function overrides(values, defaults) {
   return changed.length ? Object.fromEntries(changed) : undefined
 }
 
+/**
+ * The part of a config that differs from the defaults. The page keeps this instead of full values, so a
+ * default that changes under it, as in a hot update, takes effect and is never mistaken for a choice.
+ * @param {ReturnType<typeof sanitizeAboutConfig>} config
+ */
+export function configOverrides({ previewSettled, editOverlay, style, chevron, image }) {
+  return {
+    previewSettled,
+    editOverlay,
+    style: overrides(style, DEFAULT_CUBE_STYLE),
+    chevron: overrides(chevron, DEFAULT_CHEVRON),
+    image: overrides(image, DEFAULT_IMAGE_CONFIG),
+  }
+}
+
 /** @param {ReturnType<typeof sanitizeAboutConfig>} config @returns {boolean} whether storage accepted it */
 export function saveAboutConfig(config) {
-  const stored = JSON.stringify({
-    style: overrides(config.style, DEFAULT_CUBE_STYLE),
-    chevron: overrides(config.chevron, DEFAULT_CHEVRON),
-    image: overrides(config.image, DEFAULT_IMAGE_CONFIG),
-  })
+  const stored = JSON.stringify(persistableConfig(configOverrides(config)))
   try {
     if (stored === '{}') window.localStorage.removeItem(STORAGE_KEY)
     else window.localStorage.setItem(STORAGE_KEY, stored)
-    window.localStorage.removeItem(V6_STORAGE_KEY)
+    for (const { key } of OLD_STORAGE) window.localStorage.removeItem(key)
     return true
   } catch {
     return false

@@ -1,8 +1,8 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import { personal } from '@/data/personal'
-import { loadAboutConfig } from './aboutConfig'
+import { configOverrides, loadAboutOverrides, sanitizeAboutConfig } from './aboutConfig'
 import { controllerLoader, wallLoader } from './aboutSceneLoader'
 import { STATIC_SCENE_MEDIA, hasWebGL2, isLowPower } from './cubeWall/support'
 import { useAboutApproach } from './hooks/useAboutApproach'
@@ -144,7 +144,12 @@ export default memo(function About() {
   const { Component: TileWall, failed: wallFailed } = useDeferredComponent(wallLoader, approached && wallAllowed)
   const { Component: Controller } = useDeferredComponent(controllerLoader, approached && !staticScreen)
   const scrubEnabled = wallAllowed && !wallFailed
-  const [config, setConfig] = useState(() => loadAboutConfig())
+  // Only what differs from the defaults is kept, see configOverrides.
+  const [overrides, setOverrides] = useState(() => loadAboutOverrides())
+  const config = useMemo(() => sanitizeAboutConfig(overrides), [overrides])
+  const setConfig = useCallback((/** @type {any} */ next) => {
+    setOverrides((prev) => configOverrides(typeof next === 'function' ? next(sanitizeAboutConfig(prev)) : next))
+  }, [])
   const [wallSnapshot, setWallSnapshot] = useState(/** @type {any} */(null))
   const markUnsupported = useCallback(() => setGlFailed(true), [])
   const { layout, triggerRef, resizeProgressRef } = useAboutLayout({

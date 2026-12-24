@@ -45,7 +45,7 @@ const FEATHER_START = 0.76
 
 /**
  * Cube material: metallic obsidian, lit in the theme accent (see TINT_FLOOR), with one finish per pair of
- * opposite sides: black front, gunmetal top, accent side (see finish()). Colours are linear RGB.
+ * opposite sides: black front, silver top, accent side (see finish()). Colours are linear RGB.
  * BASE is #0a0b0f. Such a dark metal is seen by what it reflects, so the lights below are studio
  * panels in the reflection as well as a key.
  */
@@ -170,6 +170,7 @@ const VERTEX = /* glsl */ `
   varying vec2 vTone;
   varying float vFlatRest;
   varying float vSettledPortrait;
+  varying vec2 vClipY;
 
   void main() {
     // Once a settled portrait cube starts sealing its XY perimeter (aSeal > 0, flat facing +Z),
@@ -230,6 +231,7 @@ const VERTEX = /* glsl */ `
     vCell = abs(aFace - uLand) < 0.5 ? landed : front;
 
     gl_Position = projectionMatrix * viewMatrix * world;
+    vClipY = gl_Position.yw;
   }
 `
 
@@ -251,6 +253,7 @@ const FRAGMENT = /* glsl */ `
   uniform vec4 uRect;
   uniform float uHasPortrait;
   uniform float uFeather;
+  uniform float uEdgeFade;
   uniform float uLand;
   varying vec3 vN;
   varying vec3 vLocalN;
@@ -265,6 +268,7 @@ const FRAGMENT = /* glsl */ `
   varying vec2 vTone;
   varying float vFlatRest;
   varying float vSettledPortrait;
+  varying vec2 vClipY;
 
   // Matches CSS --studio-field 1:1 (radial farthest-corner, light behind the portrait, eased top/bottom
   // fade). Centred, so the copy side and the portrait side stand on the same floor.
@@ -298,16 +302,30 @@ const FRAGMENT = /* glsl */ `
     return exp(-d * d * d * d);
   }
 
+  // Polished silver. The obsidian base reflects too little to look like it, so silver has its own
+  // reflections: one bright window with a hot core, a soft second band, and between them shadows that pick
+  // up the accent, as real silver mirrors the room. Position across the face as for the strip light above it.
+  vec3 silver(vec3 r, float light) {
+    float x = dot(r, vec3(0.66, 0.0, -0.75));
+    vec3 cool = mix(vec3(0.94, 0.97, 1.0), uPale, 0.25);
+    vec3 shade = mix(cool, uAccent, 0.6) * (0.05 + 0.10 * smoothstep(-0.55, 0.0, x));
+    float core = (x - 0.03) / 0.10;
+    float band = (x + 0.36) / 0.06;
+    float shine = 0.34 * strip(x, 0.03, 0.15) + 0.55 * exp(-core * core) + 0.13 * exp(-band * band);
+    // The last term carries the lamps that catch the rounded edges.
+    return (shade + cool * shine) * smoothstep(-0.1, 0.8, r.y) + cool * light * 3.0;
+  }
+
   // Three finishes, one per axis of the cube, so they stay on their sides as it turns: black front and
-  // back, cool gunmetal top and bottom, deep accent left and right. They blend across the rounded edges.
-  vec3 finish(vec3 lit) {
-    vec3 side = pow(abs(normalize(vLocalN)), vec3(6.0));
-    side /= side.x + side.y + side.z;
+  // back, silver top and bottom, deep accent left and right. They blend across the rounded edges.
+  vec3 finish(vec3 lit, vec3 r, vec3 side) {
     float light = dot(lit, vec3(0.2126, 0.7152, 0.0722));
+    // Silver fades with the cube's own brightness, only faster, so that text in front stays easy to read.
+    float open = pow(vTone.x, 4.5);
     vec3 black = mix(lit, vec3(light), 0.7) * 0.30;
-    vec3 gunmetal = mix(lit, vec3(light), 0.85) * vec3(1.0925, 1.1155, 1.15);
-    vec3 themed = uAccent * (light * 0.95 + 0.012);
-    return themed * side.x + gunmetal * side.y + black * side.z;
+    vec3 metal = silver(r, light) * open;
+    vec3 themed = uAccent * (light * 0.95 + 0.012) * mix(1.0, 1.35, open);
+    return themed * side.x + metal * side.y + black * side.z;
   }
 
   // Metallic obsidian (metal/rough workflow, Schlick Fresnel, GGX key) in a studio, graded by the accent.
@@ -354,10 +372,12 @@ const FRAGMENT = /* glsl */ `
     float ggx = a * a / (3.14159 * d * d);
     vec3 col = F * env + graphite * nl * (base * (1.0 - metal) * 3.0 + F * ggx * 0.5);
 
-    col = finish(col);
+    vec3 side = pow(abs(normalize(vLocalN)), vec3(6.0));
+    side /= side.x + side.y + side.z;
+    col = finish(col, r, side);
 
-    // Highlights roll off well below white without losing their hue; then linear to sRGB.
-    col /= 1.0 + max(col.r, max(col.g, col.b)) / 0.38;
+    // Highlights roll off well below white without losing their hue, silver latest; then linear to sRGB.
+    col /= 1.0 + max(col.r, max(col.g, col.b)) / mix(0.38, 1.10, side.y);
     return pow(col, vec3(1.0 / 2.2));
   }
 
@@ -410,7 +430,11 @@ const FRAGMENT = /* glsl */ `
     col *= vTone.x;
     // Sub-step noise: such dark gradients would band visibly in 8 bits.
     col += (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0;
-    gl_FragColor = vec4(col * vAlpha, vAlpha);
+    // Resting cubes that reach past the section dissolve towards its edge, where they would be cut off.
+    // Only in alpha: blending multiplies the colour by it, and twice would make the fade abrupt.
+    float edge = (1.0 - abs(vClipY.x / vClipY.y)) * 0.5 * uWall.y;
+    float alpha = vAlpha * mix(1.0, smoothstep(0.0, 1.0, edge / max(uEdgeFade, 0.001)), vTone.y);
+    gl_FragColor = vec4(col * vAlpha, alpha);
   }
 `
 
@@ -515,6 +539,7 @@ export class CubeWallGL {
       uRect: { value: new Vector4() },
       uHasPortrait: { value: 0 },
       uFeather: { value: FEATHER_START },
+      uEdgeFade: { value: 0 },
       uSize: { value: 1 },
       uLand: { value: BACK },
     }
@@ -940,6 +965,13 @@ export class CubeWallGL {
   setFeather(feather) {
     if (this.uniforms.uFeather.value === feather) return
     this.uniforms.uFeather.value = feather
+    this.dirty = true
+  }
+
+  /** @param {number} length of the fade of resting cubes at the top and bottom edge, in CSS pixels; 0 for none */
+  setEdgeFade(length) {
+    if (this.uniforms.uEdgeFade.value === length) return
+    this.uniforms.uEdgeFade.value = length
     this.dirty = true
   }
 

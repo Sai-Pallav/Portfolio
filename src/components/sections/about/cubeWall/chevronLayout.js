@@ -9,8 +9,20 @@ import { CHEVRON_COLUMNS, CHEVRON_COUNT, CHEVRON_ROWS, DEFAULT_CHEVRON } from '.
 
 const APEX_ROW = (CHEVRON_ROWS - 1) / 2
 
-/** Clear space kept above Row 0, below Row 6 and at the left page edge, in cubeSize units. */
+/**
+ * Extent of the formation that sets the cube size, between the outermost centres in cubeSize units.
+ * Fixed, and not taken from the pitches, so changing the spacing moves the cubes without resizing them.
+ */
+const FIT_SPAN_X = 7.2
+const FIT_SPAN_Y = 10.5
+/** Clear space kept around that extent at the top, bottom and left page edge, in cubeSize units. */
 const EDGE = 0.25
+/**
+ * Fade at the top and bottom of the section when it crops the outer rows: its length relative to the part
+ * cut off, so barely cropped cubes are barely dimmed, and the longest it gets, in cubeSize units.
+ */
+const EDGE_FADE_RATIO = 4
+const EDGE_FADE = 0.9
 /** How far the apex row may reach past the copy column, and its clearance from the portrait. */
 const COPY_OVERHANG = 0.25
 const PORTRAIT_CLEARANCE = 0.12
@@ -53,8 +65,8 @@ function silhouetteHalfExtents({ restRotX, restRotY, restRotZ }) {
 }
 
 /**
- * Screen-space chevron. cubeSize is the largest that fits the default formation in the section
- * height and in the space left of the portrait, so every gap scales with it.
+ * Screen-space chevron. cubeSize is the largest that fits FIT_SPAN in the section height and in the
+ * space left of the portrait, so every gap scales with it.
  *
  * @param {{ width: number, height: number, viewportHeight?: number, copy: Rect }} layout
  * @param {Rect} portraitRect
@@ -62,18 +74,17 @@ function silhouetteHalfExtents({ restRotX, restRotY, restRotZ }) {
  */
 export function computeChevron(layout, portraitRect, params) {
   const { height, copy } = layout
-  // The section can be taller than the screen. All seven rows must fit what is actually visible.
+  // The section can be taller than the screen. The size follows what is actually visible.
   const visibleHeight = Math.min(height, layout.viewportHeight || height)
   const base = DEFAULT_CHEVRON
   const half = silhouetteHalfExtents(base)
-  // Distances between the outermost cube centres, in cubeSize units.
+  // Distance between the outermost cube centres, in cubeSize units.
   const spanX = APEX_ROW * base.chevronStepX + (CHEVRON_COLUMNS - 1) * base.colPitch
-  const spanY = (CHEVRON_ROWS - 1) * base.rowPitch
 
   const copyRight = copy.x + copy.width
-  const fitHeight = visibleHeight / (spanY + 2 * (half.y + EDGE))
-  const fitCopy = copyRight / (spanX + 2 * half.x + EDGE - COPY_OVERHANG)
-  const fitPortrait = portraitRect.x / (spanX + 2 * half.x + EDGE + PORTRAIT_CLEARANCE)
+  const fitHeight = visibleHeight / (FIT_SPAN_Y + 2 * (half.y + EDGE))
+  const fitCopy = copyRight / (FIT_SPAN_X + 2 * half.x + EDGE - COPY_OVERHANG)
+  const fitPortrait = portraitRect.x / (FIT_SPAN_X + 2 * half.x + EDGE + PORTRAIT_CLEARANCE)
   const baseSize = Math.max(1, Math.min(fitHeight, fitCopy, fitPortrait))
   const right = Math.min(copyRight + COPY_OVERHANG * baseSize, portraitRect.x - PORTRAIT_CLEARANCE * baseSize)
 
@@ -97,7 +108,10 @@ export function computeChevron(layout, portraitRect, params) {
       y[i] = originY + r * rowPitch
     }
   }
-  return { x, y, cubeSize, colPitch, rowPitch, chevronStepX, originX, originY, centerX, centerY }
+  const reach = APEX_ROW * rowPitch + half.y * cubeSize
+  const cropped = Math.max(0, reach - centerY, centerY + reach - height)
+  const edgeFade = Math.min(EDGE_FADE * cubeSize, EDGE_FADE_RATIO * cropped)
+  return { x, y, cubeSize, edgeFade, colPitch, rowPitch, chevronStepX, originX, originY, centerX, centerY }
 }
 
 /** Wave step (top-right -> bottom-left) of a wall cell. @param {number} cell @param {number} columns */
