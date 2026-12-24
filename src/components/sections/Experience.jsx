@@ -13,6 +13,10 @@ import {
   ORBIT_RADII,
   ORBIT_DURATIONS,
   NODE_ANGLES,
+  WARMUP_NODE_ANGLE,
+  WARMUP_NODE_STATES,
+  WARMUP_OPACITY,
+  WARMUP_ORBIT_POINT,
   containerVariants,
   itemVariants,
   orbitSystemVariants,
@@ -21,6 +25,7 @@ import {
 } from './experience/experienceConfig'
 import { useIsMobile } from './experience/hooks/useIsMobile'
 import { useExperienceSelection } from './experience/hooks/useExperienceSelection'
+import { useExperienceWarmup } from './experience/hooks/useExperienceWarmup'
 import { useOrbitSync } from './experience/hooks/useOrbitSync'
 
 /** A theme colour at the theme's glow strength, so bright accents do not light up the page. @param {string} token */
@@ -55,6 +60,12 @@ function Experience() {
   const isOrbitPaused = !isViewportActive || currentNodeIndex !== -1 || prefersReducedMotion
   const shouldAnimateCtaArrow = isViewportActive && !prefersReducedMotion
   useOrbitSync(orbitContainerRef, isOrbitPaused, !isMobile)
+  const warmup = useExperienceWarmup({
+    enabled: isViewportActive && !isMobile,
+    isSelected: currentNodeIndex !== -1,
+    targetRef: orbitContainerRef,
+  })
+  const warmupNode = warmup.stage === 'node' ? WARMUP_NODE_STATES[warmup.step - 1] : null
 
   return (
     <section
@@ -263,6 +274,67 @@ function Experience() {
                     isViewportActive={isViewportActive}
                   />
                 )}
+
+                {/* GPU warm-up: the real beam, near-transparent, so the first click compiles no beam shaders */}
+                {warmup.stage === 'beam' && (
+                  <div
+                    className="absolute inset-0 z-20 pointer-events-none"
+                    style={{ opacity: WARMUP_OPACITY }}
+                    aria-hidden="true"
+                    data-experience-warmup="beam"
+                  >
+                    <EnergyBeam
+                      startX={warmup.orbitSize * 0.5}
+                      startY={warmup.orbitSize * 0.5}
+                      endX={warmup.orbitSize * WARMUP_ORBIT_POINT.x}
+                      endY={warmup.orbitSize * WARMUP_ORBIT_POINT.y}
+                      width={warmup.orbitSize}
+                      height={warmup.orbitSize}
+                      isViewportActive={isViewportActive}
+                      isWarmup
+                      warmupStep={warmup.step}
+                    />
+                  </div>
+                )}
+
+                {warmup.stage === 'ring' && (
+                  <div
+                    className="absolute inset-0 z-10 pointer-events-none"
+                    style={{ opacity: WARMUP_OPACITY }}
+                    aria-hidden="true"
+                    data-experience-warmup="ring"
+                  >
+                    <OrbitRing radius={ORBIT_RADII[0]} duration={ORBIT_DURATIONS[0]} isActive isWarmup />
+                  </div>
+                )}
+
+                {/* A separate inert node, so the live ones keep orbiting untouched */}
+                {warmupNode && (
+                  <div
+                    className="absolute z-30 -translate-x-1/2 -translate-y-1/2 pointer-events-none"
+                    style={{
+                      left: `${WARMUP_ORBIT_POINT.x * 100}%`,
+                      top: `${WARMUP_ORBIT_POINT.y * 100}%`,
+                      rotate: `${WARMUP_NODE_ANGLE}deg`,
+                      opacity: WARMUP_OPACITY,
+                    }}
+                    aria-hidden="true"
+                    inert
+                    data-experience-warmup="node"
+                  >
+                    {/* Remounted per look, so the card's colour transition never plays */}
+                    <ExperienceNode
+                      key={warmupNode.isActive ? 'active' : 'dimmed'}
+                      exp={experience[0]}
+                      index={0}
+                      isActive={warmupNode.isActive}
+                      isDimmed={!warmupNode.isActive}
+                      isWarmup
+                      warmupScale={warmupNode.scale}
+                      warmupGlowOpacity={warmupNode.glowOpacity}
+                    />
+                  </div>
+                )}
               </div>
 
               {/* Details Panel (pre-mounted shell, CSS-composited transitions) */}
@@ -271,6 +343,8 @@ function Experience() {
                 exp={experience[displayedIndex]}
                 position={detailsPosition}
                 isOpen={currentNodeIndex !== -1}
+                isWarmingPanel={warmup.stage === 'panel'}
+                warmupStep={warmup.stage === 'panel' ? warmup.step : 0}
               />
             </motion.div>
           )}

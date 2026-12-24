@@ -24,6 +24,9 @@
   --marquee-tile-radius: clamp(0.75rem, 2.5cqi, 1.5rem);
   height: clamp(15rem, 50cqi, 31.25rem);
   contain: layout paint;
+  /* Its many 3D layers would otherwise cost time on every scrolled frame of the sections around it. The
+     height above is fixed, so skipping the tiles off screen never moves the page. */
+  content-visibility: auto;
   -webkit-mask-image: radial-gradient(ellipse closest-side, black 42%, transparent 100%);
   mask-image: radial-gradient(ellipse closest-side, black 42%, transparent 100%);
 }

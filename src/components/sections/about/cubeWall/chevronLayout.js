@@ -34,8 +34,12 @@ const PORTRAIT_CELL_COST = 1e9
  */
 const WAIT_COSTS = [0.5, 2, 1000]
 
-/** Widest silhouette of a cube turning toward its resting tilt, in cube edges. */
-const MAX_SILHOUETTE = 1.45
+/**
+ * Width that a cube in its slot blocks for waiting cubes, in cube edges. Less than its silhouette, about
+ * 1.4: only corners overlap there, and a cube slides away as it leaves its cell, see SLIDE_END in
+ * cubeMotion.js. A larger value sends cubes to cells far from their slots.
+ */
+const BLOCKED_WIDTH = 1
 
 const DEG_TO_RAD = Math.PI / 180
 
@@ -127,7 +131,7 @@ export function cellStep(cell, columns) {
  * @returns {(slot: number, cell: number) => boolean}
  */
 function slotBlocker({ columns, left, top, size, pitch }, world) {
-  const reach = (size * (1 + world.scale * MAX_SILHOUETTE)) / 2
+  const reach = (size * (1 + world.scale * BLOCKED_WIDTH)) / 2
   return (slot, cell) => (
     Math.abs(world.x[slot] - (left + (cell % columns) * pitch + size / 2)) < reach &&
     Math.abs(world.y[slot] - (top + Math.floor(cell / columns) * pitch + size / 2)) < reach

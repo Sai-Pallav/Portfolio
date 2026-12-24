@@ -5,14 +5,20 @@ import { ACTIVE_NODE_SCALE } from './experienceConfig'
 /**
  * Experience Node - Orbiting capsule representing a career milestone.
  * Features glassmorphic design with magnetic hover effects.
+ *
+ * `isWarmup` holds the active or dimmed look still at the given scale and glow. The caller supplies
+ * the inert, near-transparent wrapper.
  * 
  * @param {{
  *   exp: import('@/data/experience').ExperienceItem,
  *   index: number,
  *   isActive: boolean,
  *   isDimmed: boolean,
- *   onSelect: (index: number) => void,
- *   nodeRef: React.Ref
+ *   onSelect?: (index: number) => void,
+ *   nodeRef?: React.Ref,
+ *   isWarmup?: boolean,
+ *   warmupScale?: number,
+ *   warmupGlowOpacity?: number
  * }} props
  */
 const ExperienceNode = memo(function ExperienceNode({
@@ -21,18 +27,22 @@ const ExperienceNode = memo(function ExperienceNode({
   isActive,
   isDimmed = false,
   onSelect,
-  nodeRef
+  nodeRef,
+  isWarmup = false,
+  warmupScale = 1,
+  warmupGlowOpacity = 1
 }) {
-  const prefersReducedMotion = Boolean(useReducedMotion())
+  // A warm-up node takes the reduced-motion path, which already shows every state without animating
+  const prefersReducedMotion = Boolean(useReducedMotion()) || isWarmup
 
   return (
     <motion.button
       ref={nodeRef}
-      onClick={() => onSelect(index)}
+      onClick={() => onSelect?.(index)}
       className={`w-48 md:w-56 group ${isDimmed ? 'opacity-15 pointer-events-none' : ''} ${isActive ? 'cursor-default' : 'cursor-pointer'}`}
-      style={isActive && !prefersReducedMotion ? { willChange: 'transform, opacity' } : undefined}
+      style={isActive && (isWarmup || !prefersReducedMotion) ? { willChange: 'transform, opacity' } : undefined}
       animate={{
-        scale: isDimmed ? 0.85 : (isActive ? ACTIVE_NODE_SCALE : 1),
+        scale: isWarmup ? warmupScale : isDimmed ? 0.85 : (isActive ? ACTIVE_NODE_SCALE : 1),
         opacity: isDimmed ? 0.15 : (isActive ? 1 : 0.75)
       }}
       transition={prefersReducedMotion ? { duration: 0 } : {
@@ -89,12 +99,14 @@ const ExperienceNode = memo(function ExperienceNode({
         {isActive && (
           <motion.div
             initial={prefersReducedMotion ? false : { opacity: 0 }}
-            animate={{ opacity: 1 }}
+            animate={{ opacity: isWarmup ? warmupGlowOpacity : 1 }}
             transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.4, ease: 'easeOut' }}
             className="absolute inset-0 rounded-2xl"
             style={{
               boxShadow: '0 0 40px var(--accent), inset 0 0 20px var(--accent)',
-              opacity: 0.4
+              opacity: 0.4,
+              // The real glow has its own GPU layer only while it fades in
+              ...(isWarmup && warmupGlowOpacity < 1 ? { willChange: 'opacity' } : {})
             }}
             aria-hidden="true"
           />

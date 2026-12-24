@@ -3,13 +3,16 @@ import { parseHashTargetId, subscribeNavTarget } from '@/utils/navigation'
 
 /** How far ahead of the section, in either direction, its scene starts to load. */
 const ROOT_MARGIN = '400px 0px'
+/** Milliseconds after the page has loaded before the scene starts to load in a quiet moment. */
+const IDLE_DELAY = 1200
 
 function targetsAbout() {
   return parseHashTargetId(window.location.hash) === 'about'
 }
 
 /**
- * Latches once the visitor approaches the section, or heads for it by link or URL.
+ * Latches once the visitor approaches the section, or heads for it by link or URL, and otherwise in a
+ * quiet moment after the page has loaded, so that starting the scene does not interrupt the scrolling.
  *
  * The hero fills the screen, so at the top of the page the section already lies within any root
  * margin. The observer is therefore created on the first scroll away from the top.
@@ -45,8 +48,23 @@ export function useAboutApproach(sectionRef) {
     // The browser may have restored a scroll position already.
     arm()
 
+    let timer = 0
+    let idle = 0
+    const start = () => setApproached(true)
+    const onLoad = () => {
+      timer = window.setTimeout(() => {
+        if (window.requestIdleCallback) idle = window.requestIdleCallback(start)
+        else start()
+      }, IDLE_DELAY)
+    }
+    if (document.readyState === 'complete') onLoad()
+    else window.addEventListener('load', onLoad, { once: true })
+
     return () => {
       observer?.disconnect()
+      window.removeEventListener('load', onLoad)
+      window.clearTimeout(timer)
+      window.cancelIdleCallback?.(idle)
       window.removeEventListener('scroll', arm)
       window.removeEventListener('hashchange', onHashChange)
       unsubscribe()

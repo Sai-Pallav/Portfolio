@@ -1,16 +1,21 @@
 import { motion, useReducedMotion } from 'framer-motion'
 import { memo, useId, useRef, useEffect } from 'react'
+import { WARMUP_RING_ANGLE } from './experienceConfig'
 
 /**
  * Orbit Ring - Circular path with subtle glow and rotation animation.
  * Creates the orbital trajectory for experience nodes.
+ *
+ * `isWarmup` draws only the dashed highlight ring, standing still at a slight angle. The caller
+ * supplies the near-transparent wrapper.
  * 
  * @param {{
  *   radius: number,
  *   duration: number,
  *   isActive: boolean,
  *   hasActiveSelection?: boolean,
- *   isViewportActive?: boolean
+ *   isViewportActive?: boolean,
+ *   isWarmup?: boolean
  * }} props
  */
 const OrbitRing = memo(function OrbitRing({ 
@@ -18,14 +23,16 @@ const OrbitRing = memo(function OrbitRing({
   duration, 
   isActive, 
   hasActiveSelection = false,
-  isViewportActive = true
+  isViewportActive = true,
+  isWarmup = false
 }) {
   // SVG viewBox is 800x800, center at 400,400
   const center = 400
   const idSuffix = useId().replace(/:/g, '')
   const uid = `orbit-${radius}-${idSuffix}`
   const prefersReducedMotion = Boolean(useReducedMotion())
-  const isMotionPaused = prefersReducedMotion || !isViewportActive
+  const isMotionPaused = prefersReducedMotion || !isViewportActive || isWarmup
+  const stillAngle = isWarmup && !prefersReducedMotion ? WARMUP_RING_ANGLE : 0
   
   // SVG path for a full circle orbit (used by animateMotion particles)
   const orbitPath = `M ${center - radius} ${center} a ${radius} ${radius} 0 1 0 ${2 * radius} 0 a ${radius} ${radius} 0 1 0 -${2 * radius} 0`
@@ -74,7 +81,7 @@ const OrbitRing = memo(function OrbitRing({
         </defs>
         
         {/* Main orbit path (persistent across selection changes to prevent pathLength remounts) */}
-        <motion.circle
+        {!isWarmup && <motion.circle
           cx={center}
           cy={center}
           r={radius}
@@ -87,15 +94,15 @@ const OrbitRing = memo(function OrbitRing({
             pathLength: { duration: 1.5, ease: [0.16, 1, 0.3, 1] },
             opacity: { duration: 0.4 }
           }}
-        />
+        />}
         
         {/* Active highlight ring - layered bloom stroke + crisp dashed ring rotating anti-clockwise */}
-        {isActive && (
+        {(isActive || isWarmup) && (
           <g transform={`translate(${center}, ${center})`}>
             <motion.g
               style={{ transformOrigin: '0px 0px' }}
-              initial={prefersReducedMotion ? false : { scale: 0.98, opacity: 0 }}
-              animate={isMotionPaused ? { scale: 1, opacity: 1, rotate: 0 } : { 
+              initial={prefersReducedMotion || isWarmup ? false : { scale: 0.98, opacity: 0 }}
+              animate={isMotionPaused ? { scale: 1, opacity: 1, rotate: stillAngle } : { 
                 scale: 1, 
                 opacity: 1,
                 rotate: -360 
@@ -131,7 +138,7 @@ const OrbitRing = memo(function OrbitRing({
         )}
         
         {/* Ambient particles that actually travel along the orbit */}
-        {[0, 1, 2, 3].map((i) => {
+        {!isWarmup && [0, 1, 2, 3].map((i) => {
           const isParticleVisible = !hasActiveSelection || isActive;
           return (
             <motion.circle

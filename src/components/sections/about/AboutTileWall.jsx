@@ -474,7 +474,7 @@ function Wall({ sectionRef, introRef, portraitRef, layout, triggerRef, resizePro
 
     const { desktop, size, columns, pitch, left, top, width, height } = layout
     const distance = cameraDistance(height)
-    const { tileTurn, starts, portraitHandoffStart, portraitHandoffEnd, maskAt, maskFeather } = waveSchedule
+    const { tileTurn, step, starts, portraitHandoffStart, portraitHandoffEnd, maskAt, maskFeather } = waveSchedule
 
     gl.setLayout({ ...layout, gap: GAP, desktop })
     gl.setFeather(config.image.feather)
@@ -547,6 +547,7 @@ function Wall({ sectionRef, introRef, portraitRef, layout, triggerRef, resizePro
 
         syncSettled(progress)
         syncMask(progress)
+        gl.setWave(progress / step)
 
         // Instant zero-flash cutover once the last portrait tile finishes flipping.
         gl.setPortraitFade(progress >= portraitHandoffEnd ? 0 : 1)
@@ -593,11 +594,11 @@ function Wall({ sectionRef, introRef, portraitRef, layout, triggerRef, resizePro
             const y = top + Math.floor(index / columns) * pitch + size / 2 - height / 2
             if (keep[index]) {
               restingState(t, cube)
-              const { recede, settle } = cube
+              const { recede, slide, settle } = cube
               const scale = 1 + (scaleMul[index] - 1) * (scaleMul[index] < 1 ? cube.shrink : cube.grow)
               const pull = perspectivePull(lift[index] * recede, cube.depth, scale, cube.face, size, distance)
-              const shiftX = slideX[index] * settle
-              const shiftY = slideY[index] * settle
+              const shiftX = slideX[index] * slide
+              const shiftY = slideY[index] * slide
               gl.setCube(
                 index,
                 0,

@@ -1,10 +1,19 @@
 import { motion, useReducedMotion } from 'framer-motion'
 import { memo, useId, useRef, useEffect } from 'react'
 
+// Chromium compiles different shaders for a line that is empty, just started or further along, and
+// for a translucent and an opaque pulse. The warm-up holds each state instead of racing past it.
+const WARMUP_PATH_LENGTHS = [0, 0.02, 0.5, 1]
+const WARMUP_PULSE_OPACITIES = [0.5, 1]
+
 /**
  * Energy Beam - Animated laser connection from core to the experience node.
  * Uses userSpaceOnUse feathered Gaussian blur glow filters, smooth origin/socket
  * alpha tapers, and unclipped radial traveling pulses.
+ *
+ * `isWarmup` replaces the animations with still states: each `warmupStep` adds one layer and moves
+ * the earlier ones on, so the GPU compiles a few shaders at a time. The caller supplies the
+ * near-transparent wrapper.
  *
  * @param {{
  *   startX: number,
@@ -13,10 +22,12 @@ import { memo, useId, useRef, useEffect } from 'react'
  *   endY: number,
  *   width: number,
  *   height: number,
- *   isViewportActive?: boolean
+ *   isViewportActive?: boolean,
+ *   isWarmup?: boolean,
+ *   warmupStep?: number
  * }} props
  */
-const EnergyBeam = memo(function EnergyBeam({ startX, startY, endX, endY, width, height, isViewportActive = true }) {
+const EnergyBeam = memo(function EnergyBeam({ startX, startY, endX, endY, width, height, isViewportActive = true, isWarmup = false, warmupStep = 0 }) {
   const idSuffix = useId().replace(/:/g, '')
   const uid = `energy-beam-${idSuffix}`
   const prefersReducedMotion = Boolean(useReducedMotion())
@@ -31,6 +42,12 @@ const EnergyBeam = memo(function EnergyBeam({ startX, startY, endX, endY, width,
       svgRef.current.unpauseAnimations()
     }
   }, [isMotionPaused])
+
+  const isInstant = prefersReducedMotion || isWarmup
+  const isLayerDrawn = (layer) => !isWarmup || layer <= warmupStep
+  const warmupState = (layer, states) => states[Math.min(warmupStep - layer, states.length - 1)]
+  const pathLengthOf = (layer) => isWarmup ? warmupState(layer, WARMUP_PATH_LENGTHS) : 1
+  const pulseOpacityOf = (layer, keyframes) => isWarmup ? warmupState(layer, WARMUP_PULSE_OPACITIES) : keyframes
 
   const centerX = startX
   const centerY = startY
@@ -60,7 +77,7 @@ const EnergyBeam = memo(function EnergyBeam({ startX, startY, endX, endY, width,
         overflow: 'visible'
       }}
       aria-hidden="true"
-      initial={prefersReducedMotion ? false : { opacity: 0 }}
+      initial={isInstant ? false : { opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.3, ease: "easeOut" }}
     >
@@ -166,82 +183,92 @@ const EnergyBeam = memo(function EnergyBeam({ startX, startY, endX, endY, width,
       </defs>
 
       {/* Wide feathered outer bloom (softly dissipates to 0% opacity, no hard ribbon edges) */}
-      <motion.path
-        d={beamPath}
-        stroke={`url(#beamBloom-${uid})`}
-        strokeWidth="8"
-        fill="none"
-        strokeLinecap="round"
-        filter={`url(#beamGlowWide-${uid})`}
-        initial={prefersReducedMotion ? false : { pathLength: 0 }}
-        animate={{ pathLength: 1 }}
-        transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.42, ease: "easeOut" }}
-      />
+      {isLayerDrawn(1) && (
+        <motion.path
+          d={beamPath}
+          stroke={`url(#beamBloom-${uid})`}
+          strokeWidth="8"
+          fill="none"
+          strokeLinecap="round"
+          filter={`url(#beamGlowWide-${uid})`}
+          initial={isInstant ? false : { pathLength: 0 }}
+          animate={{ pathLength: pathLengthOf(1) }}
+          transition={isInstant ? { duration: 0 } : { duration: 0.42, ease: "easeOut" }}
+        />
+      )}
 
       {/* Mid soft atmospheric glow */}
-      <motion.path
-        d={beamPath}
-        stroke={`url(#beamGradient-${uid})`}
-        strokeWidth="3.2"
-        strokeOpacity="0.65"
-        fill="none"
-        strokeLinecap="round"
-        filter={`url(#beamGlowMid-${uid})`}
-        initial={prefersReducedMotion ? false : { pathLength: 0 }}
-        animate={{ pathLength: 1 }}
-        transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.36, ease: "easeOut", delay: 0.02 }}
-      />
+      {isLayerDrawn(2) && (
+        <motion.path
+          d={beamPath}
+          stroke={`url(#beamGradient-${uid})`}
+          strokeWidth="3.2"
+          strokeOpacity="0.65"
+          fill="none"
+          strokeLinecap="round"
+          filter={`url(#beamGlowMid-${uid})`}
+          initial={isInstant ? false : { pathLength: 0 }}
+          animate={{ pathLength: pathLengthOf(2) }}
+          transition={isInstant ? { duration: 0 } : { duration: 0.36, ease: "easeOut", delay: 0.02 }}
+        />
+      )}
 
       {/* Inner hot core (crisp laser center, softly masked inside orb) */}
-      <motion.path
-        d={beamPath}
-        stroke={`url(#beamHotCore-${uid})`}
-        strokeWidth="1.25"
-        fill="none"
-        strokeLinecap="round"
-        initial={prefersReducedMotion ? false : { pathLength: 0 }}
-        animate={{ pathLength: 1 }}
-        transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.32, ease: "easeOut", delay: 0.04 }}
-      />
+      {isLayerDrawn(3) && (
+        <motion.path
+          d={beamPath}
+          stroke={`url(#beamHotCore-${uid})`}
+          strokeWidth="1.25"
+          fill="none"
+          strokeLinecap="round"
+          initial={isInstant ? false : { pathLength: 0 }}
+          animate={{ pathLength: pathLengthOf(3) }}
+          transition={isInstant ? { duration: 0 } : { duration: 0.32, ease: "easeOut", delay: 0.04 }}
+        />
+      )}
 
       {/* Energy pulse 1 traveling along beam (unclipped smooth circular aura) */}
-      <motion.circle
-        r="11"
-        fill={`url(#pulseGradient-${uid})`}
-        initial={prefersReducedMotion ? false : { opacity: 0 }}
-        animate={isMotionPaused ? { opacity: 0 } : { opacity: [0, 1, 1, 0] }}
-        transition={isMotionPaused ? { duration: 0 } : {
-          duration: 1.8,
-          repeat: Infinity,
-          ease: "linear"
-        }}
-      >
-        <animateMotion
-          dur="1.8s"
-          repeatCount="indefinite"
-          path={beamPath}
-        />
-      </motion.circle>
+      {isLayerDrawn(4) && (
+        <motion.circle
+          r="11"
+          fill={`url(#pulseGradient-${uid})`}
+          initial={prefersReducedMotion ? false : { opacity: 0 }}
+          animate={isMotionPaused ? { opacity: 0 } : { opacity: pulseOpacityOf(4, [0, 1, 1, 0]) }}
+          transition={isMotionPaused || isWarmup ? { duration: 0 } : {
+            duration: 1.8,
+            repeat: Infinity,
+            ease: "linear"
+          }}
+        >
+          <animateMotion
+            dur="1.8s"
+            repeatCount="indefinite"
+            path={beamPath}
+          />
+        </motion.circle>
+      )}
 
       {/* Energy pulse 2 (staggered delay) */}
-      <motion.circle
-        r="8.5"
-        fill={`url(#pulseSecondaryGradient-${uid})`}
-        initial={prefersReducedMotion ? false : { opacity: 0 }}
-        animate={isMotionPaused ? { opacity: 0 } : { opacity: [0, 0.85, 0.85, 0] }}
-        transition={isMotionPaused ? { duration: 0 } : {
-          duration: 1.8,
-          repeat: Infinity,
-          ease: "linear"
-        }}
-      >
-        <animateMotion
-          dur="1.8s"
-          begin="0.9s"
-          repeatCount="indefinite"
-          path={beamPath}
-        />
-      </motion.circle>
+      {isLayerDrawn(5) && (
+        <motion.circle
+          r="8.5"
+          fill={`url(#pulseSecondaryGradient-${uid})`}
+          initial={prefersReducedMotion ? false : { opacity: 0 }}
+          animate={isMotionPaused ? { opacity: 0 } : { opacity: pulseOpacityOf(5, [0, 0.85, 0.85, 0]) }}
+          transition={isMotionPaused || isWarmup ? { duration: 0 } : {
+            duration: 1.8,
+            repeat: Infinity,
+            ease: "linear"
+          }}
+        >
+          <animateMotion
+            dur="1.8s"
+            begin="0.9s"
+            repeatCount="indefinite"
+            path={beamPath}
+          />
+        </motion.circle>
+      )}
     </motion.svg>
   )
 })

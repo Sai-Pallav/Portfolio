@@ -63,6 +63,19 @@ const TINT_FLOOR = 0.61
  */
 const TINT_LUMINANCE = 0.36
 
+/**
+ * Waiting tiles look like the plain page background. Their outlines appear this many wave steps ahead of
+ * the wave and are complete at OUTLINE_FULL of that distance, so tiles are visible before they turn and
+ * where resting cubes pass behind them.
+ */
+const OUTLINE_LEAD = 2.5
+const OUTLINE_FULL = 0.4
+/** Wave steps until the first tile shows its outline, and until the lead has its full length. */
+const OUTLINE_START = 0.25
+const OUTLINE_GROWTH = 2
+/** Overlap of tiles without a gap, in pixels, so that nothing shines through between them. */
+const PLAIN_OVERLAP = 0.6
+
 const DEG_TO_RAD = Math.PI / 180
 /** Share of the way back from the wall at which a resting cube starts to follow the cursor. */
 const SWAY_FROM = 0.9
@@ -157,6 +170,9 @@ const VERTEX = /* glsl */ `
   attribute vec2 aTone;
   uniform float uSize;
   uniform float uLand;
+  uniform vec4 uWave;
+  uniform float uPlainGrow;
+  varying float vPlain;
   varying vec3 vN;
   varying vec3 vLocalN;
   varying vec3 vP;
@@ -202,6 +218,16 @@ const VERTEX = /* glsl */ `
       vec2 squareXY = min(vec2(0.5), mag * (0.5 / bevelEdge));
       localPos.xy = sgn * mix(mag, squareXY, aSeal);
       localPos.z = mix(localPos.z, -0.5, aSeal);
+    }
+
+    // 1 while the wave is far off, 0 well before it arrives. See setWave.
+    float ahead = (aCenter.y - aCenter.x) / uWave.x + uWave.y;
+    vPlain = max(smoothstep(uWave.z * ${OUTLINE_FULL.toFixed(2)}, uWave.z, ahead), uWave.w);
+    // A plain tile is square and covers the gap around it.
+    if (vPlain > 0.001 && localPos.z > 0.0) {
+      vec2 mag = min(vec2(0.5), abs(localPos.xy) * (0.5 / (0.5 - ${BEVEL_SIZE.toFixed(4)})));
+      localPos.xy = sign(localPos.xy) * mix(abs(localPos.xy), mag * uPlainGrow, vPlain);
+      localPos.z = mix(localPos.z, 0.5, vPlain);
     }
 
     vec4 world = instanceMatrix * vec4(localPos, 1.0);
@@ -255,6 +281,7 @@ const FRAGMENT = /* glsl */ `
   uniform float uFeather;
   uniform float uEdgeFade;
   uniform float uLand;
+  varying float vPlain;
   varying vec3 vN;
   varying vec3 vLocalN;
   varying vec3 vP;
@@ -417,6 +444,7 @@ const FRAGMENT = /* glsl */ `
         float border = min(min(vUV.x, 1.0 - vUV.x), min(vUV.y, 1.0 - vUV.y));
         closed *= mix(0.8, 1.0, smoothstep(0.0, 0.04, border));
       }
+      closed = mix(closed, uGround, vPlain);
       // Every face turns solid as soon as the cube turns; a flat front also while it travels to its slot.
       // The closed wall fills the screen, so it must not pay for a material it does not show.
       // A resting cube stays solid on all sides, also when the cursor turns it square to the camera.
@@ -428,8 +456,8 @@ const FRAGMENT = /* glsl */ `
 
     // One value per cube: the whole object steps back behind copy, never part of a face.
     col *= vTone.x;
-    // Sub-step noise: such dark gradients would band visibly in 8 bits.
-    col += (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0;
+    // Sub-step noise: such dark gradients would band visibly in 8 bits. The plain background has none.
+    col += (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0 * (1.0 - vPlain);
     // Resting cubes that reach past the section dissolve towards its edge, where they would be cut off.
     // Only in alpha: blending multiplies the colour by it, and twice would make the fade abrupt.
     float edge = (1.0 - abs(vClipY.x / vClipY.y)) * 0.5 * uWall.y;
@@ -542,6 +570,8 @@ export class CubeWallGL {
       uEdgeFade: { value: 0 },
       uSize: { value: 1 },
       uLand: { value: BACK },
+      uWave: { value: new Vector4(1, 0, 1, 1) },
+      uPlainGrow: { value: 1 },
     }
     this.material = new ShaderMaterial({
       uniforms: this.uniforms,
@@ -561,6 +591,9 @@ export class CubeWallGL {
 
     this.visible = true
     this.dirty = true
+    /** Whether the shader is compiled. Drawing earlier would freeze the page until it is. */
+    this.compiled = false
+    this._compileRaf = 0
     this.isCanvasClear = true
     this.disposed = false
     this.matrixDirty = false
@@ -640,7 +673,7 @@ export class CubeWallGL {
       if (this.cubePortraitAttr) this.cubePortraitAttr.needsUpdate = true
       if (this.texture) this.texture.needsUpdate = true
       this.refreshTheme()
-      this.render(true)
+      this.compile()
     }
     canvas.addEventListener('webglcontextlost', this.onLost)
     canvas.addEventListener('webglcontextrestored', this.onRestored)
@@ -805,6 +838,7 @@ export class CubeWallGL {
 
     this.uniforms.uSize.value = size
     this.uniforms.uLand.value = BACK
+    this.uniforms.uPlainGrow.value = (size + gap + PLAIN_OVERLAP) / size
     this.uniforms.uWall.value.set(width, height)
     this.uniforms.uLightArea.value.set(light.x, light.y, light.rx, light.ry)
 
@@ -848,6 +882,7 @@ export class CubeWallGL {
 
       this.mesh = mesh
       this.scene.add(mesh)
+      if (!this.compiled) this.compile()
     } else {
       this.alpha.fill(1)
       this.rawAlpha.fill(1)
@@ -972,6 +1007,25 @@ export class CubeWallGL {
   setEdgeFade(length) {
     if (this.uniforms.uEdgeFade.value === length) return
     this.uniforms.uEdgeFade.value = length
+    this.dirty = true
+  }
+
+  /**
+   * Where the wave is, which decides what tiles still look like the plain background.
+   *
+   * @param {number} front wave step that starts to turn now, 0 before the first one
+   */
+  setWave(front) {
+    const { columns, rows, left, top, pitch } = this.layout
+    // Nothing changes any more once the last tile turns.
+    const at = Math.min(front, columns + rows - 2)
+    const start = Math.min(1, Math.max(0, at / OUTLINE_START))
+    const lead = OUTLINE_LEAD * Math.min(1, Math.max(0.01, at / OUTLINE_GROWTH))
+    const offset = columns - 1 + (left - top) / pitch - at
+    const hidden = 1 - start * start * (3 - 2 * start)
+    const wave = this.uniforms.uWave.value
+    if (wave.x === pitch && wave.y === offset && wave.z === lead && wave.w === hidden) return
+    wave.set(pitch, offset, lead, hidden)
     this.dirty = true
   }
 
@@ -1281,11 +1335,30 @@ export class CubeWallGL {
     if (visible && this.dirty) this.render()
   }
 
+  /** Compile the shader in the background, then draw. */
+  compile() {
+    this.compiled = false
+    window.cancelAnimationFrame(this._compileRaf)
+    this.renderer.compile(this.scene, this.camera)
+    const check = () => {
+      this._compileRaf = 0
+      if (this.disposed) return
+      // Without the parallel compile extension, programs count as ready at once.
+      if (!this.renderer.info.programs?.every((program) => /** @type {any} */ (program).isReady())) {
+        this._compileRaf = window.requestAnimationFrame(check)
+        return
+      }
+      this.compiled = true
+      this.render(true)
+    }
+    check()
+  }
+
   /** Draw strictly on demand when dirty and visible. @param {boolean} [force] */
   render(force = false) {
     if (this.disposed || !this.mesh) return
     if (force) this.dirty = true
-    if (!this.dirty || !this.visible) return
+    if (!this.dirty || !this.visible || !this.compiled) return
 
     this.dirty = false
 
@@ -1326,6 +1399,8 @@ export class CubeWallGL {
 
   dispose() {
     this.disposed = true
+    window.cancelAnimationFrame(this._compileRaf)
+    this._compileRaf = 0
     window.cancelAnimationFrame(this._themeRaf)
     this._themeRaf = 0
     window.cancelAnimationFrame(this._swayRaf)

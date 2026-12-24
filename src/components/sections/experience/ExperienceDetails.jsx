@@ -1,17 +1,24 @@
 import { forwardRef, memo, useState } from 'react'
 import { useReducedMotion } from 'framer-motion'
+import { WARMUP_OPACITY } from './experienceConfig'
 
 /**
  * Experience Details Panel - Pre-mounted glassmorphic drawer shell.
  * Driven purely by GPU-composited CSS keyframes for zero first-click stutter.
  *
+ * `isWarmingPanel` draws the closed panel near-transparent, adding one part per `warmupStep`, because
+ * a hidden panel is never rasterized and would compile its shaders on the first click. It stays
+ * inert and plays no animation.
+ *
  * @param {{
  *   exp: import('@/data/experience').ExperienceItem,
  *   position: 'left' | 'right',
- *   isOpen: boolean
+ *   isOpen: boolean,
+ *   isWarmingPanel?: boolean,
+ *   warmupStep?: number
  * }} props
  */
-const ExperienceDetails = memo(forwardRef(function ExperienceDetails({ exp, position, isOpen }, ref) {
+const ExperienceDetails = memo(forwardRef(function ExperienceDetails({ exp, position, isOpen, isWarmingPanel = false, warmupStep = 0 }, ref) {
   const prefersReducedMotion = Boolean(useReducedMotion())
   const [prevIsOpen, setPrevIsOpen] = useState(isOpen)
   const [animState, setAnimState] = useState(isOpen ? 'entering' : 'idle')
@@ -43,6 +50,11 @@ const ExperienceDetails = memo(forwardRef(function ExperienceDetails({ exp, posi
       : animState === 'exiting'
         ? 'exp-details-exit'
         : ''
+  const hiddenUntilStep = (step) => isWarmingPanel && warmupStep < step ? 'invisible' : ''
+  // The real entrance scales the panel while its content animates on separate GPU layers, which needs
+  // two more shaders. A layered content box and a fixed scale reproduce that without animating.
+  const isContentLayered = isWarmingPanel && warmupStep >= 3
+  const isEntranceScaled = isWarmingPanel && warmupStep >= 5
   const staggerClass = !prefersReducedMotion && animState === 'entering' ? 'exp-details-stagger' : ''
 
   return (
@@ -50,6 +62,7 @@ const ExperienceDetails = memo(forwardRef(function ExperienceDetails({ exp, posi
       onAnimationEnd={handleAnimationEnd}
       aria-hidden={!isOpen}
       inert={!isOpen}
+      data-experience-warmup={isWarmingPanel ? 'panel' : undefined}
       className={`absolute top-[0%] md:top-[1%] lg:top-[2%] w-full max-w-[390px] md:max-w-[420px] lg:max-w-[440px] ${animClass} ${
         isOpen ? 'pointer-events-auto' : 'pointer-events-none'
       }`}
@@ -58,9 +71,12 @@ const ExperienceDetails = memo(forwardRef(function ExperienceDetails({ exp, posi
         right: position === 'right' ? '0%' : 'auto',
         zIndex: 60,
         contain: 'layout style',
-        visibility: shouldShow ? 'visible' : 'hidden',
-        opacity: prefersReducedMotion ? (isOpen ? 1 : 0) : (animState === 'idle' ? 0 : undefined),
-        willChange: !prefersReducedMotion && animState !== 'idle' ? 'transform, opacity' : 'auto',
+        visibility: shouldShow || isWarmingPanel ? 'visible' : 'hidden',
+        opacity: isWarmingPanel
+          ? WARMUP_OPACITY
+          : prefersReducedMotion ? (isOpen ? 1 : 0) : (animState === 'idle' ? 0 : undefined),
+        transform: isEntranceScaled ? 'scale(0.98)' : undefined,
+        willChange: !prefersReducedMotion && (animState !== 'idle' || isWarmingPanel) ? 'transform, opacity' : 'auto',
         '--slide-enter-x': position === 'right' ? '30px' : '-30px',
         '--slide-exit-x': position === 'right' ? '15px' : '-15px',
       }}
@@ -77,13 +93,13 @@ const ExperienceDetails = memo(forwardRef(function ExperienceDetails({ exp, posi
       >
         {/* Top edge highlight */}
         <div
-          className="absolute top-0 inset-x-0 h-px bg-gradient-to-r from-transparent via-accent to-transparent opacity-35 pointer-events-none"
+          className={`absolute top-0 inset-x-0 h-px bg-gradient-to-r from-transparent via-accent to-transparent opacity-35 pointer-events-none ${hiddenUntilStep(2)}`}
           aria-hidden="true"
         />
 
         {/* Ambient background lighting */}
         <div
-          className="absolute inset-0 pointer-events-none"
+          className={`absolute inset-0 pointer-events-none ${hiddenUntilStep(4)}`}
           style={{
             background: `
               radial-gradient(ellipse 90% 60% at 0% 0%, color-mix(in srgb, var(--accent) 15%, transparent) 0%, transparent 60%),
@@ -93,7 +109,10 @@ const ExperienceDetails = memo(forwardRef(function ExperienceDetails({ exp, posi
         />
 
         {/* Content Container */}
-        <div className="relative p-6 sm:p-7 space-y-5">
+        <div
+          className="relative p-6 sm:p-7 space-y-5"
+          style={isContentLayered ? { willChange: 'transform' } : undefined}
+        >
           {/* Header Section */}
           <div
             className={`space-y-2 ${staggerClass}`}
@@ -202,7 +221,7 @@ const ExperienceDetails = memo(forwardRef(function ExperienceDetails({ exp, posi
 
         {/* Bottom edge glow */}
         <div
-          className="absolute bottom-0 inset-x-0 h-px bg-gradient-to-r from-transparent via-accent to-transparent opacity-40"
+          className={`absolute bottom-0 inset-x-0 h-px bg-gradient-to-r from-transparent via-accent to-transparent opacity-40 ${hiddenUntilStep(3)}`}
           aria-hidden="true"
         />
       </div>
