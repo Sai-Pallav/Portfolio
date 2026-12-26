@@ -10,10 +10,22 @@
   --contact-equator-y: 524px;
   --contact-wash-opacity: 1;
   --contact-grain-opacity: 0.032;
+  /* One hue lights the whole stage. The halo and the dark disc follow the drawn globe's radius. */
+  --contact-stage-accent: var(--accent);
+  --contact-globe-radius: 51px;
+  --contact-haze-height: 14%;
+  /* Tall narrow screens stack three clouds instead of stretching one */
+  --contact-side-width: 90%;
+  --contact-cloud-size: 100% 33.4%;
 }
 
 #contact .contact-hero h2 {
   margin-bottom: 1.25rem;
+}
+
+/* A tighter glow than the utility's, so the air around the headline stays dark */
+#contact .contact-hero h2 > span {
+  filter: drop-shadow(0 0 16px color-mix(in srgb, var(--accent-dim) 55%, transparent));
 }
 
 #contact .contact-hero p {
@@ -72,11 +84,14 @@
   }
 }
 
+/* Cards catch the floor light. Each one sets where the light enters and how much reaches it. */
 #contact .contact-mini-card {
-  background: color-mix(in srgb, var(--bg-surface) 80%, transparent);
+  --card-light-x: 50%;
+  --card-light: 0.7;
+  background: color-mix(in srgb, var(--bg-surface) 58%, transparent);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  border: 1px solid color-mix(in srgb, var(--text-primary) 9%, transparent);
+  border: 1px solid color-mix(in srgb, var(--text-primary) 7%, transparent);
   box-shadow:
     0 10px 28px -14px var(--shadow-color),
     inset 0 1px 0 color-mix(in srgb, var(--text-primary) 7%, transparent);
@@ -86,12 +101,135 @@
     background-color 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+#contact .contact-mini-card::before,
+#contact .contact-mini-card::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: var(--card-light);
+  transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Light falling onto the surface */
+#contact .contact-mini-card::before {
+  inset: 0;
+  background: radial-gradient(ellipse 90% 120% at var(--card-light-x) 0%,
+      color-mix(in srgb, var(--contact-stage-accent) 12%, transparent) 0%,
+      color-mix(in srgb, var(--contact-stage-accent) 4%, transparent) 42%,
+      transparent 78%);
+}
+
+/* Lit edge: only the 1px rim is painted */
+#contact .contact-mini-card::after {
+  inset: -1px;
+  padding: 1px;
+  background: radial-gradient(ellipse 75% 110% at var(--card-light-x) 0%,
+      color-mix(in srgb, color-mix(in srgb, var(--contact-stage-accent) 62%, var(--text-primary)) 48%, transparent) 0%,
+      color-mix(in srgb, var(--contact-stage-accent) 20%, transparent) 48%,
+      transparent 85%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+
+@media (min-width: 40rem) {
+  #contact .contact-mini-card:nth-child(odd) {
+    --card-light-x: 85%;
+  }
+
+  #contact .contact-mini-card:nth-child(even) {
+    --card-light-x: 15%;
+  }
+}
+
+/* One row: the middle pair sits in the light, the outer pair only catches its edge */
+@media (min-width: 64rem) {
+  #contact .contact-mini-card:is(:nth-child(2), :nth-child(3)) {
+    --card-light: 1;
+  }
+
+  #contact .contact-mini-card:nth-child(2) {
+    --card-light-x: 72%;
+  }
+
+  #contact .contact-mini-card:nth-child(3) {
+    --card-light-x: 28%;
+  }
+
+  #contact .contact-mini-card:is(:first-child, :last-child) {
+    --card-light: 0.55;
+  }
+
+  #contact .contact-mini-card:first-child {
+    --card-light-x: 100%;
+  }
+
+  #contact .contact-mini-card:last-child {
+    --card-light-x: 0%;
+  }
+}
+
+/* An outline, because the lighting shadows replace the utility focus ring */
+#contact :is(.contact-cta-btn, .contact-mini-card, .contact-glass-tile):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Tinted glass without backdrop-filter: the orbit masks would cut it off from the globe behind.
+   The globe lights each tile. The icon coordinator moves the light to the side that faces it. */
+#contact .contact-glass-tile {
+  --tile-light-x: 50%;
+  --tile-light-y: 100%;
+  --glass-tint: color-mix(in srgb, var(--contact-stage-accent) 10%, var(--bg-surface));
+  position: relative;
+  background:
+    radial-gradient(circle 34px at var(--tile-light-x) var(--tile-light-y),
+      color-mix(in srgb, var(--contact-stage-accent) 26%, transparent),
+      color-mix(in srgb, var(--contact-stage-accent) 9%, transparent) 52%,
+      transparent),
+    color-mix(in srgb, var(--glass-tint) 82%, transparent);
+  border: 1px solid color-mix(in srgb, var(--text-primary) 9%, transparent);
+  box-shadow: 0 4px 14px -4px var(--shadow-color);
+  transition: color 300ms, background-color 300ms, border-color 300ms, box-shadow 300ms;
+}
+
+/* Lit edge: only the 1px rim is painted, brightest where it faces the globe */
+#contact .contact-glass-tile::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  padding: 1px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(circle 38px at var(--tile-light-x) var(--tile-light-y),
+      color-mix(in srgb, color-mix(in srgb, var(--contact-stage-accent) 58%, var(--text-primary)) 62%, transparent),
+      color-mix(in srgb, var(--contact-stage-accent) 30%, transparent) 55%,
+      transparent);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+
+#contact .contact-glass-tile:is(:hover, :focus-visible) {
+  background-color: color-mix(in srgb, var(--glass-tint) 94%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+  box-shadow:
+    0 4px 16px -4px var(--shadow-color),
+    0 0 14px var(--accent-glow);
+}
+
 @media (hover: hover) {
+
+  #contact .contact-mini-card:is(:hover, :focus-visible) {
+    --card-light: 1;
+  }
 
   #contact .contact-mini-card:hover,
   #contact .contact-mini-card:focus-visible {
     transform: translateY(-2px);
-    background: color-mix(in srgb, var(--bg-surface) 88%, var(--text-primary) 3%);
+    background: color-mix(in srgb, color-mix(in srgb, var(--bg-surface) 90%, var(--contact-stage-accent)) 72%, transparent);
     border-color: color-mix(in srgb, var(--accent) 28%, color-mix(in srgb, var(--text-primary) 8%, transparent));
   }
 
@@ -141,27 +279,34 @@
   }
 }
 
-/* Per-theme perceptual luminance calibration (~0.75x–0.82x scale on bright hues vs violet/obsidian) */
+/* Each scale gives its theme the same measured rise in luminance over the page as obsidian */
 :root[data-theme="obsidian"] #contact,
-:root[data-theme="professional"] #contact,
-:root[data-theme="midnight-violet"] #contact {
+:root[data-theme="professional"] #contact {
   --contact-wash-opacity: 1;
 }
 
+:root[data-theme="midnight-violet"] #contact {
+  --contact-wash-opacity: 0.63;
+}
+
 :root[data-theme="graphite"] #contact {
-  --contact-wash-opacity: 0.94;
+  --contact-wash-opacity: 0.81;
+  /* Neutral grey light looks brown on this navy page */
+  --contact-stage-accent: #64789f;
 }
 
 :root[data-theme="nordic-frost"] #contact {
-  --contact-wash-opacity: 0.82;
+  --contact-wash-opacity: 0.77;
 }
 
 :root[data-theme="emerald-noir"] #contact {
-  --contact-wash-opacity: 0.78;
+  --contact-wash-opacity: 0.66;
 }
 
 :root[data-theme="electric-blue"] #contact {
-  --contact-wash-opacity: 0.75;
+  --contact-wash-opacity: 0.92;
+  /* Cyan light turns this navy section teal, so the stage stays navy here */
+  --contact-stage-accent: #2a72c4;
 }
 
 #contact .contact-atmosphere {
@@ -173,13 +318,14 @@
   user-select: none;
 }
 
-#contact :is(.contact-foundation, .contact-wash, .contact-vignette, .contact-globe-shadow) {
+#contact :is(.contact-foundation, .contact-wash, .contact-haze, .contact-vignette, .contact-globe-shadow) {
   position: absolute;
   inset: 0;
 }
 
+/* The grain blends with this color. Left empty, the grain paints a flat grey veil instead. */
 #contact .contact-foundation {
-  background: none;
+  background: var(--bg);
 }
 
 /* Static tiled SVG feTurbulence anti-banding film grain across foundation, wash, and vignette */
@@ -195,55 +341,206 @@
   mix-blend-mode: soft-light;
 }
 
-/* Multi-stop volumetric light washes (equatorial stage + upper-right diagonal key drift) */
+/* Darkness is the base: light gathers at the globe and falls away before the text, corners and
+   lower sides. A faint upper-right key and a matching left fill keep the headline's air from going flat.
+   The mask lets the light in gradually, so it is never cut at the Experience boundary. */
 #contact .contact-wash {
   z-index: 1;
   opacity: var(--contact-wash-opacity, 1);
   transition: opacity 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 240px);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 240px);
   background:
-    /* Equatorial Horizon Stage — cohesive luminous stage behind globe & convergence tips, 0% before side pockets */
-    radial-gradient(ellipse 20% 9.5% at 50% var(--contact-equator-y, 524px),
-      color-mix(in srgb, var(--accent-secondary) 8.2%, transparent) 0%,
-      color-mix(in srgb, var(--accent-secondary) 5.8%, transparent) 18%,
-      color-mix(in srgb, var(--accent) 3.4%, transparent) 38%,
-      color-mix(in srgb, var(--accent) 1.4%, transparent) 56%,
-      color-mix(in srgb, var(--accent) 0.35%, transparent) 72%,
-      transparent 86%),
-    radial-gradient(ellipse 38% 13% at 50% var(--contact-equator-y, 524px),
-      color-mix(in srgb, var(--accent) 12.8%, transparent) 0%,
-      color-mix(in srgb, var(--accent) 10.6%, transparent) 15%,
-      color-mix(in srgb, var(--accent-secondary) 7.4%, transparent) 30%,
-      color-mix(in srgb, var(--accent) 4.2%, transparent) 44%,
-      color-mix(in srgb, var(--accent) 1.7%, transparent) 58%,
-      color-mix(in srgb, var(--accent) 0.45%, transparent) 70%,
-      transparent 80%),
-    /* Diagonal Upper-Right Key Drift — calm upper sky depth drifting from "into Reality" toward the central globe */
-    radial-gradient(ellipse 36% 25% at 75% 19%,
-      color-mix(in srgb, var(--accent-secondary) 10%, transparent) 0%,
-      color-mix(in srgb, var(--accent-secondary) 7.8%, transparent) 16%,
-      color-mix(in srgb, var(--accent) 5.2%, transparent) 32%,
-      color-mix(in srgb, var(--accent) 2.7%, transparent) 48%,
-      color-mix(in srgb, var(--accent) 1.0%, transparent) 64%,
-      color-mix(in srgb, var(--accent) 0.25%, transparent) 78%,
-      transparent 90%),
-    radial-gradient(ellipse 30% 24% at 61% 33%,
-      color-mix(in srgb, var(--accent) 4.6%, transparent) 0%,
-      color-mix(in srgb, var(--accent) 3.1%, transparent) 18%,
-      color-mix(in srgb, var(--accent-secondary) 1.7%, transparent) 38%,
-      color-mix(in srgb, var(--accent) 0.7%, transparent) 56%,
-      color-mix(in srgb, var(--accent) 0.15%, transparent) 74%,
-      transparent 88%);
+    /* Globe glow */
+    radial-gradient(circle calc(var(--contact-globe-radius) * 2.4) at 50% var(--contact-equator-y, 524px),
+      color-mix(in srgb, var(--contact-stage-accent) 16.5%, transparent) 0%,
+      color-mix(in srgb, var(--contact-stage-accent) 14.19%, transparent) 18%,
+      color-mix(in srgb, var(--contact-stage-accent) 9.9%, transparent) 36%,
+      color-mix(in srgb, var(--contact-stage-accent) 5.45%, transparent) 54%,
+      color-mix(in srgb, var(--contact-stage-accent) 2.15%, transparent) 72%,
+      color-mix(in srgb, var(--contact-stage-accent) 0.49%, transparent) 88%,
+      transparent 100%),
+    /* Upper-right key light */
+    radial-gradient(ellipse 46% 32% at 80% 16%,
+      color-mix(in srgb, var(--contact-stage-accent) 2.6%, transparent) 0%,
+      color-mix(in srgb, var(--contact-stage-accent) 2.24%, transparent) 18%,
+      color-mix(in srgb, var(--contact-stage-accent) 1.56%, transparent) 36%,
+      color-mix(in srgb, var(--contact-stage-accent) 0.86%, transparent) 54%,
+      color-mix(in srgb, var(--contact-stage-accent) 0.34%, transparent) 72%,
+      color-mix(in srgb, var(--contact-stage-accent) 0.08%, transparent) 88%,
+      transparent 100%),
+    /* Upper-left fill light */
+    radial-gradient(ellipse 46% 32% at 20% 16%,
+      color-mix(in srgb, var(--contact-stage-accent) 2.4%, transparent) 0%,
+      color-mix(in srgb, var(--contact-stage-accent) 2.06%, transparent) 18%,
+      color-mix(in srgb, var(--contact-stage-accent) 1.44%, transparent) 36%,
+      color-mix(in srgb, var(--contact-stage-accent) 0.79%, transparent) 54%,
+      color-mix(in srgb, var(--contact-stage-accent) 0.31%, transparent) 72%,
+      color-mix(in srgb, var(--contact-stage-accent) 0.07%, transparent) 88%,
+      transparent 100%);
 }
 
+/* Horizon haze: the air that joins the globe to both ribbons. Wider than the section, so drift never shows an edge. */
+#contact .contact-haze {
+  z-index: 2;
+  inset: 0 -6%;
+  opacity: var(--contact-wash-opacity, 1);
+  background:
+    radial-gradient(ellipse 50% var(--contact-haze-height) at 50% var(--contact-equator-y, 524px),
+      color-mix(in srgb, var(--contact-stage-accent) 5.6%, transparent) 0%,
+      color-mix(in srgb, var(--contact-stage-accent) 4.82%, transparent) 18%,
+      color-mix(in srgb, var(--contact-stage-accent) 3.36%, transparent) 36%,
+      color-mix(in srgb, var(--contact-stage-accent) 1.85%, transparent) 54%,
+      color-mix(in srgb, var(--contact-stage-accent) 0.73%, transparent) 72%,
+      color-mix(in srgb, var(--contact-stage-accent) 0.17%, transparent) 88%,
+      transparent 100%);
+}
+
+/* Falls to the page color rather than black, so the corners keep each theme's tint */
 #contact .contact-vignette {
   z-index: 3;
-  background: radial-gradient(ellipse 110% 94% at 50% 42%,
-      transparent 50%,
-      rgba(0, 0, 0, 0.10) 64%,
-      rgba(0, 0, 0, 0.26) 76%,
-      rgba(0, 0, 0, 0.54) 87%,
-      rgba(0, 0, 0, 0.78) 94%,
-      rgba(0, 0, 0, 0.90) 100%);
+  background: radial-gradient(ellipse 120% 105% at 50% 45%,
+      transparent 34%,
+      color-mix(in srgb, var(--bg) 30%, transparent) 54%,
+      color-mix(in srgb, var(--bg) 64%, transparent) 74%,
+      color-mix(in srgb, var(--bg) 90%, transparent) 100%);
+}
+
+/* Side air: one cloud layer per side, so each can drift at its own pace. It stays under the
+   vignette, which keeps the outer edges dark. */
+#contact .contact-side-air {
+  position: absolute;
+  z-index: 2;
+  inset: 0 auto 0 -8%;
+  width: var(--contact-side-width);
+  opacity: var(--contact-wash-opacity, 1);
+}
+
+/* Cloud texture. The image is only a mask, so the theme colors it, and its edges already fade out. */
+#contact .contact-side-air::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--contact-stage-accent) 2%, transparent);
+  -webkit-mask: url('./cloud.webp') top / var(--contact-cloud-size) repeat-y;
+  mask: url('./cloud.webp') top / var(--contact-cloud-size) repeat-y;
+}
+
+#contact .contact-side-air-right {
+  inset: 0 -8% 0 auto;
+}
+
+/* Mirrored so both sides carry equal density. Their separate drifts keep them from reading as copies. */
+#contact .contact-side-air-right::before {
+  transform: scaleX(-1);
+}
+
+/* Front mist: a thin veil over the ribbon tips, behind the globe. Too busy for narrow screens. */
+#contact .contact-mist {
+  display: none;
+}
+
+#contact .contact-mist::before,
+#contact .contact-mist::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  opacity: var(--contact-wash-opacity, 1);
+}
+
+#contact .contact-mist::before {
+  background:
+    radial-gradient(ellipse 15% 34% at 34% 50%,
+      color-mix(in srgb, var(--contact-stage-accent) 2.4%, transparent) 0%,
+      color-mix(in srgb, var(--contact-stage-accent) 2.06%, transparent) 18%,
+      color-mix(in srgb, var(--contact-stage-accent) 1.44%, transparent) 36%,
+      color-mix(in srgb, var(--contact-stage-accent) 0.79%, transparent) 54%,
+      color-mix(in srgb, var(--contact-stage-accent) 0.31%, transparent) 72%,
+      color-mix(in srgb, var(--contact-stage-accent) 0.07%, transparent) 88%,
+      transparent 100%);
+}
+
+#contact .contact-mist::after {
+  background:
+    radial-gradient(ellipse 15% 34% at 66% 50%,
+      color-mix(in srgb, var(--contact-stage-accent) 2.4%, transparent) 0%,
+      color-mix(in srgb, var(--contact-stage-accent) 2.06%, transparent) 18%,
+      color-mix(in srgb, var(--contact-stage-accent) 1.44%, transparent) 36%,
+      color-mix(in srgb, var(--contact-stage-accent) 0.79%, transparent) 54%,
+      color-mix(in srgb, var(--contact-stage-accent) 0.31%, transparent) 72%,
+      color-mix(in srgb, var(--contact-stage-accent) 0.07%, transparent) 88%,
+      transparent 100%);
+}
+
+@media (min-width: 48rem) {
+  #contact .contact-mist {
+    display: block;
+  }
+}
+
+/* Unrelated periods keep the left and right from ever moving in step */
+@media (prefers-reduced-motion: no-preference) {
+  #contact .contact-haze {
+    animation: contact-air-drift 26s ease-in-out infinite alternate;
+  }
+
+  #contact .contact-side-air {
+    animation: contact-air-drift-left 23s ease-in-out infinite alternate;
+  }
+
+  #contact .contact-side-air-right {
+    animation: contact-air-drift-right 31s ease-in-out infinite alternate;
+  }
+
+  #contact .contact-mist::before {
+    animation: contact-air-drift 21s ease-in-out infinite alternate-reverse;
+  }
+
+  #contact .contact-mist::after {
+    animation: contact-air-drift 29s ease-in-out infinite alternate;
+  }
+
+  #contact[data-inview="false"] :is(.contact-haze, .contact-side-air),
+  #contact[data-inview="false"] .contact-mist::before,
+  #contact[data-inview="false"] .contact-mist::after {
+    animation-play-state: paused;
+  }
+}
+
+@keyframes contact-air-drift-left {
+  from {
+    opacity: calc(var(--contact-wash-opacity, 1) * 0.84);
+    transform: translate3d(-3%, 0.8%, 0);
+  }
+
+  to {
+    opacity: var(--contact-wash-opacity, 1);
+    transform: translate3d(4%, -0.8%, 0);
+  }
+}
+
+@keyframes contact-air-drift-right {
+  from {
+    opacity: var(--contact-wash-opacity, 1);
+    transform: translate3d(3%, 1%, 0);
+  }
+
+  to {
+    opacity: calc(var(--contact-wash-opacity, 1) * 0.84);
+    transform: translate3d(-4%, -1%, 0);
+  }
+}
+
+@keyframes contact-air-drift {
+  from {
+    opacity: calc(var(--contact-wash-opacity, 1) * 0.82);
+    transform: translate3d(-1.5%, 0, 0);
+  }
+
+  to {
+    opacity: var(--contact-wash-opacity, 1);
+    transform: translate3d(1.5%, 0, 0);
+  }
 }
 
 #contact .contact-scene {
@@ -255,14 +552,32 @@
   mask-image: linear-gradient(to bottom, transparent 0, #000 90px, #000 60%, transparent 100%);
 }
 
+/* The ribbons come out of the dark at the screen edges and brighten toward the globe */
+@media (min-width: 48rem) {
+  #contact .contact-wire-layer {
+    -webkit-mask-image:
+      linear-gradient(to bottom, transparent 0, #000 90px, #000 60%, transparent 100%),
+      linear-gradient(to right, rgb(0 0 0 / 0.45) 0, #000 18%, #000 82%, rgb(0 0 0 / 0.45) 100%);
+    -webkit-mask-composite: source-in;
+    mask-image:
+      linear-gradient(to bottom, transparent 0, #000 90px, #000 60%, transparent 100%),
+      linear-gradient(to right, rgb(0 0 0 / 0.45) 0, #000 18%, #000 82%, rgb(0 0 0 / 0.45) 100%);
+    mask-composite: intersect;
+  }
+}
+
+/* Floor light: carries the globe's glow down to the call to action and the cards */
 #contact .contact-lower-vignette {
+  opacity: var(--contact-wash-opacity, 1);
   background:
-    radial-gradient(ellipse 52% 40% at 50% 60%,
-      color-mix(in srgb, var(--accent-secondary) 3.8%, transparent) 0%,
-      color-mix(in srgb, var(--accent-secondary) 2.2%, transparent) 38%,
-      color-mix(in srgb, var(--accent-secondary) 0.8%, transparent) 64%,
-      transparent 85%),
-    radial-gradient(ellipse 60% 50% at 50% 60%, rgba(0, 0, 0, 0.28), transparent 70%);
+    radial-gradient(ellipse 40% 46% at 50% 50%,
+      color-mix(in srgb, var(--contact-stage-accent) 3.8%, transparent) 0%,
+      color-mix(in srgb, var(--contact-stage-accent) 3.27%, transparent) 18%,
+      color-mix(in srgb, var(--contact-stage-accent) 2.28%, transparent) 36%,
+      color-mix(in srgb, var(--contact-stage-accent) 1.25%, transparent) 54%,
+      color-mix(in srgb, var(--contact-stage-accent) 0.49%, transparent) 72%,
+      color-mix(in srgb, var(--contact-stage-accent) 0.11%, transparent) 88%,
+      transparent 100%);
 }
 
 #contact .contact-bottom-fade {
@@ -284,6 +599,12 @@
   width: 300px;
   height: 300px;
   pointer-events: none;
+}
+
+/* Fades the globe out under the navbar. A mask also hides everything outside its box, so when the
+   static icons sit above the globe, only the drawn parts are masked. */
+#contact-globe-inner:not(:has(.contact-actions-static)),
+#contact-globe-inner:has(.contact-actions-static) :is([data-globe-backdrop], canvas) {
   -webkit-mask-image: linear-gradient(to bottom,
       transparent var(--contact-globe-fade-start, -1px),
       #000 var(--contact-globe-fade-end, 0px));
@@ -293,6 +614,13 @@
 }
 
 @media (min-width: 48rem) {
+  #contact {
+    --contact-globe-radius: 91px;
+    --contact-haze-height: 20%;
+    --contact-side-width: 58%;
+    --contact-cloud-size: 100% 100%;
+  }
+
   #contact-globe-inner {
     width: 380px;
     height: 380px;
@@ -300,6 +628,10 @@
 }
 
 @media (min-width: 64rem) {
+  #contact {
+    --contact-globe-radius: 101px;
+  }
+
   #contact-globe-inner {
     width: 460px;
     height: 460px;
@@ -307,19 +639,10 @@
 }
 
 #contact .contact-globe-shadow {
-  background: radial-gradient(ellipse 28% 27% at 50% 50%, rgb(6 7 12 / 78%) 28%, rgb(6 7 12 / 34%) 72%, transparent);
-}
-
-#contact .contact-globe-glow {
-  position: absolute;
-  width: 60%;
-  height: 60%;
-  border-radius: 50%;
-  filter: blur(100px);
-  pointer-events: none;
-  z-index: -1;
-  background: radial-gradient(circle, var(--accent) 0%, transparent 70%);
-  opacity: 0.08;
+  background: radial-gradient(circle var(--contact-globe-radius) at 50% 50%,
+      color-mix(in srgb, var(--bg) 78%, transparent) 55%,
+      color-mix(in srgb, var(--bg) 60%, transparent) 82%,
+      transparent 100%);
 }
 
 /* The loading strip occupies the empty square without reserving a second row. */
@@ -332,6 +655,7 @@
 }
 
 #contact .contact-actions-pending .contact-action-strip {
+  grid-auto-flow: row;
   grid-template-columns: repeat(3, 44px);
   pointer-events: auto;
 }
@@ -358,13 +682,18 @@
 
 #contact .contact-action-strip {
   display: grid;
-  grid-template-columns: repeat(6, 44px);
+  grid-auto-flow: column;
+  grid-auto-columns: 44px;
   gap: 10px;
   padding: 12px;
+  background: color-mix(in srgb, var(--bg-surface) 58%, transparent);
+  border: 1px solid color-mix(in srgb, var(--text-primary) 7%, transparent);
+  box-shadow: 0 10px 28px -14px var(--shadow-color);
 }
 
 @media (max-width: 379px) {
   #contact .contact-action-strip {
+    grid-auto-flow: row;
     grid-template-columns: repeat(3, 44px);
   }
 
@@ -389,16 +718,6 @@
   #contact .contact-actions-static * {
     animation: none;
     transition: none;
-  }
-
-  #contact .footer-links-grid a,
-  #contact .footer-links-grid a * {
-    transition: none !important;
-  }
-
-  #contact .footer-link-card:hover,
-  #contact .footer-link-card:focus-visible {
-    transform: none !important;
   }
 }
 

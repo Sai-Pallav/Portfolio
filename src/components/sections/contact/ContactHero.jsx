@@ -55,7 +55,7 @@ export default memo(function ContactHero() {
 
         <motion.p
           {...paragraph}
-          className="text-[15px] md:text-[16px] leading-relaxed text-white/75 font-normal w-full text-left max-w-3xl"
+          className="text-[15px] md:text-[16px] leading-relaxed text-[color-mix(in_srgb,var(--text-primary)_75%,transparent)] font-normal w-full text-left max-w-3xl"
         >
           {DECORATIVE_TEXT}
         </motion.p>

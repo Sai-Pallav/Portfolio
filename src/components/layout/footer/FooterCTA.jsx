@@ -6,7 +6,7 @@ const FooterCTA = memo(function FooterCTA({ onStartConversation }) {
       <span className="text-[11px] font-mono font-medium uppercase tracking-[0.26em] pl-[0.26em] text-[color-mix(in_srgb,var(--text-muted)_70%,var(--text-primary))] mb-3 select-none">
         Still here?
       </span>
-      <h2 className="text-[1.625rem] sm:text-3xl md:text-[2.125rem] font-semibold font-heading text-[var(--text-heading)] tracking-[-0.02em] leading-[1.18] max-w-2xl mb-7 text-balance">
+      <h3 className="text-[1.625rem] sm:text-3xl md:text-[2.125rem] font-semibold font-heading text-[var(--text-heading)] tracking-[-0.02em] leading-[1.18] max-w-2xl mb-7 text-balance">
         <span className="sm:whitespace-nowrap">
           Let&apos;s build something{' '}
           <span className="contact-cta-accent bg-gradient-to-r from-[var(--accent)] via-[var(--accent-hover)] to-[var(--accent-secondary)] bg-clip-text">
@@ -15,11 +15,11 @@ const FooterCTA = memo(function FooterCTA({ onStartConversation }) {
         </span>
         <br />
         together.
-      </h2>
+      </h3>
       <button
         type="button"
         onClick={onStartConversation}
-        className="contact-cta-btn group relative inline-flex h-11 items-center gap-2 overflow-hidden rounded-full px-7 text-[13px] font-semibold tracking-[-0.01em] cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]"
+        className="contact-cta-btn group relative inline-flex h-11 items-center gap-2 overflow-hidden rounded-full px-7 text-[13px] font-semibold tracking-[-0.01em] cursor-pointer"
       >
         <span className="leading-none">Start a Conversation</span>
         <span

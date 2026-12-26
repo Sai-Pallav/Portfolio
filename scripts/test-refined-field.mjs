@@ -1,12 +1,16 @@
 import { generateRefinedNeuralField, getAlmondPocketBounds } from '../src/components/sections/contact/neuralWire/neuralPocketBounds.js'
 
+const readComponent = (attribute, component) =>
+  Float32Array.from({ length: attribute.count }, (_, i) => attribute.getComponent(i, component))
+
 for (const side of ['left', 'right']) {
   console.log(`\n=================== ${side.toUpperCase()} ===================`)
   const field = generateRefinedNeuralField(side)
   const pos = field.linesGeo.getAttribute('position').array
-  const alpha = field.linesGeo.getAttribute('aAlpha').array
-  const u = field.linesGeo.getAttribute('aU').array
   const relLines = field.linesGeo.getAttribute('aRelativeCoord')
+  // Packed attributes: aLineStyle.x is alpha, aRelativeCoord.x is u.
+  const alpha = readComponent(field.linesGeo.getAttribute('aLineStyle'), 0)
+  const u = readComponent(relLines, 0)
   const numEdges = pos.length / 6
 
   let maxRatio = 0
@@ -43,32 +47,34 @@ for (const side of ['left', 'right']) {
   console.log(`FG line alphas (target 0.28-0.38): count = ${fgAlphas.length}, min = ${Math.min(...fgAlphas).toFixed(3)}, max = ${Math.max(...fgAlphas).toFixed(3)}, avg = ${(fgAlphas.reduce((s,x)=>s+x,0)/fgAlphas.length).toFixed(3)}`)
 
   // Check Points
-  const ptPos = field.pointsGeo.getAttribute('position').array
-  const ptU = field.pointsGeo.getAttribute('aU').array
-  const ptLayer = field.pointsGeo.getAttribute('aLayer').array
-  const ptHighlight = field.pointsGeo.getAttribute('aIsHighlight').array
   const relPoints = field.pointsGeo.getAttribute('aRelativeCoord')
-  const numPts = ptPos.length / 3
+  // aPointStyle.z: 2 hub, 1 junction, 0 fine web, -1 loose mist, -2 signal sprite on top of a node.
+  const allTiers = readComponent(field.pointsGeo.getAttribute('aPointStyle'), 2)
+  const signalCount = allTiers.filter(tier => tier === -2).length
+  const numPts = allTiers.length - signalCount
+  const ptTier = allTiers.subarray(0, numPts)
+  const ptPos = field.pointsGeo.getAttribute('position').array.subarray(0, numPts * 3)
+  const ptU = readComponent(relPoints, 0).subarray(0, numPts)
 
-  let fgCount = 0, midCount = 0, bgCount = 0, hubCount = 0
+  let fineCount = 0, midCount = 0, mistCount = 0, hubCount = 0
   let minPtU = Infinity, maxPtU = -Infinity
   for (let i = 0; i < numPts; i++) {
-    const l = ptLayer[i]
-    if (l > 0.5) fgCount++
-    else if (l < -0.5) bgCount++
-    else midCount++
-    if (ptHighlight[i] > 0.5) hubCount++
+    const tier = ptTier[i]
+    if (tier === 2) hubCount++
+    else if (tier === 1) midCount++
+    else if (tier === 0) fineCount++
+    else mistCount++
     if (ptU[i] < minPtU) minPtU = ptU[i]
     if (ptU[i] > maxPtU) maxPtU = ptU[i]
   }
 
-  console.log(`Points: total = ${numPts}, FG = ${fgCount}, MID = ${midCount}, BG = ${bgCount}, Ice-white Hubs = ${hubCount}`)
+  console.log(`Points: total = ${numPts}, Hubs = ${hubCount}, Junctions = ${midCount}, Fine web = ${fineCount}, Mist = ${mistCount}, Signals = ${signalCount}`)
   console.log(`Points span: u in [${minPtU.toFixed(3)}, ${maxPtU.toFixed(3)}]`)
 
   // Check Haze
   const hazePos = field.hazeGeo.getAttribute('position').array
   const relHaze = field.hazeGeo.getAttribute('aRelativeCoord')
-  const hazeAlpha = field.hazeGeo.getAttribute('alpha').array
+  const hazeAlpha = readComponent(field.hazeGeo.getAttribute('aHazeStyle'), 1)
   const numHaze = hazePos.length / 3
   let maxHazeRNorm = 0
   let maxHazeWDepth = -Infinity

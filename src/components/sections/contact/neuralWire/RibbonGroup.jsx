@@ -10,11 +10,11 @@ import { NetworkParticles } from './NetworkParticles'
  * A single ribbon group with responsive layout, transform & positioning.
  */
 export const RibbonGroup = memo(function RibbonGroup({ ribbon, viewportWidth, canvasWidth, baseThemeConfig }) {
-  const wireData = useSideWireData(ribbon.side, ribbon)
   const layout = useMemo(
     () => calculateRibbonLayout(viewportWidth, canvasWidth, ribbon),
     [viewportWidth, canvasWidth, ribbon]
   )
+  const wireData = useSideWireData(ribbon.side, { ...ribbon, visibleReach: layout.visibleReach })
   const themeConfig = useMemo(() => ({
     ...baseThemeConfig,
     glowIntensity: (baseThemeConfig.glowIntensity ?? 0.72) * (ribbon.glowIntensity ?? 1.0),

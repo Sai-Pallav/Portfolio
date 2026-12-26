@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "skills": {
+    "ghost-hunt": {
+      "source": "kalyan-dasari/ghost-feature-hunter",
+      "sourceType": "github",
+      "skillPath": "skills/ghost-hunt/SKILL.md",
+      "computedHash": "55eb312840a061b94d41d1f0791107095d8df096c0d493edae08b1b2405d8938"
+    }
+  }
+}

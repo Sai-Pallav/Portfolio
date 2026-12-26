@@ -5,8 +5,6 @@ import { CONTACT_ACTIONS } from '../contactActions.js'
 import { LERP, MOTION, PROJECTION, SCENE_CONFIG, lerpFI } from './globeConfig'
 import { compareIconsByDepth } from './iconRegistry'
 
-const REAR_OPACITY = PROJECTION.rearOpacity.toFixed(2)
-
 // Match toFixed(1) even when multiplication rounds a radius onto a half-step.
 function radiusTenths(radius) {
   const scaled = radius * 10
@@ -168,7 +166,12 @@ function projectIcons(state, delta, iconRegistry, scale, palette, lastColorVersi
     const container = entry.containerRef.current
     if (container) {
       const masked = !hovered && entry.isCrossingLimb
-      const targetOpacity = !hovered && entry.isDeeplyBehind ? REAR_OPACITY : '1.00'
+      // Icons sink into the dark as they travel away, then the globe hides them further.
+      const near = THREE.MathUtils.smoothstep(entry.normalizedDepth, PROJECTION.farDepth, PROJECTION.nearDepth)
+      const air = PROJECTION.farOpacity + (1 - PROJECTION.farOpacity) * near
+      const visibility = air + (1 - air) * entry.hoverGlowFactor
+      const occlusion = !hovered && entry.isDeeplyBehind ? PROJECTION.rearOpacity : 1
+      const targetOpacity = (Math.round(visibility * PROJECTION.opacitySteps) / PROJECTION.opacitySteps * occlusion).toFixed(3)
       if (masked) {
         const zFrontLimb = PROJECTION.frontLimb
         const zBackLimb = PROJECTION.backLimb
@@ -222,6 +225,19 @@ function projectIcons(state, delta, iconRegistry, scale, palette, lastColorVersi
       if (entry.lastScale !== qScale) {
         htmlEl.style.transform = `scale(${qScale.toFixed(3)})`
         entry.lastScale = qScale
+      }
+
+      // Light the side facing the globe. In front of it, the light sits behind the tile.
+      const reach = Math.max(entry.dScreen, rCoreScreen)
+      const lightX = Math.round((0.5 + 0.5 * (globeScreenX - entry.screenX) / reach) * PROJECTION.lightSteps)
+      const lightY = Math.round((0.5 + 0.5 * (globeScreenY - entry.screenY) / reach) * PROJECTION.lightSteps)
+      if (entry.lastLightX !== lightX) {
+        htmlEl.style.setProperty('--tile-light-x', `${lightX * 100 / PROJECTION.lightSteps}%`)
+        entry.lastLightX = lightX
+      }
+      if (entry.lastLightY !== lightY) {
+        htmlEl.style.setProperty('--tile-light-y', `${lightY * 100 / PROJECTION.lightSteps}%`)
+        entry.lastLightY = lightY
       }
     }
 

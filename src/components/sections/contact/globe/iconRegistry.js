@@ -79,6 +79,8 @@ function getOrCreateIconEntry(registry, iconData) {
       lastOpacity: null,
       lastGlowOpacity: null,
       lastZIndex: null,
+      lastLightX: null,
+      lastLightY: null,
       lastMaskActive: false,
       lastMaskInner: null,
       lastMaskOuter: null,

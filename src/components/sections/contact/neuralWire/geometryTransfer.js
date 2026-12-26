@@ -53,6 +53,52 @@ export class GeometryBuffers {
   }
 }
 
+/**
+ * Drop the points, or the line segments, that lie wholly beyond `reach` along the wing.
+ * Everything kept is copied unchanged, so the visible part looks exactly the same.
+ * @param {(vertex: number) => number} uAt position of a vertex along the wing
+ */
+export function trimToReach(math, geometry, reach, uAt, isLines) {
+  if (!geometry || reach === undefined) return geometry
+  const { attributes, index } = geometry
+  const count = attributes.position.count
+  const source = index?.array
+  const slots = new Int32Array(count).fill(-1)
+  const kept = []
+  const keep = vertex => {
+    if (slots[vertex] < 0) slots[vertex] = kept.push(vertex) - 1
+    return slots[vertex]
+  }
+  const indices = []
+  const step = isLines ? 2 : 1
+  for (let i = 0; i < (source?.length ?? count); i += step) {
+    const a = source ? source[i] : i
+    const b = isLines ? (source ? source[i + 1] : i + 1) : a
+    if (Math.min(uAt(a), uAt(b)) > reach) continue
+    indices.push(keep(a))
+    if (isLines) indices.push(keep(b))
+  }
+  if (kept.length === count) return geometry
+  if (kept.length === 0) return null
+
+  const trimmed = new GeometryBuffers(math)
+  trimmed.userData = geometry.userData
+  for (const [name, { array, itemSize, normalized }] of Object.entries(attributes)) {
+    const values = new array.constructor(kept.length * itemSize)
+    for (let i = 0; i < kept.length; i++) {
+      for (let j = 0; j < itemSize; j++) values[i * itemSize + j] = array[kept[i] * itemSize + j]
+    }
+    trimmed.setAttribute(name, new math.BufferAttribute(values, itemSize, normalized))
+  }
+  if (source) {
+    const IndexArray = kept.length > 65535 ? Uint32Array : Uint16Array
+    trimmed.setIndex(new math.BufferAttribute(new IndexArray(indices), 1))
+  }
+  if (geometry.boundingBox) trimmed.computeBoundingBox()
+  if (geometry.boundingSphere) trimmed.computeBoundingSphere()
+  return trimmed
+}
+
 function describeAttribute({ array, itemSize, normalized, count }) {
   return { array, itemSize, normalized, count }
 }

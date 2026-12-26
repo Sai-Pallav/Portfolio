@@ -15,10 +15,13 @@ import {
   MIN_NEURAL_LAYOUT_SCALE,
 } from '../src/components/sections/contact/neuralWire/neuralPocketBounds.js'
 import { calculateRibbonLayout } from '../src/components/sections/contact/neuralWire/ribbonLayout.js'
+import { generateSideWireBuffers } from '../src/components/sections/contact/neuralWire/generateWireGeometry.js'
+import { getGeometryMath } from '../src/components/sections/contact/neuralWire/geometryTransfer.js'
+import { generateMergedNeuralFieldBuffers, getNeuralGeometryKey } from '../src/components/sections/contact/neuralWire/neuralFieldGeometry.js'
 
 const layoutConfig = {
   breadthMultiplier: 1.7,
-  depthMultiplier: 0.3,
+  depthMultiplier: 0.6,
   innerExtension: 0.8,
   outerExtension: -2,
   outerFlexibility: 0,
@@ -222,9 +225,87 @@ test('compact wings spread background pulses within the existing signal budget',
     }
   }
   assert.equal(pointsGeo.userData.signalRouteCount, 48)
-  assert.equal(hops, 318)
-  assert.ok(Math.abs(travelSeconds - 186.70) < 0.01)
+  assert.equal(hops, 332)
+  assert.ok(Math.abs(travelSeconds - 203.41) < 0.01)
   assert.ok(visibleJunctions.size >= 92, `quiet pulses reached only ${visibleJunctions.size} visible junctions`)
+})
+
+test('signals favour the outward direction of the waves', () => {
+  for (const [side, width, height] of [['left', 390, 492], ['right', 390, 492], ['left', 1440, 812], ['right', 1440, 812]]) {
+    const { aPeerCyl, aPointStyle, aRelativeCoord } = makeField(side, width, height, layoutConfig, true).pointsGeo.attributes
+    let hops = 0
+    let outward = 0
+    for (let i = 0; i < aPointStyle.count; i++) {
+      if (aPointStyle.getZ(i) >= -1.5) continue
+      hops++
+      if (aPeerCyl.getW(i) > aRelativeCoord.getX(i)) outward++
+    }
+    assert.ok(outward / hops > 0.62, `${side} ${width}px sends only ${outward} of ${hops} hops outward`)
+  }
+})
+
+// Each drawn line or point, described by every value the shaders read.
+function readPrimitives({ attributes, index }, size) {
+  const count = index?.count ?? attributes.position.count
+  const primitives = new Map()
+  for (let i = 0; i < count; i += size) {
+    const vertices = Array.from({ length: size }, (_, k) => index ? index.array[i + k] : i + k)
+    const key = vertices.map(v => Object.values(attributes)
+      .map(({ array, itemSize }) => array.subarray(v * itemSize, (v + 1) * itemSize).join()).join('|')).join('>')
+    const reach = Math.min(...vertices.flatMap(v => [
+      attributes.aRelativeCoord ? attributes.aRelativeCoord.array[4 * v] : Math.abs(attributes.position.array[3 * v]) / 10,
+      ...(attributes.aPointStyle?.array[4 * v + 2] < -1.5 ? [attributes.aPeerCyl.array[4 * v + 3]] : []),
+    ]))
+    primitives.set(key, reach)
+  }
+  return primitives
+}
+
+function checkTrim(full, trimmed, size, reach) {
+  const all = readPrimitives(full, size)
+  const kept = readPrimitives(trimmed, size)
+  for (const key of kept.keys()) assert.ok(all.has(key), 'trimming changed something it kept')
+  for (const [key, u] of all) assert.equal(kept.has(key), u <= reach)
+  assert.ok(trimmed.attributes.position.count < full.attributes.position.count)
+}
+
+test('phones skip only what is past the screen edge', () => {
+  const worldHeight = 16 * Math.tan(Math.PI / 8)
+  const layoutAt = (width, height, config = layoutConfig) => calculateRibbonLayout(worldHeight * width / height, width, config)
+  for (const [width, height] of [[768, 636], [1366, 812], [1920, 812]]) {
+    assert.equal(layoutAt(width, height).visibleReach, undefined, `${width}px should draw whole wings`)
+  }
+  assert.equal(layoutAt(390, 492, { ...layoutConfig, tiltZ: 5 }).visibleReach, undefined)
+
+  const math = getGeometryMath()
+  for (const width of [320, 390, 430]) {
+    const camera = new PerspectiveCamera(45, width / 492, 0.1, 1000)
+    camera.position.z = 8
+    camera.updateMatrixWorld()
+    const { visibleReach, xStart, scaleX } = layoutAt(width, 492)
+    const yaw = layoutConfig.yawY * Math.PI / 180
+    const cut = new Vector3(xStart + layoutConfig.xOffset + 10 * visibleReach * scaleX * Math.cos(yaw), 0,
+      layoutConfig.zOffset + 10 * visibleReach * scaleX * Math.sin(yaw)).project(camera).x
+    assert.ok((cut - 1) * width / 2 > 20, `${width}px cuts the wing ${(cut - 1) * width / 2}px past the edge`)
+
+    const wire = reach => generateSideWireBuffers({ side: 'left', config: { ...layoutConfig, visibleReach: reach }, mergedOnly: true }, math).geometries
+    const fullWire = wire(undefined)
+    const phoneWire = wire(visibleReach)
+    checkTrim(fullWire.mergedLineGeo, phoneWire.mergedLineGeo, 2, visibleReach)
+    checkTrim(fullWire.beadedStreamsGeo, phoneWire.beadedStreamsGeo, 1, visibleReach)
+    checkTrim(fullWire.stardustGeo, phoneWire.stardustGeo, 1, visibleReach)
+    assert.deepEqual(phoneWire.mergedLineGeo.userData, fullWire.mergedLineGeo.userData)
+
+    const input = JSON.parse(getNeuralGeometryKey(layoutConfig, layoutConfig, true, {
+      camera, viewport: { width: worldHeight * width / 492, height: worldHeight }, canvasWidth: width, canvasHeight: 492,
+    }))
+    const phoneField = generateMergedNeuralFieldBuffers(input, math)
+    delete input.layoutLeft.visibleReach
+    delete input.layoutRight.visibleReach
+    const fullField = generateMergedNeuralFieldBuffers(input, math)
+    checkTrim(fullField.linesGeo, phoneField.linesGeo, 2, visibleReach)
+    checkTrim(fullField.pointsGeo, phoneField.pointsGeo, 1, visibleReach)
+  }
 })
 
 test('invalid neural seeks do not dispatch changes or modify either animation clock', () => {

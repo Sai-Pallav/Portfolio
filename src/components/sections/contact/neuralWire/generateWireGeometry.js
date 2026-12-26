@@ -5,7 +5,7 @@ import {
   segmentsIntersect2D,
 } from './neuralGraphModel.js'
 import { MathUtils, computeNeuralDeformationJS, SIDE_ANIMATION_CONFIG, ANIMATION_CONTRACT_VERSION, DEPTH_NORM_EPS } from './animationConstants.js'
-import { GeometryBuffers, getGeometryMath, describeSideWireData, reconstructSideWireData } from './geometryTransfer.js'
+import { GeometryBuffers, getGeometryMath, describeSideWireData, reconstructSideWireData, trimToReach } from './geometryTransfer.js'
 import {
   getAlmondPocketBounds,
   computeRelativeCoordArray,
@@ -1817,10 +1817,13 @@ function mergeColoredLayers(math, data) {
 export function generateSideWireBuffers({ side, config, mergedOnly = false }, math) {
   const layers = buildWireLayers(math, side, config)
   if (mergedOnly) {
+    const trim = (geo, isLines) => trimToReach(
+      math, geo, config.visibleReach, vertex => Math.abs(geo.attributes.position.array[3 * vertex]) / 10, isLines
+    )
     return describeSideWireData({
-      mergedLineGeo: mergeColoredLayers(math, layers),
-      beadedStreamsGeo: layers.beadedStreamsGeo,
-      stardustGeo: layers.stardustGeo,
+      mergedLineGeo: trim(mergeColoredLayers(math, layers), true),
+      beadedStreamsGeo: trim(layers.beadedStreamsGeo, false),
+      stardustGeo: trim(layers.stardustGeo, false),
       graph: layers.graph,
     })
   }
@@ -1878,6 +1881,7 @@ export function getGeometryCacheKey(side, config = {}) {
       stringWidth: config.stringWidth,
       innerFade: config.innerFade,
       outerFade: config.outerFade,
+      visibleReach: config.visibleReach,
     },
   })
 }

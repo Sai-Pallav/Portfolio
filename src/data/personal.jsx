@@ -22,3 +22,6 @@ export const personal = {
     devto:     'https://dev.to/sai_pallav',
   },
 }
+
+// Every email control reads this. While no address is set, they stay hidden instead of copying nothing.
+export const contactEmail = personal.email?.trim() || null

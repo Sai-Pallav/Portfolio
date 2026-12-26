@@ -90,7 +90,8 @@ export function MinimizedPlayback({ playback, totalModifiedCount, triggerProps }
           />
         </span>
         <span className="text-xs font-medium tracking-wide text-neutral-200 group-hover:text-white whitespace-nowrap truncate">
-          Side Ribbon Controls
+          <span className="sm:hidden">Ribbons</span>
+          <span className="hidden sm:inline">Side Ribbon Controls</span>
         </span>
         {pausedStatusLabel && (
           <span className="hidden sm:inline-block px-1.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 text-[9px] font-mono text-amber-300 shrink-0">

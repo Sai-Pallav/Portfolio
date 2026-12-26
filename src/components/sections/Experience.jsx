@@ -81,7 +81,7 @@ function Experience() {
         aria-hidden="true"
       >
         {/* Deep gradient base */}
-        <div className="absolute inset-0 bg-gradient-to-br from-surface/50 via-bg to-surface/50" />
+        <div className="absolute inset-0 bg-gradient-to-br from-surface/50 via-bg to-bg" />
 
         {/* Animated gradient orbs */}
         <motion.div
@@ -97,7 +97,7 @@ function Experience() {
           initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.8 }}
           animate={isRevealed ? { opacity: 0.2, scale: 1 } : { opacity: 0, scale: 0.8 }}
           transition={prefersReducedMotion ? { duration: 0 } : { duration: 1.5, ease: 'easeOut', delay: 0.2 }}
-          className="absolute bottom-0 left-1/3 w-[500px] h-[500px] rounded-full blur-[100px]"
+          className="absolute bottom-48 left-1/3 w-[500px] h-[500px] rounded-full blur-[100px]"
           style={{
             background: `radial-gradient(circle, ${glow('--accent-hover')} 0%, ${glow('--accent')} 50%, transparent 70%)`,
           }}

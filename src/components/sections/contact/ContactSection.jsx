@@ -15,6 +15,10 @@ import './contact.css'
 
 gsap.registerPlugin(ScrollTrigger)
 
+// The ribbons stay below the globe's brightness, then quiet further behind the call to action.
+const WIRE_OPACITY = 0.94
+const WIRE_REST_OPACITY = 0.7
+
 // Keep the wire and globe slots identical on either side of the import boundary.
 function SceneFrame({ wire, children, globeRef, sceneRef }) {
   return (
@@ -22,6 +26,7 @@ function SceneFrame({ wire, children, globeRef, sceneRef }) {
       <div className="contact-wire-layer absolute -inset-y-24 md:-inset-y-32 lg:-inset-y-44 left-1/2 -translate-x-1/2 w-screen pointer-events-none z-10 overflow-hidden flex items-center justify-center">
         {wire}
       </div>
+      <div aria-hidden="true" className="contact-mist absolute inset-y-0 left-1/2 -ml-[50vw] w-screen pointer-events-none z-10" />
 
       <div className="w-full px-6 md:px-12 lg:px-0 relative z-10 flex items-center justify-center">
         <div id="contact-globe-inner" ref={globeRef}>
@@ -142,7 +147,7 @@ export default memo(function ContactSection() {
     if (!wireEl || !globeEl) return
 
     if (reducedMotion) {
-      gsap.set(wireEl, { opacity: 0.4 })
+      gsap.set(wireEl, { opacity: WIRE_REST_OPACITY })
       return () => {
         gsap.set(wireEl, { clearProps: 'opacity' })
       }
@@ -151,9 +156,9 @@ export default memo(function ContactSection() {
     const ctx = gsap.context(() => {
       gsap.fromTo(
         wireEl,
-        { opacity: 1 },
+        { opacity: WIRE_OPACITY },
         {
-          opacity: 0.4,
+          opacity: WIRE_REST_OPACITY,
           ease: 'power1.out',
           scrollTrigger: {
             trigger: globeEl,
@@ -213,12 +218,15 @@ export default memo(function ContactSection() {
       data-scene={status}
       onFocusCapture={SceneLayer ? undefined : triggerLoad}
       onClickCapture={failed ? retry : undefined}
-      className="relative isolate min-h-screen overflow-hidden px-6 lg:px-0 pt-24 pb-[72px] md:pt-[6.25rem] md:pb-16"
+      className="relative isolate min-h-screen overflow-hidden pt-24 pb-[72px] md:pt-[6.25rem] md:pb-16"
     >
       <div aria-hidden="true" className="contact-atmosphere">
         <div className="contact-foundation" />
         <div className="contact-wash" />
+        <div className="contact-haze" />
         <div className="contact-vignette" />
+        <div className="contact-side-air" />
+        <div className="contact-side-air contact-side-air-right" />
       </div>
 
       <div className="mx-auto max-w-7xl px-6 md:px-12 relative z-10">
@@ -242,8 +250,8 @@ export default memo(function ContactSection() {
           <ContactActions mode="pending" {...clipboard} />
         </SceneFrame>
       )}
-      <div className="contact-lower-gap -mx-6 lg:mx-0">
-        <Footer />
+      <div className="contact-lower-gap">
+        <Footer clipboard={clipboard} />
       </div>
       <div aria-hidden="true" className="contact-bottom-fade" />
       <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">{clipboard.announcement}</span>

@@ -1,5 +1,5 @@
 import { getWaveProfileInput, H_VAL } from './generateWireGeometry.js'
-import { GeometryBuffers, getGeometryMath, describeGeometry, reconstructFieldLayers, reconstructMergedNeuralField } from './geometryTransfer.js'
+import { GeometryBuffers, getGeometryMath, describeGeometry, reconstructFieldLayers, reconstructMergedNeuralField, trimToReach } from './geometryTransfer.js'
 import { generateRefinedNeuralBuffers, MIN_NEURAL_LAYOUT_SCALE } from './neuralPocketBounds.js'
 import { calculateRibbonLayout } from './ribbonLayout.js'
 import { MathUtils } from './animationConstants.js'
@@ -185,6 +185,21 @@ function mergeTransformedGeometries(math, geoA, matA, geoB, matB) {
   return merged
 }
 
+/** Phones draw only what can reach the screen. The full network is still planned, so nothing visible moves. */
+function trimField(math, linesGeo, pointsGeo, reach) {
+  const coords = geometry => geometry.attributes.aRelativeCoord.array
+  const pointU = vertex => {
+    const u = coords(pointsGeo)[4 * vertex]
+    // A signal is drawn between two nodes, so either end can bring it on screen.
+    const isSignal = pointsGeo.attributes.aPointStyle.array[4 * vertex + 2] < -1.5
+    return isSignal ? Math.min(u, pointsGeo.attributes.aPeerCyl.array[4 * vertex + 3]) : u
+  }
+  return [
+    trimToReach(math, linesGeo, reach, vertex => coords(linesGeo)[4 * vertex], true),
+    trimToReach(math, pointsGeo, reach, pointU, false),
+  ]
+}
+
 /** Merge both projected wings into the root portal's three draw calls. */
 function mergeFields(math, leftFieldData, rightFieldData, projection, linkSides, layoutLeft, layoutRight) {
   const { canvasWidth, canvasHeight, camera } = projection
@@ -208,6 +223,10 @@ function mergeFields(math, leftFieldData, rightFieldData, projection, linkSides,
   const wanderPx = [leftFieldData.wanderPx, rightFieldData.wanderPx]
   arrangeHubBuffers(math, mergedPointsGeo, mergedLinesGeo, camera, canvasWidth, canvasHeight, [leftFlowAxis, rightFlowAxis], { linkSides, wanderPx })
   const mergedHazeGeo = mergeTransformedGeometries(math, leftField.hazeGeo, matLeft, rightField.hazeGeo, matRight)
+  const reach = layoutLeft.visibleReach === undefined || layoutRight.visibleReach === undefined
+    ? undefined
+    : Math.max(layoutLeft.visibleReach, layoutRight.visibleReach)
+  const [visibleLinesGeo, visiblePointsGeo] = trimField(math, mergedLinesGeo, mergedPointsGeo, reach)
   const mergeDt = performance.now() - mergeStarted
 
   return {
@@ -219,8 +238,8 @@ function mergeFields(math, leftFieldData, rightFieldData, projection, linkSides,
       bridges: [leftField.pointsGeo.userData.bridgeCount ?? 0, rightField.pointsGeo.userData.bridgeCount ?? 0],
       clusters: [leftField.pointsGeo.userData.clusterCount ?? 0, rightField.pointsGeo.userData.clusterCount ?? 0],
     },
-    linesGeo: describeGeometry(mergedLinesGeo),
-    pointsGeo: describeGeometry(mergedPointsGeo),
+    linesGeo: describeGeometry(visibleLinesGeo),
+    pointsGeo: describeGeometry(visiblePointsGeo),
     hazeGeo: describeGeometry(mergedHazeGeo),
     wanderPx,
     leftXAxis: leftXAxis.toArray(),

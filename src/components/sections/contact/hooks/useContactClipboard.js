@@ -21,12 +21,13 @@ function copyWithSelection(value) {
 }
 
 /**
+ * One instance serves the globe and the footer, so both report a copy the same way.
  * Only the most recent request can report a result or reset the feedback.
  * @param {number} resetDelayMs Duration of the success feedback in milliseconds.
  * @returns {{
  *   copiedId: string | null,
  *   announcement: string,
- *   copyText: (id: string, value: string, successAnnouncement: string) => Promise<void>
+ *   copyText: (id: string, value: string) => Promise<void>
  * }}
  */
 export function useContactClipboard(resetDelayMs = 1500) {
@@ -46,7 +47,7 @@ export function useContactClipboard(resetDelayMs = 1500) {
     }
   }, [])
 
-  const copyText = useCallback(async (id, value, successAnnouncement) => {
+  const copyText = useCallback(async (id, value) => {
     const requestId = ++requestIdRef.current
     const isCurrent = () => isMountedRef.current && requestIdRef.current === requestId
     clearTimeout(resetTimerRef.current)
@@ -73,7 +74,7 @@ export function useContactClipboard(resetDelayMs = 1500) {
     }
 
     setCopiedId(id)
-    setAnnouncement(successAnnouncement)
+    setAnnouncement('Email address copied to clipboard.')
     resetTimerRef.current = setTimeout(() => {
       if (!isCurrent()) return
       resetTimerRef.current = null

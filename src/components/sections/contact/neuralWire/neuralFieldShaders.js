@@ -549,6 +549,8 @@ const NeuralLineShader = {
   `,
   fragmentShader: `
     uniform float uRestingLineScale;
+    // Lifts the resting link only. Signal trails keep their own brightness.
+    uniform float uLinkLift;
     uniform vec3 uBaseColor;
     uniform vec3 uMidColor;
     uniform vec3 uHotColor;
@@ -636,7 +638,7 @@ const NeuralLineShader = {
       alphaCap = mix(mix(alphaCap, 0.45, min(afterglow, 1.0)), 0.74, trailTint);
       lineCol = mix(lineCol, coolTrail, 0.24 * afterglow);
       float restingVisibility = mix(0.76, 1.28, smoothstep(0.06, 0.88, depth01));
-      float lineVisibility = restingVisibility * vLineBreath + mix(4.2, 6.0, featured) * trail + 0.95 * afterglow;
+      float lineVisibility = restingVisibility * uLinkLift * vLineBreath + mix(4.2, 6.0, featured) * trail + 0.95 * afterglow;
       float outAlpha = clamp(alphaMask * depthOpacity * restBoost * lineVisibility, 0.0, alphaCap);
       if (outAlpha <= 0.001) discard;
       gl_FragColor = vec4(lineCol, outAlpha);
@@ -1082,6 +1084,7 @@ export function createNeuralMaterials(flowTrigUniform, timeUniform, wanderTimeUn
       uDriftScale: { value: 1.0 },
       uWanderPxPair: { value: new THREE.Vector2(NEURAL_WANDER_PX, NEURAL_WANDER_PX) },
       uRestingLineScale: { value: 1 },
+      uLinkLift: { value: 1 },
       uBaseColor: { value: new THREE.Color() },
       uMidColor: { value: new THREE.Color() },
       uHotColor: { value: new THREE.Color() },

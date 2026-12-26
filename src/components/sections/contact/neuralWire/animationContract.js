@@ -36,8 +36,8 @@ export {
   SIGNAL_CYCLE_SECONDS, SIGNAL_FLASH_ATTACK_SECONDS, SIGNAL_RIPPLE_OFFSET, SIGNAL_FEATURE_FLASH_OFFSET,
   DEPTH_NORM_EPS, ANIMATION_CONTRACT_VERSION, SIDE_ANIMATION_CONFIG, computeNeuralDeformationJS,
 } from './animationConstants.js'
-export const DEPTH_DIM_MIN = 0.60
-export const DEPTH_DIM_MAX = 1.04
+export const DEPTH_DIM_MIN = 0.36
+export const DEPTH_DIM_MAX = 1.28
 
 export const WIRE_CLOCK_EVENTS = {
   wavePause: 'wave-animation-pause-change',

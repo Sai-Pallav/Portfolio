@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useContext } from 'react'
 import { useThree, createPortal } from '@react-three/fiber'
+import { MathUtils } from 'three'
 import { useWireframeConfig } from './WireframeConfigContext'
 import { NeuralTimeContext, FlowTrigContext, SIGNAL_CYCLE_SECONDS } from './animationContract'
 import { getWireThemeConfig } from './wireThemeConfig'
@@ -11,6 +12,10 @@ import {
   getNeuralGeometryKey,
   disposeNeuralMaterials,
 } from './neuralFieldGeometry'
+
+// Wide screens spread the same web over more pixels, so its links need more light to hold together.
+// The theme palettes are already matched to each other, so every theme shares this lift.
+const WIDE_LINK_LIFT = 1.4
 
 /**
  * NeuralNetworkField:
@@ -77,6 +82,7 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
   const { linkSides, leftConfig, rightConfig } = useWireframeConfig()
   const vpWidth = viewport.width
   const { width: canvasWidth, height: canvasHeight } = canvasSize
+  const linkLift = MathUtils.lerp(1, WIDE_LINK_LIFT, MathUtils.smoothstep(canvasWidth, 1024, 1920))
   const key = getNeuralGeometryKey(leftConfig, rightConfig, linkSides, {
     viewport, canvasWidth, canvasHeight, camera,
   })
@@ -179,6 +185,7 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
     pointMat.uniforms.uWanderPxPair.value.copy(lineMat.uniforms.uWanderPxPair.value)
     lineMat.uniforms.uDriftScale.value = driftActive
     lineMat.uniforms.uRestingLineScale.value = neuralLineScale
+    lineMat.uniforms.uLinkLift.value = linkLift
     pointMat.uniforms.uGlowIntensityPair.value.set(
       Math.min(1.32, leftGlow * 0.96 * neuralPointScale),
       Math.min(1.32, rightGlow * 0.96 * neuralPointScale)
@@ -249,6 +256,7 @@ const MergedNeuralNetworkField = memo(function MergedNeuralNetworkField({
     neuralHazeScale,
     neuralHazeAlphaCap,
     neuralLineScale,
+    linkLift,
     neuralPointScale,
     viewport.dpr,
     canvasSize.height,

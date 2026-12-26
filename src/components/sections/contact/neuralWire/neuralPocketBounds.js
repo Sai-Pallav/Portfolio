@@ -2587,6 +2587,9 @@ const SIGNAL_TRAVEL_RATE = 0.8
 const SIGNAL_MIN_HOPS = 4
 const SIGNAL_RIPPLE_SPEED_ISO = 1.1
 const SIGNAL_BRANCH_DELAY = 0.10
+// How strongly a signal prefers links that lead away from the globe, matching the ribbons' direction of travel.
+const SIGNAL_OUTWARD_BIAS = 2.4
+const SIGNAL_FORK_OUTWARD_BIAS = 0.9
 const SIGNAL_FORK_REGIONS = [0.32, 0.54, 0.73]
 const SIGNAL_WAVE_SAMPLES = Array.from({ length: 24 }, (_, i) => {
   const phase = i * 2 * Math.PI / 24
@@ -2802,10 +2805,12 @@ function buildSignalRoutes(rawNodes, edges, validEdgeIndices, validEdgeCount, si
     return true
   }
   const stepWeight = (idx) => (rawNodes[idx].w_depth > 0 ? 2 : 1)
-  // Signals favour the long bridges between hubs, so they visibly hop from one cluster to the next.
-  const optionWeight = (o) => stepWeight(o.other) * (o.bridge ? 3 : 1)
   const hubRank = (idx) => (rawNodes[idx].tier >= 2 ? 2 : rawNodes[idx].tier >= 1 ? 1 : 0)
   const isoLen = (a, b) => Math.hypot(a.isoX - b.isoX, a.isoY - b.isoY, a.isoZ - b.isoZ)
+  // 1 points straight away from the globe, -1 straight back toward it.
+  const outwardness = (from, to) => sign * (rawNodes[to].isoX - rawNodes[from].isoX) / Math.max(isoLen(rawNodes[from], rawNodes[to]), 1e-4)
+  // Signals follow the waves outward and favour the long bridges between hubs.
+  const optionWeight = (from, o) => stepWeight(o.other) * (o.bridge ? 3 : 1) * Math.exp(SIGNAL_OUTWARD_BIAS * outwardness(from, o.other))
   const inRouteRange = (idx) => rawNodes[idx].u >= 0.10 && rawNodes[idx].u <= 0.90
   const visibleInViewport = idx => screenNodes === null || screenNodes[idx].visible
   const featureEligible = idx => inRouteRange(idx) && visibleInViewport(idx)
@@ -2816,7 +2821,10 @@ function buildSignalRoutes(rawNodes, edges, validEdgeIndices, validEdgeCount, si
   const travelTime = (from, to, speed) => Math.max(0.12, isoLen(rawNodes[from], rawNodes[to]) / (SIGNAL_SPEED_ISO * speed)) / SIGNAL_TRAVEL_RATE
 
   // Find distinct bright destinations. Score the first turn so outgoing pulses visibly fan apart.
-  const findHubPath = (fork, reserved, exitAngles, minHops) => {
+  // heading is 1 for exits, which should lead outward, and -1 for the approach, which is searched backwards.
+  // Values nearer 0 relax that preference.
+  const forkEdges = new Set()
+  const findHubPath = (fork, reserved, exitAngles, minHops, heading) => {
     const seen = new Set(reserved)
     seen.add(fork)
     const queue = [{ node: fork, path: [], angle: 0, separation: 1 }]
@@ -2826,11 +2834,12 @@ function buildSignalRoutes(rawNodes, edges, validEdgeIndices, validEdgeCount, si
       const rank = hubRank(node)
       if (path.length >= minHops && rank > 0) {
         const score = 0.55 * rank + 0.30 * rawNodes[node].w_depth + 0.95 * separation - 0.15 * Math.abs(path.length - 3)
+          + SIGNAL_FORK_OUTWARD_BIAS * heading * outwardness(fork, node)
         if (!best || score > best.score) best = { path, angle, score }
       }
       if (path.length === 5) continue
       for (const { k, other } of neighbors.get(node)) {
-        if (edgeHop[k] >= 0 || seen.has(other) || !featureEligible(other) || !isClearEdge(k, node, other)) continue
+        if (forkEdges.has(k) || seen.has(other) || !featureEligible(other) || !isClearEdge(k, node, other)) continue
         const firstAngle = path.length > 0 ? angle : exitAngle(fork, other)
         const firstSeparation = path.length > 0 ? separation : separationFrom(firstAngle, exitAngles)
         // Reject an overlapping exit before it can mark a destination visited for a different exit.
@@ -2842,14 +2851,14 @@ function buildSignalRoutes(rawNodes, edges, validEdgeIndices, validEdgeCount, si
     return best
   }
 
-  const buildFork = (fork, exitCount, minHops) => {
-    const approach = findHubPath(fork, new Set(), [], minHops)
+  const buildFork = (fork, exitCount, minHops, heading) => {
+    const approach = findHubPath(fork, new Set(), [], minHops, -heading)
     if (!approach) return
     const reserved = new Set(approach.path.map(hop => hop.to))
     const angles = [approach.angle]
     const exits = []
     for (let i = 0; i < exitCount; i++) {
-      const exit = findHubPath(fork, reserved, angles, minHops)
+      const exit = findHubPath(fork, reserved, angles, minHops, heading)
       if (!exit) break
       for (const hop of exit.path) reserved.add(hop.to)
       angles.push(exit.angle)
@@ -2874,11 +2883,11 @@ function buildSignalRoutes(rawNodes, edges, validEdgeIndices, validEdgeCount, si
       })
       if (options.length === 0) break
       let weightSum = 0
-      for (const o of options) weightSum += optionWeight(o)
+      for (const o of options) weightSum += optionWeight(cur, o)
       let draw = prng() * weightSum
       let pick = options[options.length - 1]
       for (const o of options) {
-        draw -= optionWeight(o)
+        draw -= optionWeight(cur, o)
         if (draw <= 0) {
           pick = o
           break
@@ -2932,35 +2941,53 @@ function buildSignalRoutes(rawNodes, edges, validEdgeIndices, validEdgeCount, si
 
   let children = 0
   const forkCandidates = [...neighbors.keys()].filter(idx => hubRank(idx) > 0 && featureEligible(idx) && neighbors.get(idx).length >= 3)
-  const selectedForks = new Set()
   const slot = cycleSeconds / SIGNAL_FORK_REGIONS.length
   const timedPath = (path, speed) => path.map(hop => ({ ...hop, dur: travelTime(hop.from, hop.to, speed), hold: 0 }))
-  for (const [i, region] of SIGNAL_FORK_REGIONS.entries()) {
-    const targetExits = i === 1 ? 3 : 2
-    const candidates = forkCandidates.filter(idx => !selectedForks.has(idx)).sort((a, b) => {
-      const score = idx => Math.abs(rawNodes[idx].u - region) - 0.12 * rawNodes[idx].w_depth - 0.10 * hubRank(idx)
-      return score(a) - score(b)
-    })
-    let plan
-    for (const idx of candidates) {
-      if (hubRank(idx) !== 2) continue
-      const fork = buildFork(idx, targetExits, 2)
-      if (!fork) continue
-      plan ??= fork
-      if (fork.exits.length === targetExits) {
-        plan = fork
-        break
-      }
-    }
-    // Narrow wings can still show a clear split between closer bright nodes.
-    if (!plan) {
+  const planForks = heading => {
+    forkEdges.clear()
+    const selectedForks = new Set()
+    const plans = []
+    for (const [i, region] of SIGNAL_FORK_REGIONS.entries()) {
+      const targetExits = i === 1 ? 3 : 2
+      const candidates = forkCandidates.filter(idx => !selectedForks.has(idx)).sort((a, b) => {
+        const score = idx => Math.abs(rawNodes[idx].u - region) - 0.12 * rawNodes[idx].w_depth - 0.10 * hubRank(idx)
+        return score(a) - score(b)
+      })
+      let plan
       for (const idx of candidates) {
-        plan = buildFork(idx, 2, 1)
-        if (plan) break
+        if (hubRank(idx) !== 2) continue
+        const fork = buildFork(idx, targetExits, 2, heading)
+        if (!fork) continue
+        plan ??= fork
+        if (fork.exits.length === targetExits) {
+          plan = fork
+          break
+        }
       }
+      // Narrow wings can still show a clear split between closer bright nodes.
+      if (!plan) {
+        for (const idx of candidates) {
+          plan = buildFork(idx, 2, 1, heading)
+          if (plan) break
+        }
+      }
+      if (!plan) continue
+      selectedForks.add(plan.fork)
+      for (const path of [plan.inbound, ...plan.exits]) {
+        for (const hop of path) forkEdges.add(hop.k)
+      }
+      plans.push({ i, plan })
     }
-    if (!plan) continue
-    selectedForks.add(plan.fork)
+    return plans
+  }
+  // Forks compete for links. Ease the outward preference only when it would cost one of them.
+  let forkPlans = []
+  for (const heading of [1, 0.5, 0]) {
+    const plans = planForks(heading)
+    if (plans.length > forkPlans.length) forkPlans = plans
+    if (forkPlans.length === SIGNAL_FORK_REGIONS.length) break
+  }
+  for (const { i, plan } of forkPlans) {
     const inbound = timedPath(plan.inbound, 1.02)
     const approachTime = inbound.reduce((span, hop) => span + hop.dur, 0)
     // Offset the wings by half a slot so their featured forks take turns.
@@ -2976,7 +3003,7 @@ function buildSignalRoutes(rawNodes, edges, validEdgeIndices, validEdgeCount, si
     }
   }
 
-  const backgroundBudget = SIGNAL_ROUTES_PER_WING - selectedForks.size
+  const backgroundBudget = SIGNAL_ROUTES_PER_WING - forkPlans.length
   const backgroundRoutes = []
   for (let attempt = 0; attempt < SIGNAL_ROUTES_PER_WING * 6 && backgroundRoutes.length < backgroundBudget && starts.length; attempt++) {
     const origin = starts[Math.floor(prng() * starts.length)]
@@ -3023,7 +3050,7 @@ function buildSignalRoutes(rawNodes, edges, validEdgeIndices, validEdgeCount, si
     while (slots.length < 4) slots.push(-1)
     nodeSlots.set(idx, slots)
   }
-  return { hops, edgeHop, nodeSlots, routes: selectedForks.size + backgroundRoutes.length, children }
+  return { hops, edgeHop, nodeSlots, routes: forkPlans.length + backgroundRoutes.length, children }
 }
 
 /**

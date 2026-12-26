@@ -1,4 +1,4 @@
-import { personal } from '@/data/personal'
+import { contactEmail, personal } from '@/data/personal'
 
 /**
  * @typedef {object} FooterLink
@@ -10,7 +10,6 @@ import { personal } from '@/data/personal'
  * @property {string} accessibleLabel Describes the pill action.
  * @property {string} detail Single-line handle or metadata shown inside the card.
  * @property {'email' | null} specialAction Optional action for the pill row only.
- * @property {boolean} [hasEmail] Whether a real email address is configured.
  */
 
 function extractPathHandle(url, prefix = '@') {
@@ -36,24 +35,21 @@ function profile(key, label, detail) {
   })
 }
 
-const hasEmail = Boolean(personal.email?.trim())
-
 /** @type {ReadonlyArray<Readonly<FooterLink>>} */
 export const FOOTER_LINKS = Object.freeze([
-  profile('github', 'GitHub', '@Sai-Pallav'),
-  profile('linkedin', 'LinkedIn', 'in/kota-sai-pallav'),
-  profile('leetcode', 'LeetCode', extractPathHandle(personal.socials.leetcode)),
+  profile('github', 'GitHub'),
+  profile('linkedin', 'LinkedIn', extractPathHandle(personal.socials.linkedin, '')),
+  profile('leetcode', 'LeetCode'),
   profile('instagram', 'Instagram'),
-  Object.freeze({
+  contactEmail && Object.freeze({
     key: 'email',
     label: 'Email',
     platform: 'email',
-    href: hasEmail ? `mailto:${personal.email}` : '#contact',
+    href: `mailto:${contactEmail}`,
     isExternal: false,
-    accessibleLabel: hasEmail ? 'Email — copy email address' : 'Email — reach out via contact section',
-    detail: hasEmail ? personal.email : 'Direct message',
+    accessibleLabel: 'Email — copy email address',
+    detail: contactEmail,
     specialAction: 'email',
-    hasEmail,
   }),
   Object.freeze({
     key: 'resume',
@@ -65,9 +61,10 @@ export const FOOTER_LINKS = Object.freeze([
     detail: 'PDF · Download',
     specialAction: null,
   }),
-])
+].filter(Boolean))
 
-const CONTACT_CARD_KEYS = new Set(['github', 'linkedin', 'leetcode', 'email'])
+// Instagram fills the fourth card until an email address is set.
+const CONTACT_CARD_KEYS = new Set(['github', 'linkedin', 'leetcode', contactEmail ? 'email' : 'instagram'])
 
 /** @type {ReadonlyArray<Readonly<FooterLink>>} */
 export const CONTACT_CARD_LINKS = Object.freeze(

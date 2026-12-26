@@ -34,8 +34,6 @@ const Contact3DObject = memo(function Contact3DObject({ isActive, reducedMotion,
       transition={staticActions ? { duration: 0 } : { duration: 1.6, ease: [0.16, 1, 0.3, 1] }}
       className="contact-globe relative w-full aspect-square max-w-[380px] lg:max-w-[420px] z-10 pointer-events-none flex items-center justify-center"
     >
-      <div className="contact-globe-glow" />
-
       <div className="absolute inset-0 pointer-events-none">
         {webglSupported && canvasKey > 0 && (
           <ContactCanvasBoundary resetKey={canvasKey} onError={handleBoundaryError}>

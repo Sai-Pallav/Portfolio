@@ -1,4 +1,4 @@
-import { personal } from '@/data/personal'
+import { contactEmail, personal } from '@/data/personal'
 
 /**
  * @typedef {Readonly<{
@@ -21,17 +21,17 @@ function profile(platform, label) {
   })
 }
 
-/** Each pair follows the ring's A/B anchors. Flattening preserves keyboard order.
- * @type {ReadonlyArray<ReadonlyArray<ContactAction>>}
+/** Each pair follows the ring's A/B anchors. Null leaves an anchor empty. Flattening preserves keyboard order.
+ * @type {ReadonlyArray<ReadonlyArray<ContactAction | null>>}
  */
 export const CONTACT_RINGS = Object.freeze([
   Object.freeze([profile('github', 'GitHub'), profile('linkedin', 'LinkedIn')]),
   Object.freeze([profile('leetcode', 'LeetCode'), profile('instagram', 'Instagram')]),
   Object.freeze([
-    Object.freeze({
+    contactEmail && Object.freeze({
       key: 'email',
       platform: 'email',
-      url: personal.email,
+      url: contactEmail,
       actionType: 'copy-email',
       accessibleLabel: 'Email — copy email address',
     }),
@@ -46,4 +46,4 @@ export const CONTACT_RINGS = Object.freeze([
   ]),
 ])
 
-export const CONTACT_ACTIONS = Object.freeze(CONTACT_RINGS.flat())
+export const CONTACT_ACTIONS = Object.freeze(CONTACT_RINGS.flat().filter(Boolean))

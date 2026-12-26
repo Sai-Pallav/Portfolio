@@ -4,6 +4,8 @@ import { FresnelGlowMaterial, RingGlowMaterial } from './globeShaders'
 import { applyRingThemeUniforms, computeRingThemeUniforms } from './globeTheme'
 
 const GLASS_CORE_TINT = 0.16
+// Keeps the sRGB rim near the ribbons' brightness. A theme's own haloIntensityScale is used as is.
+const HALO_LUM_SCALE = 0.75
 const _primaryCol = new THREE.Color()
 const _secondaryCol = new THREE.Color()
 const _liftCol = new THREE.Color()
@@ -180,7 +182,7 @@ export function syncGlobeResourceTheme(resources, themePalette) {
 
   // 1. Cosmic Obsidian Glass Core - theme undertone on dark obsidian with luminance compensation
   materials.glass.color
-    .copy(_primaryCol)
+    .set(themePalette.glassTintColor ?? themePalette.primary)
     .multiplyScalar(GLASS_CORE_TINT * themePalette.lumComp)
     .add(_obsidianBase)
   materials.glass.emissive.setHex(0x000000)
@@ -213,7 +215,7 @@ export function syncGlobeResourceTheme(resources, themePalette) {
   if (themePalette.haloLiftColor && themePalette.haloLiftWeight > 0) {
     haloCol.lerp(_liftCol.set(themePalette.haloLiftColor), themePalette.haloLiftWeight)
   }
-  const haloScale = themePalette.haloIntensityScale ?? themePalette.lumComp
+  const haloScale = themePalette.haloIntensityScale ?? themePalette.lumComp * HALO_LUM_SCALE
   materials.halo.uniforms.glowIntensity.value = SCENE_CONFIG.globe.glowIntensity * haloScale
 
   // 6. Orbital Rings (100% consistent theme accent across all 3 rings in both depth passes)

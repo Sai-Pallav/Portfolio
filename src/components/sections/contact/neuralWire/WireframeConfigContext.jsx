@@ -18,7 +18,7 @@ export const DEFAULT_SIDE_CONFIG = {
   // ── Dimensions ──
   lengthMultiplier: 1,       // Total wireframe length multiplier
   breadthMultiplier: 1.7,    // Vertical ribbon breadth / height multiplier
-  depthMultiplier: 0.3,      // Depth thickness multiplier
+  depthMultiplier: 0.6,      // Depth thickness multiplier
   strandSpread: 1.8,         // Companion silk strands width/spread multiplier (refined balance)
   stringCount: 14,           // Number of strings/strands per hero wave
   stringWidth: 0.95,         // Width and thickness of individual strings

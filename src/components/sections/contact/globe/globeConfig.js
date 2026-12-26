@@ -91,6 +91,12 @@ export const PROJECTION = {
   hoverScale: 0.04,
   hysteresis: 0.04,
   rearOpacity: 0.20,
+  // Air between the viewer and the far side of the orbit
+  farOpacity: 0.80,
+  farDepth: 0.15,
+  nearDepth: 0.65,
+  opacitySteps: 50,
+  lightSteps: 50,
   coreRadius: 2.05,
   outerRadius: 2.48,
   frontLimb: 0.55,

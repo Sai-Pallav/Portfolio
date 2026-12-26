@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useState } from 'react'
 import * as THREE from 'three'
 
 const DEFAULT_GLOBE_CALIBRATION = {
+  glassTintColor: null,
   innerWireLiftColor: null,
   innerWireLiftWeight: 0,
   outerWireLiftColor: null,
@@ -34,7 +35,7 @@ const THEME_PALETTES = {
     pointsTintWeight: 0.38,
     haloLiftColor: '#c7d2fe',
     haloLiftWeight: 0.22,
-    haloIntensityScale: 1.04,
+    haloIntensityScale: 0.78,
   },
   'emerald-noir': {
     primary: '#10b981',
@@ -55,6 +56,8 @@ const THEME_PALETTES = {
     primary: '#00c8e2',
     secondary: '#0077ff',
     hover: '#38bdf8',
+    glassTintColor: '#1c4a8c',
+    haloIntensityScale: 0.78,
   },
   'professional': {
     primary: '#2563eb',
